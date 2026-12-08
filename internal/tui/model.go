@@ -17,7 +17,7 @@ import (
 
 // Source fetches issues. *github.Client satisfies it.
 type Source interface {
-	SearchIssues(ctx context.Context, query string) ([]github.Issue, error)
+	Search(ctx context.Context, query string) (github.SearchResult, error)
 }
 
 // Handoff starts the work on an issue (it clones, opens a worktree and starts
@@ -44,7 +44,7 @@ const (
 // loadedMsg carries the result of a search.
 type loadedMsg struct {
 	seq    int
-	issues []github.Issue
+	result github.SearchResult
 	err    error
 }
 
@@ -63,6 +63,7 @@ type Model struct {
 	seq    int // id of the latest load; older results are dropped
 	state  state
 	issues []github.Issue
+	result github.SearchResult // what the last search said about its completeness
 	err    error
 
 	body   []string // wrapped body of the open issue
@@ -100,8 +101,8 @@ func (m Model) Init() tea.Cmd { return m.load() }
 func (m Model) load() tea.Cmd {
 	src, query, seq, ctx := m.src, m.query, m.seq, m.loadCtx
 	return func() tea.Msg {
-		issues, err := src.SearchIssues(ctx, query)
-		return loadedMsg{seq: seq, issues: issues, err: err}
+		result, err := src.Search(ctx, query)
+		return loadedMsg{seq: seq, result: result, err: err}
 	}
 }
 
@@ -118,12 +119,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.seq != m.seq {
 			return m, nil
 		}
-		m.issues, m.err = msg.issues, msg.err
+		m.issues, m.result, m.err = msg.result.Issues, msg.result, msg.err
 		m.cursor, m.offset = 0, 0
 		switch {
 		case msg.err != nil:
 			m.state = stateError
-		case len(msg.issues) == 0:
+		case len(m.issues) == 0:
 			m.state = stateEmpty
 		default:
 			m.state = stateList
@@ -293,7 +294,7 @@ func (m Model) View() string {
 			b.WriteString(l + "\n")
 		}
 	case stateList:
-		fmt.Fprintf(&b, "%d issues\n", len(m.issues))
+		b.WriteString(m.listHeader() + "\n")
 		end := min(m.offset+m.rows(), len(m.issues))
 		for i := m.offset; i < end; i++ {
 			b.WriteString(m.row(i))
@@ -329,6 +330,19 @@ func (m Model) row(i int) string {
 		line += " [" + cleanLine(strings.Join(is.Labels, ", ")) + "]"
 	}
 	return truncate(line, m.width)
+}
+
+// listHeader is the count line above the list. It says so when GitHub has
+// more matches than the list shows, or the search may be incomplete.
+func (m Model) listHeader() string {
+	h := fmt.Sprintf("%d issues", len(m.issues))
+	if m.result.Truncated {
+		h = fmt.Sprintf("%d of %d issues (GitHub shows at most 1000)", len(m.issues), m.result.Total)
+	}
+	if m.result.Incomplete {
+		h += " (incomplete: GitHub search timed out)"
+	}
+	return truncate(h, m.width)
 }
 
 func (m Model) footer() string {

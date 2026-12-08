@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // query is the supported subset of GitHub's issue search syntax.
@@ -59,8 +60,8 @@ func parseQuery(q string) (query, error) {
 	return out, nil
 }
 
-// splitTokens splits on spaces, keeping quoted values such as
-// label:"needs human" together.
+// splitTokens splits on white space (as strings.Fields does), keeping quoted
+// values such as label:"needs human" together.
 func splitTokens(q string) []string {
 	var toks []string
 	var cur strings.Builder
@@ -70,7 +71,7 @@ func splitTokens(q string) []string {
 		case r == '"':
 			inQuote = !inQuote
 			cur.WriteRune(r)
-		case r == ' ' && !inQuote:
+		case unicode.IsSpace(r) && !inQuote:
 			if cur.Len() > 0 {
 				toks = append(toks, cur.String())
 				cur.Reset()
@@ -114,6 +115,9 @@ func (q query) matches(owner, name string, is *Issue) bool {
 	return true
 }
 
+// maxSearchResults is how many results GitHub's search serves.
+const maxSearchResults = 1000
+
 // search handles GET /search/issues. Results are ordered by repository and
 // number. Paging follows GitHub: per_page (default 30, max 100), page, and a
 // Link header with rel="next".
@@ -151,6 +155,9 @@ func (f *Fake) search(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Unlock()
 
+	// Like GitHub, report all matches but serve only the first 1000.
+	total := len(matched)
+	matched = matched[:min(total, maxSearchResults)]
 	start := min((page-1)*perPage, len(matched))
 	end := min(start+perPage, len(matched))
 	if end < len(matched) {
@@ -162,7 +169,7 @@ func (f *Fake) search(w http.ResponseWriter, r *http.Request) {
 		items = []issueResponse{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"total_count":        len(matched),
+		"total_count":        total,
 		"incomplete_results": false,
 		"items":              items,
 	})

@@ -31,11 +31,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	switch args[0] {
 	case "version", "-version", "--version":
+		if len(args) > 1 {
+			return extraArgs(args, stderr)
+		}
 		fmt.Fprintf(stdout, "mudi %s\n", version())
 		return 0
 	case "doctor":
+		if len(args) > 1 {
+			return extraArgs(args, stderr)
+		}
 		return doctor(stdout)
 	case "help", "-h", "-help", "--help":
+		if len(args) > 1 {
+			return extraArgs(args, stderr)
+		}
 		usage(stdout)
 		return 0
 	default:
@@ -43,6 +52,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		usage(stderr)
 		return 2
 	}
+}
+
+// extraArgs reports arguments a command does not take.
+func extraArgs(args []string, stderr io.Writer) int {
+	fmt.Fprintf(stderr, "mudi: %s takes no arguments, got %q\n", args[0], args[1:])
+	usage(stderr)
+	return 2
 }
 
 func usage(w io.Writer) {

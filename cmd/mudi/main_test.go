@@ -72,7 +72,6 @@ func TestRunDoctorMissing(t *testing.T) {
 	}
 }
 
-// stubList replaces the seams of the issue list and returns what runTUI got.
 type listCall struct {
 	called  bool
 	src     tui.Source
@@ -80,6 +79,7 @@ type listCall struct {
 	handoff tui.Handoff
 }
 
+// stubList replaces the seams of the issue list and returns what runTUI got.
 func stubList(t *testing.T, cfg config.Config, cfgErr error, token string, tokenErr error, fake *githubtest.Fake) *listCall {
 	t.Helper()
 	oldCfg, oldTok, oldHTTP, oldRun := loadConfig, getToken, httpClient, runTUI
@@ -115,10 +115,11 @@ func TestRunListsIssuesFromConfig(t *testing.T) {
 	if want := cfg.Query(); call.query != want {
 		t.Errorf("query = %q, want %q", call.query, want)
 	}
-	issues, err := call.src.SearchIssues(context.Background(), call.query)
+	res, err := call.src.Search(context.Background(), call.query)
 	if err != nil {
 		t.Fatal(err)
 	}
+	issues := res.Issues
 	if len(issues) != 1 || issues[0].Title != "shown" {
 		t.Errorf("issues = %+v, want only \"shown\"", issues)
 	}
@@ -180,5 +181,20 @@ func TestRunPassesHandoffToTUI(t *testing.T) {
 	}
 	if len(f.calls) == 0 || f.calls[0][0] != "gh" {
 		t.Errorf("handoff did not use the runner: %q", f.calls)
+	}
+}
+
+func TestRunRejectsExtraArguments(t *testing.T) {
+	for _, args := range [][]string{{"doctor", "foo"}, {"version", "foo"}, {"help", "foo"}} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 2 {
+			t.Errorf("run(%v) = %d, want 2", args, code)
+		}
+		if !strings.Contains(stderr.String(), "usage:") {
+			t.Errorf("run(%v): stderr lacks usage: %q", args, stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("run(%v): stdout = %q, want empty", args, stdout.String())
+		}
 	}
 }

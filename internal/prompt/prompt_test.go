@@ -13,7 +13,7 @@ func TestDefaultMentionsRequiredBehaviours(t *testing.T) {
 	}
 	for _, w := range []string{
 		"/pr", "sub-issue", "Closes", "needs_human", "unclear_description",
-		"gh", "clone", "comment",
+		"gh issue comment", "gh label create", "gh repo clone", "gh issue view",
 	} {
 		if !strings.Contains(Default(), w) {
 			t.Errorf("default prompt does not mention %q", w)
