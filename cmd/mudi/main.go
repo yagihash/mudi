@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"runtime/debug"
 )
 
@@ -24,6 +25,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "version", "-version", "--version":
 		fmt.Fprintf(stdout, "mudi %s\n", version())
 		return 0
+	case "doctor":
+		return doctor(stdout)
 	case "help", "-h", "-help", "--help":
 		usage(stdout)
 		return 0
@@ -39,7 +42,29 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "commands:")
 	fmt.Fprintln(w, "  version  print the version")
+	fmt.Fprintln(w, "  doctor   check that gh, herdr and claude are on PATH")
 	fmt.Fprintln(w, "  help     print this help")
+}
+
+// lookPath finds an executable on PATH; tests replace it.
+var lookPath = exec.LookPath
+
+// requiredCommands are the external CLIs mudi calls.
+var requiredCommands = []string{"gh", "herdr", "claude"}
+
+// doctor prints where each required command is, and returns 1 if any is missing.
+func doctor(stdout io.Writer) int {
+	code := 0
+	for _, name := range requiredCommands {
+		path, err := lookPath(name)
+		if err != nil {
+			fmt.Fprintf(stdout, "%s: not found\n", name)
+			code = 1
+			continue
+		}
+		fmt.Fprintf(stdout, "%s: %s\n", name, path)
+	}
+	return code
 }
 
 // version is versionStamp for a release, otherwise what the build information of Go knows.
