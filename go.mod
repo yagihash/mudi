@@ -3,7 +3,7 @@ module github.com/yagihash/mudi
 go 1.27.4
 
 require (
-	github.com/charmbracelet/bubbletea v1.3.11
+	github.com/charmbracelet/bubbletea/v2 v2.2.0
 	github.com/mattn/go-runewidth v0.0.16
 )
 
