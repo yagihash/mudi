@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -287,5 +288,87 @@ func TestStaleLoadIgnored(t *testing.T) {
 	tm = run(tm, cmd)
 	if v := tm.View(); !strings.Contains(v, "2 issues") {
 		t.Errorf("fresh result:\n%s", v)
+	}
+}
+
+func handoffModel(t *testing.T, h tui.Handoff) tea.Model {
+	t.Helper()
+	fake := githubtest.New(t)
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "A", Labels: []string{"mudi"}})
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "B", Labels: []string{"mudi"}})
+	m := tui.New(github.New(fake.Client(), "tok"), query, tui.WithHandoff(h))
+	return loaded(t, m)
+}
+
+func TestStartCallsHandoffWithSelectedIssue(t *testing.T) {
+	var got []github.Issue
+	h := func(_ context.Context, is github.Issue) (string, error) {
+		got = append(got, is)
+		return "pane w1:p1", nil
+	}
+	tm := send(handoffModel(t, h), key("down"), key("s"))
+	if len(got) != 1 || got[0].Title != "B" || got[0].Repo.String() != "o/r" {
+		t.Fatalf("handoff calls = %+v", got)
+	}
+	v := tm.View()
+	if !strings.Contains(v, "Started #2: pane w1:p1") || !strings.Contains(v, "2 issues") {
+		t.Errorf("after success:\n%s", v)
+	}
+	// The notice goes away on the next key.
+	if v := send(tm, key("down")).View(); strings.Contains(v, "Started") {
+		t.Errorf("notice stayed:\n%s", v)
+	}
+}
+
+func TestStartFromDetail(t *testing.T) {
+	var got []github.Issue
+	h := func(_ context.Context, is github.Issue) (string, error) {
+		got = append(got, is)
+		return "ok", nil
+	}
+	tm := send(handoffModel(t, h), key("enter"), key("s"))
+	if len(got) != 1 || got[0].Title != "A" {
+		t.Fatalf("handoff calls = %+v", got)
+	}
+	if v := tm.View(); !strings.Contains(v, "Started #1: ok") {
+		t.Errorf("view:\n%s", v)
+	}
+}
+
+func TestStartFailureShownAndBackToList(t *testing.T) {
+	h := func(context.Context, github.Issue) (string, error) { return "", errors.New("herdr: boom") }
+	tm := send(handoffModel(t, h), key("enter"), key("s"))
+	if v := tm.View(); !strings.Contains(v, "Failed to start #1: herdr: boom") {
+		t.Fatalf("view:\n%s", v)
+	}
+	v := send(tm, key("esc")).View()
+	if !strings.Contains(v, "2 issues") || strings.Contains(v, "Failed") {
+		t.Errorf("did not return to the list:\n%s", v)
+	}
+}
+
+func TestStartShowsProgressAndIgnoresKeysMeanwhile(t *testing.T) {
+	calls := 0
+	h := func(context.Context, github.Issue) (string, error) { calls++; return "ok", nil }
+	var tm tea.Model = handoffModel(t, h)
+	tm, cmd := tm.Update(key("s"))
+	if cmd == nil || !strings.Contains(tm.View(), "Starting #1") {
+		t.Fatalf("no progress shown:\n%s", tm.View())
+	}
+	if tm, c := tm.Update(key("s")); c != nil || calls != 0 {
+		t.Errorf("second start accepted: %v", tm.View())
+	}
+	tm = run(tm, cmd)
+	if calls != 1 || !strings.Contains(tm.View(), "Started #1") {
+		t.Errorf("calls = %d\n%s", calls, tm.View())
+	}
+}
+
+func TestStartWithoutHandoffDoesNothing(t *testing.T) {
+	m, fake := setup(t)
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "A", Labels: []string{"mudi"}})
+	tm := loaded(t, m)
+	if _, cmd := tm.Update(key("s")); cmd != nil {
+		t.Error("start without a handoff returned a command")
 	}
 }

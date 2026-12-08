@@ -19,6 +19,7 @@ const (
 	actOpen
 	actBack
 	actReload
+	actStart
 )
 
 var keyMap = map[string]action{
@@ -40,6 +41,7 @@ var keyMap = map[string]action{
 	"esc":    actBack,
 	"h":      actBack,
 	"r":      actReload,
+	"s":      actStart,
 }
 
 func actionFor(msg tea.KeyMsg) action { return keyMap[msg.String()] }

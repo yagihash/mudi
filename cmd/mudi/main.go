@@ -61,8 +61,10 @@ var (
 	loadConfig = config.LoadDefault
 	getToken   = func(ctx context.Context) (string, error) { return ghauth.Token(ctx, nil) }
 	httpClient = http.DefaultClient
-	runTUI     = func(src tui.Source, query string) error {
-		_, err := tea.NewProgram(tui.New(src, query), tea.WithAltScreen()).Run()
+	// runner executes the external commands of the handoff.
+	runner = ghauth.Runner(ghauth.ExecRunner)
+	runTUI = func(src tui.Source, query string, handoff tui.Handoff) error {
+		_, err := tea.NewProgram(tui.New(src, query, tui.WithHandoff(handoff)), tea.WithAltScreen()).Run()
 		return err
 	}
 )
@@ -80,7 +82,7 @@ func list(stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mudi: %v\n", err)
 		return 1
 	}
-	if err := runTUI(github.New(httpClient, token), cfg.Query()); err != nil {
+	if err := runTUI(github.New(httpClient, token), cfg.Query(), newHandoff(runner, cfg)); err != nil {
 		fmt.Fprintf(stderr, "mudi: %v\n", err)
 		return 1
 	}

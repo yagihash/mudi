@@ -18,6 +18,17 @@ type Source interface {
 	SearchIssues(ctx context.Context, query string) ([]github.Issue, error)
 }
 
+// Handoff starts the work on an issue (it clones, opens a worktree and starts
+// Claude Code, in the real program). On success it returns a short message to
+// show. The TUI knows nothing about how that is done.
+type Handoff func(ctx context.Context, issue github.Issue) (string, error)
+
+// Option configures a Model.
+type Option func(*Model)
+
+// WithHandoff sets the function the start key calls.
+func WithHandoff(h Handoff) Option { return func(m *Model) { m.handoff = h } }
+
 type state int
 
 const (
@@ -35,6 +46,13 @@ type loadedMsg struct {
 	err    error
 }
 
+// handoffMsg carries the result of a handoff.
+type handoffMsg struct {
+	issue github.Issue
+	msg   string
+	err   error
+}
+
 // Model is the issue list.
 type Model struct {
 	src   Source
@@ -50,12 +68,20 @@ type Model struct {
 	cursor int
 	offset int // index of the first visible row
 
+	handoff Handoff
+	busy    bool   // a handoff is running
+	notice  string // result of the last handoff, shown in place of the key hints
+
 	width, height int
 }
 
 // New returns a model that lists the issues matching query.
-func New(src Source, query string) Model {
-	return Model{src: src, query: query, width: 80, height: 24}
+func New(src Source, query string, opts ...Option) Model {
+	m := Model{src: src, query: query, width: 80, height: 24}
+	for _, o := range opts {
+		o(&m)
+	}
+	return m
 }
 
 // Init starts the first load.
@@ -92,6 +118,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		default:
 			m.state = stateList
 		}
+	case handoffMsg:
+		m.busy = false
+		if msg.err != nil {
+			m.notice = fmt.Sprintf("Failed to start #%d: %v", msg.issue.Number, msg.err)
+		} else {
+			m.notice = fmt.Sprintf("Started #%d: %s", msg.issue.Number, msg.msg)
+		}
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
@@ -102,6 +135,20 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	act := actionFor(msg)
 	if act == actQuit {
 		return m, tea.Quit
+	}
+	if m.busy {
+		return m, nil // wait for the handoff; only quit is accepted
+	}
+	m.notice = ""
+	if act == actStart && (m.state == stateList || m.state == stateDetail) && m.handoff != nil {
+		is := m.issues[m.cursor]
+		m.busy = true
+		m.notice = fmt.Sprintf("Starting #%d ...", is.Number)
+		h := m.handoff
+		return m, func() tea.Msg {
+			out, err := h(context.Background(), is)
+			return handoffMsg{issue: is, msg: out, err: err}
+		}
 	}
 	if act == actReload && m.state != stateLoading {
 		m.seq++
@@ -248,11 +295,14 @@ func (m Model) row(i int) string {
 }
 
 func (m Model) footer() string {
+	if m.notice != "" {
+		return truncate(m.notice, m.width)
+	}
 	switch m.state {
 	case stateList:
-		return "↑/↓ j/k move · enter open · r reload · g/G top/bottom · q quit"
+		return "↑/↓ j/k move · enter open · s start · r reload · g/G top/bottom · q quit"
 	case stateDetail:
-		return "↑/↓ j/k scroll · pgup/pgdn page · esc back · r reload · q quit"
+		return "↑/↓ j/k scroll · pgup/pgdn page · s start · esc back · r reload · q quit"
 	case stateLoading:
 		return "q quit"
 	}

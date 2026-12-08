@@ -37,7 +37,7 @@ mudi help      # print the usage
 
 Run without arguments, mudi reads the [configuration](#configuration), takes the token of your `gh` login session (`gh auth token`; run `gh auth login` first), and opens a list of the open issues the configuration selects. If the configuration or the token cannot be obtained, mudi prints the reason to stderr and exits with a non-zero status.
 
-How mudi decides which repository an issue's work happens in is not decided yet.
+In the list or in an issue's description, press `s` to start work on the issue: mudi finds (or clones with `gh repo clone`) the issue's repository, opens a herdr worktree on the branch `mudi/issue-<number>` and starts Claude Code there with the system prompt. The result is shown in the footer and mudi stays open, so you can start another issue; a failure leaves you where you were.
 
 ## Configuration
 
