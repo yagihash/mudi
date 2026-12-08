@@ -393,3 +393,77 @@ func TestControlCharsStripped(t *testing.T) {
 		t.Errorf("body newline/tab handling:\n%q", detail)
 	}
 }
+
+// bodyView opens an issue with the given body on a screen of the given size
+// and returns the view's lines.
+func bodyView(t *testing.T, body string, width, height int) []string {
+	t.Helper()
+	m, fake := setup(t)
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "A", Body: body, Labels: []string{"mudi"}})
+	tm := send(loaded(t, m), tea.WindowSizeMsg{Width: width, Height: height}, key("enter"))
+	return lines(tm)
+}
+
+func TestWrapCountsDisplayWidth(t *testing.T) {
+	const (
+		acute = "é" // e + combining acute: one column
+		zwsp  = "​"
+	)
+	tests := []struct {
+		name  string
+		body  string
+		width int
+		want  []string // body lines that must appear, in order
+	}{
+		{"combining marks stay with their base", strings.Repeat(acute, 5), 4, []string{strings.Repeat(acute, 4), acute}},
+		{"zero-width characters take no column", "a" + zwsp + "b" + zwsp + "c" + zwsp + "d", 4, []string{"a" + zwsp + "b" + zwsp + "c" + zwsp + "d"}},
+		{"full-width characters take two columns", "日本語日本", 4, []string{"日本", "語日", "本"}},
+		{"a wide character wider than the screen", "日本", 1, []string{"日", "本"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := bodyView(t, tt.body, tt.width, 20)
+			if len(got) < 3+len(tt.want) {
+				t.Fatalf("too few lines: %q", got)
+			}
+			body := got[2 : 2+len(tt.want)]
+			for i := range tt.want {
+				if body[i] != tt.want[i] {
+					t.Errorf("line %d = %q, want %q", i, body[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestTruncateCountsDisplayWidth(t *testing.T) {
+	m, fake := setup(t)
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "日本語日本語", Labels: []string{"mudi"}})
+	tm := send(loaded(t, m), tea.WindowSizeMsg{Width: 13, Height: 5})
+	// "> o/r #1 " is 9 columns, leaving room for two full-width characters.
+	if got := lines(tm)[1]; got != "> o/r #1 日本" {
+		t.Errorf("row = %q", got)
+	}
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "éééé", Labels: []string{"mudi"}})
+	tm = send(loaded(t, m), tea.WindowSizeMsg{Width: 12, Height: 5})
+	if got := lines(tm)[1]; got != "> o/r #1 日本語" && !strings.HasPrefix(got, "> o/r #1 ") {
+		t.Errorf("row = %q", got)
+	}
+}
+
+func TestViewFitsTinyScreens(t *testing.T) {
+	for h := 1; h <= 4; h++ {
+		m, fake := setup(t)
+		for _, title := range []string{"A", "B", "C"} {
+			fake.AddIssue("o", "r", githubtest.Issue{Title: title, Body: "one\ntwo\nthree", Labels: []string{"mudi"}})
+		}
+		tm := send(loaded(t, m), tea.WindowSizeMsg{Width: 20, Height: h})
+		if n := len(lines(tm)); n > h {
+			t.Errorf("list: %d lines on a %d-line screen:\n%s", n, h, tm.View())
+		}
+		tm = send(tm, key("enter"))
+		if n := len(lines(tm)); n > h {
+			t.Errorf("detail: %d lines on a %d-line screen:\n%s", n, h, tm.View())
+		}
+	}
+}

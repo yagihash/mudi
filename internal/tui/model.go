@@ -7,8 +7,10 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/mattn/go-runewidth"
 
 	"github.com/yagihash/mudi/internal/github"
 )
@@ -278,7 +280,21 @@ func (m Model) View() string {
 		}
 	}
 	b.WriteString(m.footer())
-	return b.String()
+	return m.fit(b.String())
+}
+
+// fit drops the lines that do not fit on a screen of m.height lines. The
+// header and the footer take two or three lines, so on a very small terminal
+// the lowest lines are the ones lost.
+func (m Model) fit(s string) string {
+	if m.height <= 0 {
+		return s
+	}
+	lines := strings.SplitAfter(s, "\n")
+	if len(lines) <= m.height {
+		return s
+	}
+	return strings.TrimSuffix(strings.Join(lines[:m.height], ""), "\n")
 }
 
 func (m Model) row(i int) string {
@@ -314,7 +330,7 @@ func (m Model) footer() string {
 func truncate(s string, width int) string {
 	w := 0
 	for i, r := range s {
-		rw := runeWidth(r)
+		rw := runewidth.RuneWidth(r)
 		if w+rw > width {
 			return s[:i]
 		}
@@ -329,19 +345,16 @@ func wrap(s string, width int) []string {
 	var out []string
 	for {
 		head := truncate(s, width)
-		if head == "" || head == s {
+		if head == s {
 			return append(out, s)
+		}
+		if head == "" {
+			// A single character wider than the screen: emit it alone so
+			// the loop makes progress.
+			_, n := utf8.DecodeRuneInString(s)
+			head = s[:n]
 		}
 		out = append(out, head)
 		s = s[len(head):]
 	}
-}
-
-func runeWidth(r rune) int {
-	if r >= 0x1100 && (r <= 0x115f || (r >= 0x2e80 && r <= 0xa4cf) || (r >= 0xac00 && r <= 0xd7a3) ||
-		(r >= 0xf900 && r <= 0xfaff) || (r >= 0xfe30 && r <= 0xfe6f) || (r >= 0xff00 && r <= 0xff60) ||
-		(r >= 0xffe0 && r <= 0xffe6) || (r >= 0x1f300 && r <= 0x1faff) || (r >= 0x20000 && r <= 0x3fffd)) {
-		return 2
-	}
-	return 1
 }
