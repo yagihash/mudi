@@ -18,6 +18,12 @@ import (
 
 const host = "api.github.com"
 
+// Comment is a comment on an issue in the fake.
+type Comment struct {
+	ID   int64
+	Body string
+}
+
 // Issue is the state of one issue in the fake.
 type Issue struct {
 	ID     int64
@@ -26,6 +32,8 @@ type Issue struct {
 	Body   string
 	State  string // "open" (default) or "closed"
 	Labels []string
+	// Comments are the comments left on the issue, oldest first.
+	Comments []Comment
 	// PullRequest marks the item as a pull request; GitHub's search returns
 	// those alongside issues.
 	PullRequest bool
@@ -75,6 +83,10 @@ func (f *Fake) Requests() []http.Header {
 // routes registers the handlers. Patterns include method and host.
 func (f *Fake) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+host+"/repos/{owner}/{repo}/issues/{number}", f.getIssue)
+	mux.HandleFunc("POST "+host+"/repos/{owner}/{repo}/issues/{number}/labels", f.addLabels)
+	mux.HandleFunc("DELETE "+host+"/repos/{owner}/{repo}/issues/{number}/labels/{name}", f.removeLabel)
+	mux.HandleFunc("POST "+host+"/repos/{owner}/{repo}/issues/{number}/comments", f.createComment)
+	mux.HandleFunc("GET "+host+"/repos/{owner}/{repo}/issues/{number}/comments", f.listComments)
 	mux.HandleFunc("GET "+host+"/search/issues", f.search)
 }
 
@@ -94,6 +106,7 @@ func (f *Fake) AddIssue(owner, repo string, is Issue) Issue {
 		is.State = "open"
 	}
 	is.Labels = append([]string(nil), is.Labels...)
+	is.Comments = append([]Comment(nil), is.Comments...)
 	rs.issues[is.Number] = &is
 	return is
 }
@@ -112,6 +125,7 @@ func (f *Fake) GetIssue(owner, repo string, number int) (Issue, bool) {
 	}
 	cp := *is
 	cp.Labels = append([]string(nil), is.Labels...)
+	cp.Comments = append([]Comment(nil), is.Comments...)
 	return cp, true
 }
 
