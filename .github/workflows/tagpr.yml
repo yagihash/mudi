@@ -19,28 +19,35 @@ jobs:
   # Creates and updates the release pull request. Once it is merged, creates the tag and a draft GitHub Release.
   # tagpr updates CHANGELOG.md in the release pull request (changelog = true in .tagpr).
   #
-  # The token is this workflow's GITHUB_TOKEN.
-  #   - The repository setting "Allow GitHub Actions to create and approve pull requests" is required (actions.can_approve_pull_requests: true).
-  #   - CI of a pull request created or updated with GITHUB_TOKEN waits for approval (someone with write access clicks "Approve workflows to run").
-  #     ci-ok is a required check, so approve it when releasing and merge after it passes.
-  #   - No ruleset restricts tags or tagpr-* branches to an App: GITHUB_TOKEN could then create neither. Switch to a ghmint token first if one is needed.
+  # The token is always a ghmint token (.github/ghmint/tagpr.rego), not GITHUB_TOKEN. tagpr just uses the one token it is given.
+  #   - The runs that create or update the release pull request are made by the ghmint App. CI of a pull request created or
+  #     updated with GITHUB_TOKEN waits for approval (action_required), but CI of a pull request made by an App runs automatically.
+  #   - The run that creates the tag and the GitHub Release (the push of the release pull request's merge) uses the same token.
+  #     The App is meant to be the only one that can create v* tags, which GITHUB_TOKEN could not do.
+  # tagpr makes its commits through the API, so GitHub signs them.
   tagpr:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # the release branch, the tag and the GitHub Release
-      pull-requests: write # creating and updating the release pull request, labels
+      id-token: write # ghmint
     outputs:
       tag: ${{ steps.tagpr.outputs.tag }}
     steps:
+      - id: token
+        uses: yagihash/ghmint-action@be57533eef7f69550d06f0c93eede5589158281a # v1.0.0
+        with:
+          scope: yagihash/mudi
+          policy: tagpr
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          token: ${{ steps.token.outputs.token }}
           persist-credentials: false
 
       - id: tagpr
         uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1.22.0
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ steps.token.outputs.token }}
 
   # Only when a tag was made: builds the Go binaries (linux/amd64, linux/arm64, darwin/arm64) and the source tarball, uploads
   # them to the draft Release that tagpr created, then publishes it. With immutable releases, no asset can be added or replaced
