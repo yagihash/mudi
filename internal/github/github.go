@@ -4,6 +4,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -130,6 +131,77 @@ func (c *Client) GetIssue(ctx context.Context, owner, repo string, number int) (
 	return is, nil
 }
 
+// Comment is an issue comment.
+type Comment struct {
+	ID   int64
+	Body string
+}
+
+func issuePath(owner, repo string, number int) string {
+	return fmt.Sprintf("/repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repo), number)
+}
+
+func jsonBody(v any) (io.Reader, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.NewReader(data), nil
+}
+
+// AddLabels adds labels to an issue. Labels already on the issue are kept.
+func (c *Client) AddLabels(ctx context.Context, owner, repo string, number int, labels []string) error {
+	body, err := jsonBody(map[string][]string{"labels": labels})
+	if err != nil {
+		return err
+	}
+	_, err = c.do(ctx, http.MethodPost, issuePath(owner, repo, number)+"/labels", body, nil)
+	return err
+}
+
+// RemoveLabel removes one label from an issue. A 404 (the label is not on the
+// issue, or the issue does not exist) is not an error: the goal state, the
+// label being absent, already holds.
+func (c *Client) RemoveLabel(ctx context.Context, owner, repo string, number int, label string) error {
+	_, err := c.do(ctx, http.MethodDelete, issuePath(owner, repo, number)+"/labels/"+url.PathEscape(label), nil, nil)
+	if err != nil && !IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+// CreateComment adds a comment to an issue.
+func (c *Client) CreateComment(ctx context.Context, owner, repo string, number int, body string) error {
+	rb, err := jsonBody(map[string]string{"body": body})
+	if err != nil {
+		return err
+	}
+	_, err = c.do(ctx, http.MethodPost, issuePath(owner, repo, number)+"/comments", rb, nil)
+	return err
+}
+
+// ListComments returns the comments of an issue, oldest first, following
+// pagination.
+func (c *Client) ListComments(ctx context.Context, owner, repo string, number int) ([]Comment, error) {
+	next := baseURL + issuePath(owner, repo, number) + "/comments?per_page=100"
+	var comments []Comment
+	for page := 0; next != "" && page < maxSearchPages; page++ {
+		var res []struct {
+			ID   int64  `json:"id"`
+			Body string `json:"body"`
+		}
+		hdr, err := c.doURL(ctx, http.MethodGet, next, nil, &res)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range res {
+			comments = append(comments, Comment{ID: r.ID, Body: r.Body})
+		}
+		next = nextLink(hdr)
+	}
+	return comments, nil
+}
+
 // maxSearchPages bounds how many pages SearchIssues follows. GitHub's search
 // returns at most 1000 results anyway (10 pages of 100).
 const maxSearchPages = 10
@@ -193,6 +265,9 @@ func (c *Client) doURL(ctx context.Context, method, fullURL string, body io.Read
 	req, err := http.NewRequestWithContext(ctx, method, fullURL, body)
 	if err != nil {
 		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/vnd.github+json")
