@@ -1,13 +1,14 @@
 # Settings of tagpr (https://github.com/Songmu/tagpr).
 #
 # releaseBranch: the branch the release pull request targets.
-# versionFile:   there is no file that holds the version, so "-".
+# versionFile:   there is no file that holds the version (a release sets it with -ldflags "-X main.versionStamp=..."), so "-".
 # vPrefix:       tags look like v0.0.1.
 # changelog:     update CHANGELOG.md in the release pull request (made from the titles of the merged pull requests).
-# release:       create a GitHub Release together with the tag.
+# release:       create the GitHub Release as a draft together with the tag. The release-binaries job of tagpr.yml
+#                uploads the archives and publishes it (immutable releases: no asset can be added after publishing).
 [tagpr]
 	releaseBranch = main
 	versionFile = -
 	vPrefix = true
 	changelog = true
-	release = true
+	release = draft
