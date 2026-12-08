@@ -21,8 +21,9 @@ var testIssue = github.Issue{Number: 7, URL: "https://github.com/octo/a/issues/7
 // fakeRun records commands; it creates the clone directory when `gh repo
 // clone` runs, and answers herdr like the real thing.
 type fakeRun struct {
-	calls   [][]string
-	openErr error
+	calls [][]string
+	// hasWorktree makes `git worktree list` report the issue's branch.
+	hasWorktree bool
 }
 
 func (f *fakeRun) run(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -30,8 +31,15 @@ func (f *fakeRun) run(_ context.Context, name string, args ...string) ([]byte, e
 	switch {
 	case name == "gh" && args[0] == "repo":
 		return nil, os.MkdirAll(filepath.Join(args[3], ".git"), 0o755)
+	case name == "git" && args[2] == "worktree":
+		if f.hasWorktree {
+			return []byte("worktree /w\nbranch refs/heads/mudi/issue-7\n"), nil
+		}
+		return []byte("worktree /c\nbranch refs/heads/main\n"), nil
+	case name == "git" && args[2] == "symbolic-ref":
+		return []byte("origin/main\n"), nil
 	case name == "herdr" && args[1] == "open":
-		return []byte(paneJSON), f.openErr
+		return []byte(paneJSON), nil
 	case name == "herdr" && args[1] == "create":
 		return []byte(paneJSON), nil
 	}
@@ -41,7 +49,7 @@ func (f *fakeRun) run(_ context.Context, name string, args ...string) ([]byte, e
 func TestHandoffClonesThenLaunches(t *testing.T) {
 	root := t.TempDir()
 	clone := filepath.Join(root, "github.com", "octo", "a")
-	f := &fakeRun{openErr: errors.New("no worktree")}
+	f := &fakeRun{}
 	msg, err := newHandoff(f.run, config.Config{GhqRoot: root})(context.Background(), testIssue)
 	if err != nil {
 		t.Fatal(err)
@@ -51,10 +59,11 @@ func TestHandoffClonesThenLaunches(t *testing.T) {
 	}
 	want := [][]string{
 		{"gh", "repo", "clone", "octo/a", clone},
-		{"herdr", "worktree", "open", "--cwd", clone, "--branch", "mudi/issue-7", "--no-focus"},
-		{"herdr", "worktree", "create", "--cwd", clone, "--branch", "mudi/issue-7", "--no-focus"},
+		{"git", "-C", clone, "worktree", "list", "--porcelain"},
+		{"git", "-C", clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"},
+		{"herdr", "worktree", "create", "--cwd", clone, "--branch", "mudi/issue-7", "--base", "origin/main", "--no-focus"},
 		{"herdr", "agent", "start", "mudi-issue-7", "--kind", "claude", "--pane", "w1:p1", "--",
-			"--append-system-prompt", prompt.Default(), prompt.InitialInstruction(testIssue.URL)},
+			"--append-system-prompt", prompt.Default(), "--", prompt.InitialInstruction(testIssue.URL)},
 	}
 	if !reflect.DeepEqual(f.calls, want) {
 		t.Errorf("calls:\n got %q\nwant %q", f.calls, want)
@@ -66,7 +75,7 @@ func TestHandoffExistingCloneSkipsClone(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "github.com", "octo", "a", ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeRun{}
+	f := &fakeRun{hasWorktree: true}
 	if _, err := newHandoff(f.run, config.Config{GhqRoot: root})(context.Background(), testIssue); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +84,7 @@ func TestHandoffExistingCloneSkipsClone(t *testing.T) {
 			t.Errorf("unexpected clone: %q", c)
 		}
 	}
-	if len(f.calls) != 2 || f.calls[0][2] != "open" || f.calls[1][1] != "agent" {
+	if len(f.calls) != 3 || f.calls[1][2] != "open" || f.calls[2][1] != "agent" {
 		t.Errorf("calls = %q", f.calls)
 	}
 }
@@ -108,7 +117,7 @@ func TestHandoffCustomSystemPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := f.calls[len(f.calls)-1]
-	if last[len(last)-2] != "custom prompt" || last[len(last)-3] != "--append-system-prompt" {
+	if last[len(last)-3] != "custom prompt" || last[len(last)-4] != "--append-system-prompt" {
 		t.Errorf("claude args = %q", last)
 	}
 }
@@ -119,10 +128,8 @@ func TestHandoffErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "system prompt") {
 		t.Errorf("err = %v", err)
 	}
-	for _, c := range f.calls {
-		if c[0] == "herdr" {
-			t.Errorf("herdr ran despite the prompt error: %q", c)
-		}
+	if len(f.calls) != 0 {
+		t.Errorf("commands ran despite the prompt error (clone must wait): %q", f.calls)
 	}
 
 	fail := func(_ context.Context, name string, _ ...string) ([]byte, error) {
