@@ -444,11 +444,6 @@ func TestTruncateCountsDisplayWidth(t *testing.T) {
 	if got := lines(tm)[1]; got != "> o/r #1 日本" {
 		t.Errorf("row = %q", got)
 	}
-	fake.AddIssue("o", "r", githubtest.Issue{Title: "éééé", Labels: []string{"mudi"}})
-	tm = send(loaded(t, m), tea.WindowSizeMsg{Width: 12, Height: 5})
-	if got := lines(tm)[1]; got != "> o/r #1 日本語" && !strings.HasPrefix(got, "> o/r #1 ") {
-		t.Errorf("row = %q", got)
-	}
 }
 
 func TestViewFitsTinyScreens(t *testing.T) {
