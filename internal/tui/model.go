@@ -1,0 +1,200 @@
+// Package tui is the Bubble Tea model that lists issues. It owns state and
+// rendering only; it does not start a program, read configuration, or launch
+// anything for the selected issue.
+package tui
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/yagihash/mudi/internal/github"
+)
+
+// Source fetches issues. *github.Client satisfies it.
+type Source interface {
+	SearchIssues(ctx context.Context, query string) ([]github.Issue, error)
+}
+
+type state int
+
+const (
+	stateLoading state = iota
+	stateList
+	stateError
+	stateEmpty
+)
+
+// loadedMsg carries the result of a search.
+type loadedMsg struct {
+	issues []github.Issue
+	err    error
+}
+
+// Model is the issue list.
+type Model struct {
+	src   Source
+	query string
+
+	state  state
+	issues []github.Issue
+	err    error
+
+	cursor int
+	offset int // index of the first visible row
+
+	width, height int
+}
+
+// New returns a model that lists the issues matching query.
+func New(src Source, query string) Model {
+	return Model{src: src, query: query, width: 80, height: 24}
+}
+
+// Init starts the first load.
+func (m Model) Init() tea.Cmd { return m.load() }
+
+func (m Model) load() tea.Cmd {
+	src, query := m.src, m.query
+	return func() tea.Msg {
+		issues, err := src.SearchIssues(context.Background(), query)
+		return loadedMsg{issues: issues, err: err}
+	}
+}
+
+// Update handles a message.
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		m.clamp()
+	case loadedMsg:
+		m.issues, m.err = msg.issues, msg.err
+		m.cursor, m.offset = 0, 0
+		switch {
+		case msg.err != nil:
+			m.state = stateError
+		case len(msg.issues) == 0:
+			m.state = stateEmpty
+		default:
+			m.state = stateList
+		}
+	case tea.KeyMsg:
+		return m.handleKey(msg)
+	}
+	return m, nil
+}
+
+func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	act := actionFor(msg)
+	if act == actQuit {
+		return m, tea.Quit
+	}
+	if m.state == stateList {
+		m.moveCursor(act)
+	}
+	return m, nil
+}
+
+// rows is the number of issue rows that fit: the screen minus the header and
+// the footer.
+func (m Model) rows() int { return max(m.height-2, 1) }
+
+func (m *Model) moveCursor(act action) {
+	switch act {
+	case actUp:
+		m.cursor--
+	case actDown:
+		m.cursor++
+	case actPageUp:
+		m.cursor -= m.rows()
+	case actPageDown:
+		m.cursor += m.rows()
+	case actTop:
+		m.cursor = 0
+	case actBottom:
+		m.cursor = len(m.issues) - 1
+	default:
+		return
+	}
+	m.clamp()
+}
+
+// clamp keeps the cursor in range and the window around it.
+func (m *Model) clamp() {
+	m.cursor = min(max(m.cursor, 0), max(len(m.issues)-1, 0))
+	if m.cursor < m.offset {
+		m.offset = m.cursor
+	}
+	if m.cursor >= m.offset+m.rows() {
+		m.offset = m.cursor - m.rows() + 1
+	}
+	m.offset = max(m.offset, 0)
+}
+
+// View renders the screen.
+func (m Model) View() string {
+	var b strings.Builder
+	switch m.state {
+	case stateLoading:
+		b.WriteString("Loading issues...\n")
+	case stateError:
+		fmt.Fprintf(&b, "Error: %v\n", m.err)
+	case stateEmpty:
+		b.WriteString("No issues found.\n")
+	case stateList:
+		fmt.Fprintf(&b, "%d issues\n", len(m.issues))
+		end := min(m.offset+m.rows(), len(m.issues))
+		for i := m.offset; i < end; i++ {
+			b.WriteString(m.row(i))
+			b.WriteByte('\n')
+		}
+	}
+	b.WriteString(m.footer())
+	return b.String()
+}
+
+func (m Model) row(i int) string {
+	is := m.issues[i]
+	marker := "  "
+	if i == m.cursor {
+		marker = "> "
+	}
+	line := fmt.Sprintf("%s%s #%d %s", marker, is.Repo, is.Number, is.Title)
+	if len(is.Labels) > 0 {
+		line += " [" + strings.Join(is.Labels, ", ") + "]"
+	}
+	return truncate(line, m.width)
+}
+
+func (m Model) footer() string {
+	if m.state == stateList {
+		return "↑/↓ j/k move · pgup/pgdn page · g/G top/bottom · q quit"
+	}
+	return "q quit"
+}
+
+// truncate shortens s to at most width columns, counting East Asian wide
+// characters as two.
+func truncate(s string, width int) string {
+	w := 0
+	for i, r := range s {
+		rw := runeWidth(r)
+		if w+rw > width {
+			return s[:i]
+		}
+		w += rw
+	}
+	return s
+}
+
+func runeWidth(r rune) int {
+	if r >= 0x1100 && (r <= 0x115f || (r >= 0x2e80 && r <= 0xa4cf) || (r >= 0xac00 && r <= 0xd7a3) ||
+		(r >= 0xf900 && r <= 0xfaff) || (r >= 0xfe30 && r <= 0xfe6f) || (r >= 0xff00 && r <= 0xff60) ||
+		(r >= 0xffe0 && r <= 0xffe6) || (r >= 0x1f300 && r <= 0x1faff) || (r >= 0x20000 && r <= 0x3fffd)) {
+		return 2
+	}
+	return 1
+}

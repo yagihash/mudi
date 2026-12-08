@@ -1,0 +1,180 @@
+package tui_test
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/yagihash/mudi/internal/github"
+	"github.com/yagihash/mudi/internal/github/githubtest"
+	"github.com/yagihash/mudi/internal/tui"
+)
+
+const query = "is:open is:issue label:mudi"
+
+// run executes cmd (if any) and feeds the resulting message to the model,
+// without starting a Program.
+func run(m tea.Model, cmd tea.Cmd) tea.Model {
+	if cmd == nil {
+		return m
+	}
+	msg := cmd()
+	if _, ok := msg.(tea.QuitMsg); ok {
+		return m
+	}
+	m, cmd = m.Update(msg)
+	return run(m, cmd)
+}
+
+func send(m tea.Model, msgs ...tea.Msg) tea.Model {
+	for _, msg := range msgs {
+		var cmd tea.Cmd
+		m, cmd = m.Update(msg)
+		m = run(m, cmd)
+	}
+	return m
+}
+
+func key(s string) tea.KeyMsg {
+	switch s {
+	case "down":
+		return tea.KeyMsg{Type: tea.KeyDown}
+	case "up":
+		return tea.KeyMsg{Type: tea.KeyUp}
+	case "enter":
+		return tea.KeyMsg{Type: tea.KeyEnter}
+	case "esc":
+		return tea.KeyMsg{Type: tea.KeyEsc}
+	case "ctrl+c":
+		return tea.KeyMsg{Type: tea.KeyCtrlC}
+	}
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+}
+
+func setup(t *testing.T) (tui.Model, *githubtest.Fake) {
+	t.Helper()
+	fake := githubtest.New(t)
+	return tui.New(github.New(fake.Client(), "tok"), query), fake
+}
+
+func loaded(t *testing.T, m tui.Model) tea.Model {
+	t.Helper()
+	return run(m, m.Init())
+}
+
+func lines(m tea.Model) []string { return strings.Split(m.View(), "\n") }
+
+func TestLoadingThenList(t *testing.T) {
+	m, fake := setup(t)
+	fake.AddIssue("octo", "alpha", githubtest.Issue{Title: "First", Labels: []string{"mudi", "bug"}})
+	fake.AddIssue("octo", "beta", githubtest.Issue{Title: "Second", Labels: []string{"mudi"}})
+	fake.AddIssue("octo", "beta", githubtest.Issue{Title: "Closed", State: "closed", Labels: []string{"mudi"}})
+
+	if v := m.View(); !strings.Contains(v, "Loading") {
+		t.Errorf("before load: %q", v)
+	}
+	v := loaded(t, m).View()
+	for _, want := range []string{"2 issues", "> octo/alpha #1 First [mudi, bug]", "  octo/beta #1 Second [mudi]", "q quit"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("view missing %q:\n%s", want, v)
+		}
+	}
+	if strings.Contains(v, "Closed") {
+		t.Errorf("closed issue listed:\n%s", v)
+	}
+}
+
+func TestCursorMovesAndClamps(t *testing.T) {
+	m, fake := setup(t)
+	for _, title := range []string{"A", "B", "C"} {
+		fake.AddIssue("o", "r", githubtest.Issue{Title: title, Labels: []string{"mudi"}})
+	}
+	var tm tea.Model = loaded(t, m)
+	tm = send(tm, key("up"))
+	if v := tm.View(); !strings.Contains(v, "> o/r #1 A") {
+		t.Errorf("up at top moved cursor:\n%s", v)
+	}
+	tm = send(tm, key("down"), key("j"), key("j"))
+	if v := tm.View(); !strings.Contains(v, "> o/r #3 C") {
+		t.Errorf("down past end:\n%s", v)
+	}
+	tm = send(tm, key("k"))
+	if v := tm.View(); !strings.Contains(v, "> o/r #2 B") {
+		t.Errorf("k:\n%s", v)
+	}
+	tm = send(tm, key("g"))
+	if v := tm.View(); !strings.Contains(v, "> o/r #1 A") {
+		t.Errorf("g:\n%s", v)
+	}
+	tm = send(tm, key("G"))
+	if v := tm.View(); !strings.Contains(v, "> o/r #3 C") {
+		t.Errorf("G:\n%s", v)
+	}
+}
+
+func TestScrolls(t *testing.T) {
+	m, fake := setup(t)
+	for i := 1; i <= 10; i++ {
+		fake.AddIssue("o", "r", githubtest.Issue{Title: fmt.Sprintf("T%d", i), Labels: []string{"mudi"}})
+	}
+	tm := send(loaded(t, m), tea.WindowSizeMsg{Width: 80, Height: 6}) // 4 rows
+	if v := tm.View(); !strings.Contains(v, "T4") || strings.Contains(v, "T5") {
+		t.Errorf("initial window:\n%s", v)
+	}
+	if n := len(lines(tm)); n > 6 {
+		t.Errorf("view has %d lines, screen has 6", n)
+	}
+	tm = send(tm, key("G"))
+	v := tm.View()
+	if !strings.Contains(v, "> o/r #10 T10") || strings.Contains(v, "T6") || !strings.Contains(v, "T7") {
+		t.Errorf("after G:\n%s", v)
+	}
+	tm = send(tm, key("g"))
+	if v := tm.View(); !strings.Contains(v, "> o/r #1 T1") || strings.Contains(v, "T5") {
+		t.Errorf("after g:\n%s", v)
+	}
+	tm = send(tm, tea.KeyMsg{Type: tea.KeyPgDown})
+	if v := tm.View(); !strings.Contains(v, "> o/r #5 T5") {
+		t.Errorf("after pgdn:\n%s", v)
+	}
+}
+
+func TestEmpty(t *testing.T) {
+	m, _ := setup(t)
+	v := loaded(t, m).View()
+	if !strings.Contains(v, "No issues found.") {
+		t.Errorf("empty view:\n%s", v)
+	}
+}
+
+type failTransport struct{}
+
+func (failTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("boom")
+}
+
+func TestError(t *testing.T) {
+	c := github.New(&http.Client{Transport: failTransport{}}, "tok")
+	v := loaded(t, tui.New(c, query)).View()
+	if !strings.Contains(v, "Error:") || !strings.Contains(v, "boom") {
+		t.Errorf("error view:\n%s", v)
+	}
+}
+
+func TestQuit(t *testing.T) {
+	m, fake := setup(t)
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "A", Labels: []string{"mudi"}})
+	for _, k := range []tea.KeyMsg{key("q"), key("ctrl+c")} {
+		_, cmd := loaded(t, m).Update(k)
+		if cmd == nil {
+			t.Fatalf("%v: no command", k)
+		}
+		if _, ok := cmd().(tea.QuitMsg); !ok {
+			t.Errorf("%v: not quit", k)
+		}
+	}
+}
