@@ -7,31 +7,213 @@ on:
 
 permissions: {}
 
+# One run at a time, and only one pending run per group: a newer run replaces the pending one. So the push of the merge of a
+# release pull request (its merge commit message is "Merge pull request #N from <owner>/tagpr-from-<version>") runs in a group
+# of its own (the commit SHA). In the shared group, a run for another pull request merged right after it could replace it, and
+# the tag would never be made.
 concurrency:
-  group: tagpr
+  group: tagpr-${{ contains(github.event.head_commit.message, '/tagpr-from-') && github.sha || 'main' }}
   cancel-in-progress: false
 
 jobs:
-  # リリース PR を作る・更新する。マージされたら、タグと GitHub Release を作る。
-  # CHANGELOG.md は、tagpr がリリース PR の中で更新する（.tagpr の changelog = true）。
+  # Creates and updates the release pull request. Once it is merged, creates the tag and a draft GitHub Release.
+  # tagpr updates CHANGELOG.md in the release pull request (changelog = true in .tagpr).
   #
-  # トークンは、このワークフローの GITHUB_TOKEN を使う。
-  #   - リポジトリの設定 "Allow GitHub Actions to create and approve pull requests" が必要（actions.can_approve_pull_requests: true）。
-  #   - GITHUB_TOKEN で作った・更新した PR の CI は、承認待ちで止まる（書き込みの権限を持つ人が "Approve workflows to run" を押すと実行される）。
-  #     ci-ok は必須のチェックなので、リリースするときに承認して、成功してからマージする。
-  #   - tag を App だけに限る ruleset（Restrict release tag）と、tagpr-* ブランチを App だけに限る ruleset（tagpr branch）は、
-  #     GITHUB_TOKEN では tag もブランチも作れなくなるので、置かない。必要なら、ghmint のトークンに切り替えてから足す。
+  # The token is this workflow's GITHUB_TOKEN.
+  #   - The repository setting "Allow GitHub Actions to create and approve pull requests" is required (actions.can_approve_pull_requests: true).
+  #   - CI of a pull request created or updated with GITHUB_TOKEN waits for approval (someone with write access clicks "Approve workflows to run").
+  #     ci-ok is a required check, so approve it when releasing and merge after it passes.
+  #   - No ruleset restricts tags or tagpr-* branches to an App: GITHUB_TOKEN could then create neither. Switch to a ghmint token first if one is needed.
   tagpr:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # リリース PR のブランチ、タグ、GitHub Release
-      pull-requests: write # リリース PR の作成と更新、ラベル
+      contents: write # the release branch, the tag and the GitHub Release
+      pull-requests: write # creating and updating the release pull request, labels
+    outputs:
+      tag: ${{ steps.tagpr.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1.22.0
+      - id: tagpr
+        uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1.22.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+  # Only when a tag was made: builds the Go binaries (linux/amd64, linux/arm64, darwin/arm64) and the source tarball, uploads
+  # them to the draft Release that tagpr created, then publishes it. With immutable releases, no asset can be added or replaced
+  # after publishing. If a job fails, the Release stays a draft: fix it and use "Re-run failed jobs".
+  # Two things can be verified:
+  #   - build provenance (actions/attest-build-provenance):
+  #       gh attestation verify mudi_X.Y.Z_linux_amd64.tar.gz --repo yagihash/mudi --signer-workflow yagihash/mudi/.github/workflows/tagpr.yml
+  #   - the release attestation (made by immutable releases on publishing):
+  #       gh release verify-asset vX.Y.Z mudi_X.Y.Z_linux_amd64.tar.gz --repo yagihash/mudi
+  # The build itself is scripts/build-release-archives.sh (the go job of ci.yml runs the same on pull requests).
+  #
+  # Three jobs, so that each permission is given only where it is needed:
+  #   - release-build: the build. contents: read only.
+  #   - release-attest: signs and stores the build provenance (id-token and attestations). Runs no outside code.
+  #   - release-binaries: uploads to and publishes the Release (contents: write), and verifies the release attestation.
+  release-build:
+    needs: tagpr
+    if: needs.tagpr.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # check out the tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.tagpr.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build
+        env:
+          TAG: ${{ needs.tagpr.outputs.tag }}
+        run: scripts/build-release-archives.sh "${TAG#v}" "refs/tags/${TAG}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: |
+            dist/*.tar.gz
+            dist/*_checksums.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  release-attest:
+    needs: [tagpr, release-build]
+    if: needs.tagpr.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write # sign the build provenance (Sigstore)
+      attestations: write # store the build provenance
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*_checksums.txt
+
+  release-binaries:
+    needs: [tagpr, release-attest]
+    if: needs.tagpr.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # upload to the draft Release and publish it
+    steps:
+      - id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.tagpr.outputs.tag }}
+        run: |
+          set -euo pipefail
+          echo "draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)" >> "$GITHUB_OUTPUT"
+      - if: steps.state.outputs.draft == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+      # --clobber is for re-running a run that failed while the Release was still a draft.
+      - name: Upload to the draft and publish
+        if: steps.state.outputs.draft == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.tagpr.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" dist/*.tar.gz dist/*_checksums.txt --clobber
+          gh release edit "$TAG" --draft=false
+      # The release attestation is made on publishing and may not be visible at once, so retry for a while.
+      # Also check that every asset is there (4 tar.gz: 3 binaries and the source, plus the checksums).
+      - name: Verify the release attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.tagpr.outputs.tag }}
+        run: |
+          set -euo pipefail
+          n=$(gh release view "$TAG" --json assets --jq '[.assets[].name | select(endswith(".tar.gz") or endswith("_checksums.txt"))] | length')
+          if [ "$n" -ne 5 ]; then
+            echo "the Release of ${TAG} has ${n} of the 5 expected assets (3 binary archives, the source tarball and the checksums)" >&2
+            exit 1
+          fi
+          for _ in 1 2 3 4 5 6; do
+            if gh release verify "$TAG"; then exit 0; fi
+            sleep 10
+          done
+          echo "the release attestation of ${TAG} could not be verified" >&2
+          exit 1
+
+  # Only when a tag was made: rewrites url and sha256 of the tap's formula (Formula/mudi.rb in yagihash/homebrew-tap).
+  # The url is the source tarball of the Release. Runs after release-binaries has published it (needs).
+  # The token can write only to homebrew-tap (ghmint, homebrew-tap/.github/ghmint/bump-tap.rego; the sub is environment:release).
+  # It writes through the Contents API, so the commit is Verified.
+  bump-tap:
+    needs: [tagpr, release-binaries]
+    if: needs.tagpr.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: release
+      deployment: false
+    permissions:
+      id-token: write # ghmint
+      contents: read # check out scripts/rewrite-formula.sh
+      attestations: read # `gh attestation verify`
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.tagpr.outputs.tag }}
+          persist-credentials: false
+      # Verify the tarball before writing it into the formula: if either check fails, the formula is left as it is.
+      - name: Verify the source tarball
+        id: tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.tagpr.outputs.tag }}
+        run: |
+          set -euo pipefail
+          name="mudi_${TAG#v}_source.tar.gz"
+          mkdir -p "$RUNNER_TEMP/source"
+          gh release download "$TAG" --pattern "$name" --dir "$RUNNER_TEMP/source"
+          gh attestation verify "$RUNNER_TEMP/source/$name" --repo "$GH_REPO" \
+            --signer-workflow "${GH_REPO}/.github/workflows/tagpr.yml"
+          gh release verify-asset "$TAG" "$RUNNER_TEMP/source/$name" --repo "$GH_REPO"
+          echo "path=$RUNNER_TEMP/source/$name" >> "$GITHUB_OUTPUT"
+      - id: token
+        uses: yagihash/ghmint-action@be57533eef7f69550d06f0c93eede5589158281a # v1.0.0
+        with:
+          scope: yagihash/homebrew-tap
+          policy: bump-tap
+      - name: Update the formula
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TAG: ${{ needs.tagpr.outputs.tag }}
+          TARBALL: ${{ steps.tarball.outputs.path }}
+        run: |
+          set -euo pipefail
+          repo=yagihash/homebrew-tap
+          path=Formula/mudi.rb
+          url="https://github.com/yagihash/mudi/releases/download/${TAG}/mudi_${TAG#v}_source.tar.gz"
+          sha=$(sha256sum "$TARBALL" | cut -d' ' -f1)
+          blob=$(gh api "repos/${repo}/contents/${path}" --jq .sha)
+          gh api "repos/${repo}/contents/${path}" --jq .content | base64 -d | scripts/rewrite-formula.sh "$url" "$sha" > mudi.rb
+          gh api -X PUT "repos/${repo}/contents/${path}" \
+            -f message="mudi ${TAG#v}" \
+            -f content="$(base64 -w0 mudi.rb)" \
+            -f sha="$blob"

@@ -18,6 +18,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      go: ${{ steps.filter.outputs.go }}
       workflows: ${{ steps.filter.outputs.workflows }}
     steps:
       - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
@@ -35,7 +36,16 @@ jobs:
         with:
           token: ${{ github.token }}
           filters: |
-            # ghalint / jactionlint の検査対象（と、その設定）だけを見る。.github/ 配下でも CODEOWNERS や release.yml などでは走らせない。
+            # The Go code and the release build (scripts/build-release-archives.sh also runs on pull requests).
+            go:
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
+              - 'scripts/**'
+              - 'LICENSE'
+              - '.github/workflows/ci.yml'
+              - '.github/workflows/tagpr.yml'
+            # Only what ghalint / jactionlint check (and their settings). Files under .github/ such as CODEOWNERS or release.yml do not trigger them.
             workflows:
               - '.github/workflows/**'
               - '**/action.yml'
@@ -68,11 +78,31 @@ jobs:
 
       - uses: yagihash/actions/check-actions-security@9523f466327c0906d3401ad46cb5c20ff6d75ab6 # v0.3.0
 
+  go:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet ./...
+      - run: go test ./...
+      # The same build as a release, with a dummy version.
+      - run: scripts/build-release-archives.sh 0.0.0-ci
+
   # The one check that a ruleset requires. Every job above is in `needs`: it fails when one of them failed or was cancelled, and passes
   # when they passed or were skipped (no workflow changed). A job added above has to be added here.
   ci-ok:
     if: always()
-    needs: [changes, check-actions-security]
+    needs: [changes, check-actions-security, go]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -81,4 +111,4 @@ jobs:
         with:
           needs: ${{ toJSON(needs) }}
           filter-job: changes
-          filter-outputs: workflows
+          filter-outputs: go workflows
