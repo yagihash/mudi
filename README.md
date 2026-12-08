@@ -35,6 +35,20 @@ mudi help      # print the usage
 
 How mudi decides which repository an issue's work happens in is not decided yet.
 
+## Configuration
+
+mudi reads an optional JSON file at `$XDG_CONFIG_HOME/mudi/config.json` (`~/.config/mudi/config.json` when `XDG_CONFIG_HOME` is empty). Every key is optional; missing keys, or a missing file, mean the defaults. A malformed file or an unknown key is an error.
+
+```json
+{
+  "base_query": "user:yagihash",
+  "exclude_labels": ["needs_human", "unclear_description"]
+}
+```
+
+- `base_query`: GitHub issue-search qualifiers that scope the listing (for example `user:octo`, `org:octo` or `repo:octo/a`). mudi adds `is:open is:issue` itself. The default is `user:yagihash`, which is provisional.
+- `exclude_labels`: issues with any of these labels are not listed. The default is `needs_human` and `unclear_description`; `[]` excludes nothing.
+
 ## Development
 
 ```sh
