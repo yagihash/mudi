@@ -1,9 +1,7 @@
 package github
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -16,14 +14,6 @@ type IssueID int64
 
 func issuesPath(owner, repo string) string {
 	return fmt.Sprintf("/repos/%s/%s/issues", url.PathEscape(owner), url.PathEscape(repo))
-}
-
-func jsonBody(v any) (*bytes.Reader, error) {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	return bytes.NewReader(data), nil
 }
 
 // CreateIssue creates an issue in owner/repo (POST /repos/{owner}/{repo}/issues).
