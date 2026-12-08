@@ -1,0 +1,3 @@
+# Known findings are recorded in .github/jactionlint-baseline.json (written with jactionlint --baseline-write):
+# pull_request_target in auto-merge.yml, which checks out and runs nothing of the pull request.
+baseline: auto
