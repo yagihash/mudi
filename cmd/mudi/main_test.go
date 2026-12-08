@@ -74,9 +74,10 @@ func TestRunDoctorMissing(t *testing.T) {
 
 // stubList replaces the seams of the issue list and returns what runTUI got.
 type listCall struct {
-	called bool
-	src    tui.Source
-	query  string
+	called  bool
+	src     tui.Source
+	query   string
+	handoff tui.Handoff
 }
 
 func stubList(t *testing.T, cfg config.Config, cfgErr error, token string, tokenErr error, fake *githubtest.Fake) *listCall {
@@ -89,8 +90,8 @@ func stubList(t *testing.T, cfg config.Config, cfgErr error, token string, token
 	if fake != nil {
 		httpClient = fake.Client()
 	}
-	runTUI = func(src tui.Source, query string) error {
-		call.called, call.src, call.query = true, src, query
+	runTUI = func(src tui.Source, query string, h tui.Handoff) error {
+		call.called, call.src, call.query, call.handoff = true, src, query, h
 		return nil
 	}
 	return call
@@ -150,12 +151,34 @@ func TestRunListConfigError(t *testing.T) {
 
 func TestRunListTUIError(t *testing.T) {
 	stubList(t, config.Default(), nil, "tok", nil, nil)
-	runTUI = func(tui.Source, string) error { return errors.New("no tty") }
+	runTUI = func(tui.Source, string, tui.Handoff) error { return errors.New("no tty") }
 	var stdout, stderr bytes.Buffer
 	if code := run(nil, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
 	if !strings.Contains(stderr.String(), "no tty") {
 		t.Errorf("stderr = %q", stderr.String())
+	}
+}
+
+func TestRunPassesHandoffToTUI(t *testing.T) {
+	call := stubList(t, config.Config{GhqRoot: t.TempDir()}, nil, "tok", nil, nil)
+	f := &fakeRun{}
+	old := runner
+	t.Cleanup(func() { runner = old })
+	runner = f.run
+
+	var stdout, stderr bytes.Buffer
+	if code := run(nil, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+	}
+	if call.handoff == nil {
+		t.Fatal("no handoff given to the TUI")
+	}
+	if _, err := call.handoff(context.Background(), testIssue); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) == 0 || f.calls[0][0] != "gh" {
+		t.Errorf("handoff did not use the runner: %q", f.calls)
 	}
 }
