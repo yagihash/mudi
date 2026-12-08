@@ -206,33 +206,61 @@ func (c *Client) ListComments(ctx context.Context, owner, repo string, number in
 // returns at most 1000 results anyway (10 pages of 100).
 const maxSearchPages = 10
 
-// SearchIssues runs an issue search (GET /search/issues) and returns the
-// matching issues, following pagination up to maxSearchPages pages. "is:issue"
-// is added to query so pull requests are not returned.
+// SearchResult is the outcome of an issue search.
+type SearchResult struct {
+	Issues []Issue
+	// Total is the number of matches GitHub reports (total_count). It can be
+	// larger than len(Issues): a search returns at most 1000 results.
+	Total int
+	// Truncated reports that GitHub has matches that Issues does not hold.
+	Truncated bool
+	// Incomplete reports that GitHub says the search timed out and the
+	// results may be missing matches (incomplete_results).
+	Incomplete bool
+}
+
+// SearchIssues runs an issue search and returns the matching issues. It
+// ignores whether the result is truncated or incomplete; use Search to know.
 func (c *Client) SearchIssues(ctx context.Context, query string) ([]Issue, error) {
+	res, err := c.Search(ctx, query)
+	return res.Issues, err
+}
+
+// Search runs an issue search (GET /search/issues) and returns the matching
+// issues, following pagination up to maxSearchPages pages. "is:issue" is
+// added to query so pull requests are not returned. The result says when
+// GitHub has more matches than were fetched, or flagged the search incomplete.
+func (c *Client) Search(ctx context.Context, query string) (SearchResult, error) {
 	params := url.Values{
 		"q":        {strings.TrimSpace(query + " is:issue")},
 		"per_page": {"100"},
 	}
 	next := baseURL + "/search/issues?" + params.Encode()
-	var issues []Issue
+	var out SearchResult
+	fetched := 0
 	for page := 0; next != "" && page < maxSearchPages; page++ {
 		var res struct {
-			Items []issueJSON `json:"items"`
+			TotalCount        int         `json:"total_count"`
+			IncompleteResults bool        `json:"incomplete_results"`
+			Items             []issueJSON `json:"items"`
 		}
 		hdr, err := c.doURL(ctx, http.MethodGet, next, nil, &res)
 		if err != nil {
-			return nil, err
+			return SearchResult{}, err
 		}
+		out.Total = res.TotalCount
+		out.Incomplete = out.Incomplete || res.IncompleteResults
+		fetched += len(res.Items)
 		for _, j := range res.Items {
 			if j.PullRequest != nil {
 				continue
 			}
-			issues = append(issues, j.issue())
+			out.Issues = append(out.Issues, j.issue())
 		}
 		next = nextLink(hdr)
 	}
-	return issues, nil
+	out.Truncated = out.Total > fetched
+	return out, nil
 }
 
 // nextLink returns the rel="next" URL of a Link header, or "" if there is

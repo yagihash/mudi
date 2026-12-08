@@ -373,13 +373,13 @@ func TestStartWithoutHandoffDoesNothing(t *testing.T) {
 	}
 }
 
-// blockingSource blocks in SearchIssues until its context is cancelled.
+// blockingSource blocks in Search until its context is cancelled.
 type blockingSource struct{ ctxs chan context.Context }
 
-func (b blockingSource) SearchIssues(ctx context.Context, _ string) ([]github.Issue, error) {
+func (b blockingSource) Search(ctx context.Context, _ string) (github.SearchResult, error) {
 	b.ctxs <- ctx
 	<-ctx.Done()
-	return nil, ctx.Err()
+	return github.SearchResult{}, ctx.Err()
 }
 
 func TestQuitWhileLoadingCancelsAndQuits(t *testing.T) {
@@ -560,5 +560,16 @@ func TestViewFitsTinyScreens(t *testing.T) {
 		if n := len(lines(tm)); n > h {
 			t.Errorf("detail: %d lines on a %d-line screen:\n%s", n, h, tm.View())
 		}
+	}
+}
+
+func TestListHeaderSaysWhenResultsAreTruncated(t *testing.T) {
+	m, fake := setup(t)
+	for i := 0; i < 1001; i++ {
+		fake.AddIssue("octo", "a", githubtest.Issue{Title: "t", Labels: []string{"mudi"}})
+	}
+	tm := loaded(t, m)
+	if first := lines(tm)[0]; !strings.Contains(first, "1000 of 1001 issues") {
+		t.Errorf("header = %q", first)
 	}
 }

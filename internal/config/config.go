@@ -104,6 +104,11 @@ func Load(path string) (Config, error) {
 	if raw.ExcludeLabels != nil {
 		cfg.ExcludeLabels = raw.ExcludeLabels
 	}
+	for _, l := range cfg.ExcludeLabels {
+		if strings.ContainsAny(l, "\"\\") {
+			return Config{}, fmt.Errorf("config: parse %s: exclude_labels: label %q contains a quote or a backslash, which a GitHub search query cannot express", path, l)
+		}
+	}
 	if raw.GhqRoot != nil {
 		cfg.GhqRoot = *raw.GhqRoot
 	}

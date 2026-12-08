@@ -251,3 +251,25 @@ func TestComments(t *testing.T) {
 		t.Errorf("CreateComment on missing issue: err = %v, want not found", err)
 	}
 }
+
+func TestSearchReportsTruncation(t *testing.T) {
+	c, fake := newClient(t)
+	for i := 1; i <= 1001; i++ {
+		fake.AddIssue("octo", "a", githubtest.Issue{Title: fmt.Sprintf("issue %d", i)})
+	}
+	res, err := c.Search(context.Background(), "repo:octo/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Issues) != 1000 || res.Total != 1001 || !res.Truncated {
+		t.Errorf("got %d issues, total %d, truncated %v; want 1000, 1001, true", len(res.Issues), res.Total, res.Truncated)
+	}
+
+	res, err = c.Search(context.Background(), "repo:octo/none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Truncated || res.Incomplete {
+		t.Errorf("empty search: %+v", res)
+	}
+}

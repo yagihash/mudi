@@ -57,3 +57,26 @@ func TestTokenErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestExecRunner(t *testing.T) {
+	ctx := context.Background()
+
+	out, err := ExecRunner(ctx, "sh", "-c", "echo hello")
+	if err != nil || string(out) != "hello\n" {
+		t.Errorf("success: out = %q, err = %v", out, err)
+	}
+
+	_, err = ExecRunner(ctx, "sh", "-c", "echo boom >&2; exit 3")
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 3 {
+		t.Errorf("failure: err = %v, want an *exec.ExitError with code 3", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Errorf("failure: err = %v, want stderr in the message", err)
+	}
+
+	_, err = ExecRunner(ctx, "mudi-no-such-command")
+	if !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("missing command: err = %v, want exec.ErrNotFound", err)
+	}
+}

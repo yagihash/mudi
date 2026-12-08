@@ -143,3 +143,16 @@ func TestQueryAgainstFake(t *testing.T) {
 		t.Errorf("default query: %v", err)
 	}
 }
+
+func TestLoadRejectsLabelsThatCannotBeQueried(t *testing.T) {
+	for _, label := range []string{`a\"b`, `a\\b`} {
+		p := write(t, `{"exclude_labels": ["`+label+`"]}`)
+		if _, err := config.Load(p); err == nil {
+			t.Errorf("label %q: want error", label)
+		}
+	}
+	p := write(t, `{"exclude_labels": ["needs human", "wip"]}`)
+	if _, err := config.Load(p); err != nil {
+		t.Errorf("plain labels: %v", err)
+	}
+}

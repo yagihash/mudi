@@ -20,3 +20,17 @@ func TestParseQueryRejectsUnsupported(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitTokensMatchesFieldsOutsideQuotes(t *testing.T) {
+	in := "is:open\t-label:x\nrepo:o/r user:u　org:g  label:\"a  b\""
+	got := splitTokens(in)
+	want := []string{"is:open", "-label:x", "repo:o/r", "user:u", "org:g", `label:"a  b"`}
+	if len(got) != len(want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("token %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
