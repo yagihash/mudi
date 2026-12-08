@@ -372,3 +372,24 @@ func TestStartWithoutHandoffDoesNothing(t *testing.T) {
 		t.Error("start without a handoff returned a command")
 	}
 }
+
+func TestControlCharsStripped(t *testing.T) {
+	m, fake := setup(t)
+	fake.AddIssue("o", "r", githubtest.Issue{
+		Title:  "ti\x1b[31mtle\r\nx\u009b",
+		Body:   "a\x1b]0;pwn\x07b\r\nc\td\rf\x7f",
+		Labels: []string{"mudi", "la\x1b[2Jbel"},
+	})
+	tm := send(loaded(t, m), tea.WindowSizeMsg{Width: 80, Height: 10})
+	list := tm.View()
+	if strings.ContainsAny(list, "\x1b\x07\x7f\u009b") || !strings.Contains(list, "ti[31mtle x") || !strings.Contains(list, "la[2Jbel") {
+		t.Errorf("list:\n%q", list)
+	}
+	detail := send(tm, key("enter")).View()
+	if strings.ContainsAny(detail, "\x1b\x07\x7f\u009b\r") {
+		t.Errorf("detail:\n%q", detail)
+	}
+	if !strings.Contains(detail, "a]0;pwnb\nc d") {
+		t.Errorf("body newline/tab handling:\n%q", detail)
+	}
+}

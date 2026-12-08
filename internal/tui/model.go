@@ -177,14 +177,14 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // wrapBody wraps the open issue's body to the screen width.
 func (m *Model) wrapBody() {
 	m.body = nil
-	body := strings.ReplaceAll(m.issues[m.cursor].Body, "\r\n", "\n")
+	body := cleanBody(m.issues[m.cursor].Body)
 	body = strings.TrimRight(body, "\n")
 	if body == "" {
 		m.scroll = 0
 		return
 	}
 	for _, line := range strings.Split(body, "\n") {
-		m.body = append(m.body, wrap(strings.ReplaceAll(line, "\t", "    "), m.width)...)
+		m.body = append(m.body, wrap(line, m.width)...)
 	}
 	m.scroll = min(m.scroll, m.maxScroll())
 }
@@ -260,8 +260,8 @@ func (m Model) View() string {
 		b.WriteString("No issues found.\n")
 	case stateDetail:
 		is := m.issues[m.cursor]
-		b.WriteString(truncate(fmt.Sprintf("%s #%d %s", is.Repo, is.Number, is.Title), m.width) + "\n")
-		b.WriteString(truncate(is.URL, m.width) + "\n")
+		b.WriteString(truncate(fmt.Sprintf("%s #%d %s", is.Repo, is.Number, cleanLine(is.Title)), m.width) + "\n")
+		b.WriteString(truncate(cleanLine(is.URL), m.width) + "\n")
 		if len(m.body) == 0 {
 			b.WriteString("(no description)\n")
 		}
@@ -287,9 +287,9 @@ func (m Model) row(i int) string {
 	if i == m.cursor {
 		marker = "> "
 	}
-	line := fmt.Sprintf("%s%s #%d %s", marker, is.Repo, is.Number, is.Title)
+	line := fmt.Sprintf("%s%s #%d %s", marker, cleanLine(is.Repo.String()), is.Number, cleanLine(is.Title))
 	if len(is.Labels) > 0 {
-		line += " [" + strings.Join(is.Labels, ", ") + "]"
+		line += " [" + cleanLine(strings.Join(is.Labels, ", ")) + "]"
 	}
 	return truncate(line, m.width)
 }
