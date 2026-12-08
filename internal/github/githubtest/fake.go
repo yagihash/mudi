@@ -45,12 +45,15 @@ type Fake struct {
 	mu       sync.Mutex
 	repos    map[string]*repoState // keyed by "owner/name"
 	nextID   int64
+	parents  map[int64]issueRef   // sub-issue id -> parent
+	children map[issueRef][]int64 // parent -> sub-issue ids in order
 	requests []http.Header
 }
 
 // New starts a fake GitHub that is shut down when the test ends.
 func New(t testing.TB) *Fake {
-	f := &Fake{t: t, repos: map[string]*repoState{}, nextID: 1000}
+	f := &Fake{t: t, repos: map[string]*repoState{}, nextID: 1000,
+		parents: map[int64]issueRef{}, children: map[issueRef][]int64{}}
 	mux := http.NewServeMux()
 	f.routes(mux)
 	f.server = httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -76,6 +79,9 @@ func (f *Fake) Requests() []http.Header {
 func (f *Fake) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+host+"/repos/{owner}/{repo}/issues/{number}", f.getIssue)
 	mux.HandleFunc("GET "+host+"/search/issues", f.search)
+	mux.HandleFunc("POST "+host+"/repos/{owner}/{repo}/issues", f.createIssue)
+	mux.HandleFunc("POST "+host+"/repos/{owner}/{repo}/issues/{number}/sub_issues", f.addSubIssue)
+	mux.HandleFunc("GET "+host+"/repos/{owner}/{repo}/issues/{number}/sub_issues", f.listSubIssues)
 }
 
 // AddIssue adds an issue to owner/repo (creating the repository if needed)
