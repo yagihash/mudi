@@ -75,6 +75,7 @@ func (f *Fake) Requests() []http.Header {
 // routes registers the handlers. Patterns include method and host.
 func (f *Fake) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+host+"/repos/{owner}/{repo}/issues/{number}", f.getIssue)
+	mux.HandleFunc("GET "+host+"/search/issues", f.search)
 }
 
 // AddIssue adds an issue to owner/repo (creating the repository if needed)

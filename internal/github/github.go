@@ -130,6 +130,58 @@ func (c *Client) GetIssue(ctx context.Context, owner, repo string, number int) (
 	return is, nil
 }
 
+// maxSearchPages bounds how many pages SearchIssues follows. GitHub's search
+// returns at most 1000 results anyway (10 pages of 100).
+const maxSearchPages = 10
+
+// SearchIssues runs an issue search (GET /search/issues) and returns the
+// matching issues, following pagination up to maxSearchPages pages. "is:issue"
+// is added to query so pull requests are not returned.
+func (c *Client) SearchIssues(ctx context.Context, query string) ([]Issue, error) {
+	params := url.Values{
+		"q":        {strings.TrimSpace(query + " is:issue")},
+		"per_page": {"100"},
+	}
+	next := baseURL + "/search/issues?" + params.Encode()
+	var issues []Issue
+	for page := 0; next != "" && page < maxSearchPages; page++ {
+		var res struct {
+			Items []issueJSON `json:"items"`
+		}
+		hdr, err := c.doURL(ctx, http.MethodGet, next, nil, &res)
+		if err != nil {
+			return nil, err
+		}
+		for _, j := range res.Items {
+			if j.PullRequest != nil {
+				continue
+			}
+			issues = append(issues, j.issue())
+		}
+		next = nextLink(hdr)
+	}
+	return issues, nil
+}
+
+// nextLink returns the rel="next" URL of a Link header, or "" if there is
+// none or it does not point at the GitHub API (the token must not be sent
+// elsewhere).
+func nextLink(h http.Header) string {
+	for _, v := range h.Values("Link") {
+		for _, part := range strings.Split(v, ",") {
+			target, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+			if !strings.Contains(params, `rel="next"`) {
+				continue
+			}
+			target = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(target), "<"), ">")
+			if strings.HasPrefix(target, baseURL+"/") {
+				return target
+			}
+		}
+	}
+	return ""
+}
+
 // do sends a request to pathAndQuery (relative to the API base URL) and
 // decodes a JSON response into out when out is non-nil. It returns the
 // response headers.

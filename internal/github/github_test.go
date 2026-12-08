@@ -2,6 +2,7 @@ package github_test
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -87,5 +88,85 @@ func TestRequestHeaders(t *testing.T) {
 	}
 	if h.Get("X-GitHub-Api-Version") == "" {
 		t.Error("X-GitHub-Api-Version not set")
+	}
+}
+
+func titles(issues []github.Issue) []string {
+	var out []string
+	for _, is := range issues {
+		out = append(out, is.Title)
+	}
+	return out
+}
+
+func TestSearchIssues(t *testing.T) {
+	c, fake := newClient(t)
+	fake.AddIssue("octo", "a", githubtest.Issue{Title: "plain"})
+	fake.AddIssue("octo", "a", githubtest.Issue{Title: "needs human", Labels: []string{"needs_human"}})
+	fake.AddIssue("octo", "a", githubtest.Issue{Title: "closed", State: "closed"})
+	fake.AddIssue("octo", "a", githubtest.Issue{Title: "a pull request", PullRequest: true})
+	fake.AddIssue("octo", "b", githubtest.Issue{Title: "other repo", Labels: []string{"bug"}})
+	fake.AddIssue("someone", "c", githubtest.Issue{Title: "other owner"})
+
+	for _, tc := range []struct {
+		name, query string
+		want        []string
+	}{
+		{"open issues of a user", "is:open user:octo", []string{"plain", "needs human", "other repo"}},
+		{"exclude label", "is:open user:octo -label:needs_human", []string{"plain", "other repo"}},
+		{"include label", "is:open org:octo label:needs_human", []string{"needs human"}},
+		{"one repo", "is:open repo:octo/b", []string{"other repo"}},
+		{"closed", "is:closed repo:octo/a", []string{"closed"}},
+		{"quoted label", `repo:octo/a label:"needs_human"`, []string{"needs human"}},
+		{"no match", "repo:octo/a label:nothing", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := c.SearchIssues(context.Background(), tc.query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(titles(got), tc.want) {
+				t.Errorf("SearchIssues(%q) = %v, want %v", tc.query, titles(got), tc.want)
+			}
+		})
+	}
+}
+
+func TestSearchIssuesFields(t *testing.T) {
+	c, fake := newClient(t)
+	added := fake.AddIssue("octo", "a", githubtest.Issue{Title: "t", Body: "b", Labels: []string{"x"}})
+	got, err := c.SearchIssues(context.Background(), "repo:octo/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.Issue{{
+		ID: added.ID, Number: 1, Title: "t", Body: "b", State: "open", Labels: []string{"x"},
+		URL: "https://github.com/octo/a/issues/1", Repo: github.Repo{Owner: "octo", Name: "a"},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestSearchIssuesPaging(t *testing.T) {
+	c, fake := newClient(t)
+	const n = 250
+	for i := 1; i <= n; i++ {
+		fake.AddIssue("octo", "a", githubtest.Issue{Title: fmt.Sprintf("issue %d", i)})
+	}
+	got, err := c.SearchIssues(context.Background(), "repo:octo/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != n {
+		t.Fatalf("got %d issues, want %d", len(got), n)
+	}
+	for i, is := range got {
+		if is.Number != i+1 {
+			t.Fatalf("issue %d has number %d", i, is.Number)
+		}
+	}
+	if reqs := fake.Requests(); len(reqs) != 3 {
+		t.Errorf("got %d requests, want 3 pages", len(reqs))
 	}
 }
