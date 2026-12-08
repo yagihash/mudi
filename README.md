@@ -2,7 +2,7 @@
 
 mudi is a TUI that lists the open GitHub issues collected in one repository and hands the one you pick to Claude Code, running in a herdr worktree.
 
-> **Status:** under development. Right now the command only has `version` and `help`; the TUI itself is not there yet.
+> **Status:** under development. The issue list works; handing an issue to Claude Code is not there yet.
 
 ## Requirements
 
@@ -29,9 +29,13 @@ go install github.com/yagihash/mudi/cmd/mudi@latest
 ## Usage
 
 ```sh
+mudi           # open the issue list
 mudi version   # print the version
+mudi doctor    # check that gh, herdr and claude are on PATH
 mudi help      # print the usage
 ```
+
+Run without arguments, mudi reads the [configuration](#configuration), takes the token of your `gh` login session (`gh auth token`; run `gh auth login` first), and opens a list of the open issues the configuration selects. If the configuration or the token cannot be obtained, mudi prints the reason to stderr and exits with a non-zero status.
 
 How mudi decides which repository an issue's work happens in is not decided yet.
 
