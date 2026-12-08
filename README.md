@@ -1,8 +1,8 @@
 # mudi
 
-mudi is a TUI that lists the open GitHub issues collected in one repository and hands the one you pick to Claude Code, running in a herdr worktree.
+mudi is a TUI that lists the open GitHub issues, visible to your `gh` login session, that your configuration selects, and hands the one you pick to Claude Code, running in a herdr worktree pane.
 
-> **Status:** under development. The issue list works; handing an issue to Claude Code is not there yet.
+> **Status:** under development. Listing issues and handing one to Claude Code work.
 
 ## Requirements
 
