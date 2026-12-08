@@ -170,3 +170,84 @@ func TestSearchIssuesPaging(t *testing.T) {
 		t.Errorf("got %d requests, want 3 pages", len(reqs))
 	}
 }
+
+func TestAddAndRemoveLabels(t *testing.T) {
+	c, fake := newClient(t)
+	ctx := context.Background()
+	is := fake.AddIssue("octo", "repo", githubtest.Issue{Title: "x", Labels: []string{"bug"}})
+
+	if err := c.AddLabels(ctx, "octo", "repo", is.Number, []string{"needs_human", "unclear_description", "bug"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := fake.GetIssue("octo", "repo", is.Number)
+	if want := []string{"bug", "needs_human", "unclear_description"}; !reflect.DeepEqual(got.Labels, want) {
+		t.Errorf("labels after add = %v, want %v", got.Labels, want)
+	}
+
+	if err := c.RemoveLabel(ctx, "octo", "repo", is.Number, "needs_human"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = fake.GetIssue("octo", "repo", is.Number)
+	if want := []string{"bug", "unclear_description"}; !reflect.DeepEqual(got.Labels, want) {
+		t.Errorf("labels after remove = %v, want %v", got.Labels, want)
+	}
+
+	// Removing a label that is not on the issue is not an error.
+	if err := c.RemoveLabel(ctx, "octo", "repo", is.Number, "needs_human"); err != nil {
+		t.Errorf("RemoveLabel of absent label: %v", err)
+	}
+
+	if err := c.AddLabels(ctx, "octo", "repo", 99, []string{"x"}); !github.IsNotFound(err) {
+		t.Errorf("AddLabels on missing issue: err = %v, want not found", err)
+	}
+}
+
+func TestLabelNamesNeedingEscaping(t *testing.T) {
+	c, fake := newClient(t)
+	ctx := context.Background()
+	is := fake.AddIssue("octo", "repo", githubtest.Issue{Title: "x"})
+	name := "needs human: a/b ?#"
+
+	if err := c.AddLabels(ctx, "octo", "repo", is.Number, []string{name, "keep"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := fake.GetIssue("octo", "repo", is.Number)
+	if want := []string{name, "keep"}; !reflect.DeepEqual(got.Labels, want) {
+		t.Fatalf("labels after add = %q, want %q", got.Labels, want)
+	}
+	if err := c.RemoveLabel(ctx, "octo", "repo", is.Number, name); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = fake.GetIssue("octo", "repo", is.Number)
+	if want := []string{"keep"}; !reflect.DeepEqual(got.Labels, want) {
+		t.Errorf("labels after remove = %q, want %q", got.Labels, want)
+	}
+}
+
+func TestComments(t *testing.T) {
+	c, fake := newClient(t)
+	ctx := context.Background()
+	is := fake.AddIssue("octo", "repo", githubtest.Issue{Title: "x"})
+
+	for _, body := range []string{"first", "second\nline"} {
+		if err := c.CreateComment(ctx, "octo", "repo", is.Number, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ := fake.GetIssue("octo", "repo", is.Number)
+	if len(got.Comments) != 2 || got.Comments[0].Body != "first" || got.Comments[1].Body != "second\nline" {
+		t.Errorf("fake comments = %+v", got.Comments)
+	}
+
+	listed, err := c.ListComments(ctx, "octo", "repo", is.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 2 || listed[0].Body != "first" || listed[1].Body != "second\nline" || listed[0].ID == listed[1].ID {
+		t.Errorf("ListComments = %+v", listed)
+	}
+
+	if err := c.CreateComment(ctx, "octo", "repo", 99, "x"); !github.IsNotFound(err) {
+		t.Errorf("CreateComment on missing issue: err = %v, want not found", err)
+	}
+}
