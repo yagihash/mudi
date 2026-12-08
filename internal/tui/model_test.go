@@ -372,3 +372,103 @@ func TestStartWithoutHandoffDoesNothing(t *testing.T) {
 		t.Error("start without a handoff returned a command")
 	}
 }
+
+// blockingSource blocks in SearchIssues until its context is cancelled.
+type blockingSource struct{ ctxs chan context.Context }
+
+func (b blockingSource) SearchIssues(ctx context.Context, _ string) ([]github.Issue, error) {
+	b.ctxs <- ctx
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestQuitWhileLoadingCancelsAndQuits(t *testing.T) {
+	src := blockingSource{ctxs: make(chan context.Context, 1)}
+	m := tui.New(src, query)
+	done := make(chan tea.Msg)
+	go func() { done <- m.Init()() }()
+	ctx := <-src.ctxs
+	_, cmd := m.Update(key("q"))
+	if cmd == nil {
+		t.Fatal("no command")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Error("not quit")
+	}
+	<-done
+	if ctx.Err() == nil {
+		t.Error("load not cancelled")
+	}
+}
+
+func TestReloadWhileLoadingCancelsPreviousLoad(t *testing.T) {
+	src := blockingSource{ctxs: make(chan context.Context, 2)}
+	m := tui.New(src, query)
+	first := make(chan tea.Msg)
+	go func() { first <- m.Init()() }()
+	ctx1 := <-src.ctxs
+	tm, cmd := m.Update(key("r"))
+	if cmd == nil {
+		t.Fatal("reload while loading ignored")
+	}
+	if ctx1.Err() == nil {
+		t.Error("previous load not cancelled")
+	}
+	// The cancelled load's result is dropped.
+	tm, _ = tm.Update(<-first)
+	if !strings.Contains(tm.View(), "Loading") {
+		t.Errorf("stale result applied:\n%s", tm.View())
+	}
+	second := make(chan tea.Msg)
+	go func() { second <- cmd() }()
+	ctx2 := <-src.ctxs
+	if ctx2.Err() != nil {
+		t.Error("new load cancelled")
+	}
+	tm.Update(key("q"))
+	<-second
+}
+
+func TestQuitDuringHandoffCancelsAndWaits(t *testing.T) {
+	started := make(chan struct{})
+	h := func(ctx context.Context, _ github.Issue) (string, error) {
+		close(started)
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	tm, cmd := handoffModel(t, h).Update(key("s"))
+	res := make(chan tea.Msg)
+	go func() { res <- cmd() }()
+	<-started
+	tm, qcmd := tm.Update(key("q"))
+	if qcmd != nil {
+		t.Fatalf("quit immediately: %v", qcmd())
+	}
+	if v := tm.View(); !strings.Contains(v, "Handing over") {
+		t.Errorf("no waiting notice:\n%s", v)
+	}
+	// Other keys do not clear the notice.
+	tm, _ = tm.Update(key("down"))
+	if !strings.Contains(tm.View(), "Handing over") {
+		t.Error("notice cleared")
+	}
+	_, qcmd = tm.Update(<-res)
+	if qcmd == nil {
+		t.Fatal("did not quit after the handoff stopped")
+	}
+	if _, ok := qcmd().(tea.QuitMsg); !ok {
+		t.Error("not quit")
+	}
+}
+
+func TestReloadIgnoredDuringHandoff(t *testing.T) {
+	h := func(context.Context, github.Issue) (string, error) { return "ok", nil }
+	tm, cmd := handoffModel(t, h).Update(key("s"))
+	tm, c := tm.Update(key("r"))
+	if c != nil || strings.Contains(tm.View(), "Loading") || !strings.Contains(tm.View(), "Starting #1") {
+		t.Errorf("reload not ignored:\n%s", tm.View())
+	}
+	if v := run(tm, cmd).View(); !strings.Contains(v, "Started #1") {
+		t.Errorf("view:\n%s", v)
+	}
+}
