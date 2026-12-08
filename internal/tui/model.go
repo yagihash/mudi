@@ -72,7 +72,13 @@ type Model struct {
 
 	handoff Handoff
 	busy    bool   // a handoff is running
+	quit    bool   // q was pressed during a handoff; quit once it has stopped
 	notice  string // result of the last handoff, shown in place of the key hints
+
+	root       context.Context // cancelled when the program quits
+	cancel     context.CancelFunc
+	loadCtx    context.Context // context of the latest load
+	loadCancel context.CancelFunc
 
 	width, height int
 }
@@ -83,6 +89,8 @@ func New(src Source, query string, opts ...Option) Model {
 	for _, o := range opts {
 		o(&m)
 	}
+	m.root, m.cancel = context.WithCancel(context.Background())
+	m.loadCtx, m.loadCancel = context.WithCancel(m.root)
 	return m
 }
 
@@ -90,9 +98,9 @@ func New(src Source, query string, opts ...Option) Model {
 func (m Model) Init() tea.Cmd { return m.load() }
 
 func (m Model) load() tea.Cmd {
-	src, query, seq := m.src, m.query, m.seq
+	src, query, seq, ctx := m.src, m.query, m.seq, m.loadCtx
 	return func() tea.Msg {
-		issues, err := src.SearchIssues(context.Background(), query)
+		issues, err := src.SearchIssues(ctx, query)
 		return loadedMsg{seq: seq, issues: issues, err: err}
 	}
 }
@@ -122,6 +130,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case handoffMsg:
 		m.busy = false
+		if m.quit {
+			return m, tea.Quit
+		}
 		if msg.err != nil {
 			m.notice = fmt.Sprintf("Failed to start #%d: %v", msg.issue.Number, msg.err)
 		} else {
@@ -136,6 +147,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	act := actionFor(msg)
 	if act == actQuit {
+		m.cancel() // also stops a running load or handoff
+		if m.busy {
+			// Leave only once the handoff has stopped, so that it can clean up.
+			m.quit = true
+			m.notice = "Handing over; cancelling and waiting for it to stop ..."
+			return m, nil
+		}
 		return m, tea.Quit
 	}
 	if m.busy {
@@ -146,13 +164,16 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		is := m.issues[m.cursor]
 		m.busy = true
 		m.notice = fmt.Sprintf("Starting #%d ...", is.Number)
-		h := m.handoff
+		h, ctx := m.handoff, m.root
 		return m, func() tea.Msg {
-			out, err := h(context.Background(), is)
+			out, err := h(ctx, is)
 			return handoffMsg{issue: is, msg: out, err: err}
 		}
 	}
-	if act == actReload && m.state != stateLoading {
+	if act == actReload {
+		// Reloading while loading cancels the previous load and starts over.
+		m.loadCancel()
+		m.loadCtx, m.loadCancel = context.WithCancel(m.root)
 		m.seq++
 		m.state = stateLoading
 		return m, m.load()
