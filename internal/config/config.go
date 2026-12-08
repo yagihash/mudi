@@ -35,6 +35,12 @@ type Config struct {
 	BaseQuery string `json:"base_query"`
 	// ExcludeLabels lists labels; issues with any of them are not listed.
 	ExcludeLabels []string `json:"exclude_labels"`
+	// GhqRoot is the root directory of the local clones. Empty means the
+	// output of `ghq root`.
+	GhqRoot string `json:"ghq_root"`
+	// SystemPromptFile is the path of a file that replaces the embedded
+	// default system prompt for Claude Code. Empty means the default.
+	SystemPromptFile string `json:"system_prompt_file"`
 }
 
 // Default returns the configuration used when no file exists.
@@ -83,6 +89,8 @@ func Load(path string) (Config, error) {
 	var raw struct {
 		BaseQuery     *string  `json:"base_query"`
 		ExcludeLabels []string `json:"exclude_labels"`
+		GhqRoot       *string  `json:"ghq_root"`
+		SystemPrompt  *string  `json:"system_prompt_file"`
 	}
 	if err := dec.Decode(&raw); err != nil {
 		return Config{}, fmt.Errorf("config: parse %s: %w", path, err)
@@ -95,6 +103,12 @@ func Load(path string) (Config, error) {
 	}
 	if raw.ExcludeLabels != nil {
 		cfg.ExcludeLabels = raw.ExcludeLabels
+	}
+	if raw.GhqRoot != nil {
+		cfg.GhqRoot = *raw.GhqRoot
+	}
+	if raw.SystemPrompt != nil {
+		cfg.SystemPromptFile = *raw.SystemPrompt
 	}
 	return cfg, nil
 }

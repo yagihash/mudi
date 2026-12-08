@@ -46,12 +46,16 @@ mudi reads an optional JSON file at `$XDG_CONFIG_HOME/mudi/config.json` (`~/.con
 ```json
 {
   "base_query": "user:yagihash",
-  "exclude_labels": ["needs_human", "unclear_description"]
+  "exclude_labels": ["needs_human", "unclear_description"],
+  "ghq_root": "",
+  "system_prompt_file": ""
 }
 ```
 
 - `base_query`: GitHub issue-search qualifiers that scope the listing (for example `user:octo`, `org:octo` or `repo:octo/a`). mudi adds `is:open is:issue` itself. The default is `user:yagihash`, which is provisional.
 - `exclude_labels`: issues with any of these labels are not listed. The default is `needs_human` and `unclear_description`; `[]` excludes nothing.
+- `ghq_root`: the root directory of the local clones; the clone of `owner/name` lives at `<ghq_root>/github.com/<owner>/<name>` and is created with `gh repo clone` when missing. Empty (the default) uses the output of `ghq root`.
+- `system_prompt_file`: path of a file whose content replaces the embedded default system prompt that mudi appends to Claude Code's. Empty (the default) uses the embedded one. A missing file is an error when an issue is handed over.
 
 ## Development
 

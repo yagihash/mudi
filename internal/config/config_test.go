@@ -55,6 +55,8 @@ func TestLoad(t *testing.T) {
 			want: config.Config{BaseQuery: def.BaseQuery, ExcludeLabels: []string{"wip"}}},
 		{name: "empty labels", content: ptr(`{"exclude_labels":[]}`),
 			want: config.Config{BaseQuery: def.BaseQuery, ExcludeLabels: []string{}}},
+		{name: "launch fields", content: ptr(`{"ghq_root":"/src","system_prompt_file":"/p.md"}`),
+			want: config.Config{BaseQuery: def.BaseQuery, ExcludeLabels: def.ExcludeLabels, GhqRoot: "/src", SystemPromptFile: "/p.md"}},
 		{name: "broken", content: ptr(`{"base_query":`), wantErr: true},
 		{name: "unknown field", content: ptr(`{"base_qeury":"x"}`), wantErr: true},
 		{name: "wrong type", content: ptr(`{"exclude_labels":"wip"}`), wantErr: true},
