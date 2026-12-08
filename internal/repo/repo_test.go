@@ -112,10 +112,34 @@ func TestLocateErrors(t *testing.T) {
 		}
 	})
 	t.Run("invalid name", func(t *testing.T) {
-		var calls [][]string
-		_, err := Locate(context.Background(), recorder(nil, nil, &calls), t.TempDir(), "o", "../x")
-		if err == nil {
-			t.Fatal("want error")
+		for _, c := range [][2]string{{"o", "../x"}, {"o", "."}, {"o", ".."}, {".", "n"}, {"..", "n"}, {`o\x`, "n"}, {"o", `n\x`}, {"", "n"}, {"o", ""}, {"o/x", "n"}} {
+			var calls [][]string
+			_, err := Locate(context.Background(), recorder(nil, nil, &calls), t.TempDir(), c[0], c[1])
+			if err == nil {
+				t.Errorf("%q/%q: want error", c[0], c[1])
+			}
+			if len(calls) != 0 {
+				t.Errorf("%q/%q: commands ran: %v", c[0], c[1], calls)
+			}
+		}
+	})
+	t.Run("stale directory mentions removal", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "github.com", "o", "n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Locate(context.Background(), recorder(nil, nil, new([][]string)), root, "o", "n")
+		if err == nil || !strings.Contains(err.Error(), "delete the directory") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("nil runner does not panic", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "github.com", "o", "n", ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Locate(context.Background(), nil, root, "o", "n"); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

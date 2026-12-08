@@ -13,16 +13,19 @@ import (
 )
 
 // newHandoff returns the function that hands an issue over to Claude Code:
-// it finds (or clones) the issue's repository, reads the system prompt, and
+// it reads the system prompt, finds (or clones) the issue's repository, and
 // starts Claude Code in a herdr worktree pane. run executes every external
-// command; tests replace it. It returns the herdr pane the work runs in.
+// command; tests replace it. It returns a message for the TUI that names the
+// pane and branch.
 func newHandoff(run ghauth.Runner, cfg config.Config) func(context.Context, github.Issue) (string, error) {
 	return func(ctx context.Context, is github.Issue) (string, error) {
-		clone, err := repo.Locate(ctx, run, cfg.GhqRoot, is.Repo.Owner, is.Repo.Name)
+		// Read the prompt first so a bad system_prompt_file is reported
+		// before a slow clone.
+		system, err := prompt.Load(cfg.SystemPromptFile)
 		if err != nil {
 			return "", err
 		}
-		system, err := prompt.Load(cfg.SystemPromptFile)
+		clone, err := repo.Locate(ctx, run, cfg.GhqRoot, is.Repo.Owner, is.Repo.Name)
 		if err != nil {
 			return "", err
 		}

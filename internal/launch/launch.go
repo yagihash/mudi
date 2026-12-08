@@ -2,8 +2,10 @@
 // there.
 //
 // The worktree for an issue is a herdr worktree workspace on the branch
-// BranchName(issue). If that worktree already exists it is opened again;
-// otherwise it is created from the repository's default branch. Claude Code
+// BranchName(issue). If that worktree already exists (git lists it) it is
+// opened again; otherwise it is created from the clone's default branch
+// (origin/HEAD), or from the clone's HEAD when the clone has no origin/HEAD.
+// Claude Code
 // is then started in the workspace's root pane with `herdr agent start`,
 // which takes the agent arguments as an argv list, so the prompts never pass
 // through a shell string.
@@ -64,12 +66,18 @@ func AgentName(n int) string {
 	return "mudi-issue-" + strconv.Itoa(n)
 }
 
+// ErrAlreadyRunning is returned (wrapped) when the issue's worktree pane
+// already has Claude Code running.
+var ErrAlreadyRunning = errors.New("claude code is already running")
+
 // ClaudeArgs returns the arguments passed to claude. This is the one place
-// that knows which flags carry the system prompt and the first prompt.
+// that knows which flags carry the system prompt and the first prompt. The
+// first prompt follows "--" so that one starting with "-" is not read as a
+// flag.
 func ClaudeArgs(systemPrompt, instruction string) []string {
 	args := []string{"--append-system-prompt", systemPrompt}
 	if instruction != "" {
-		args = append(args, instruction)
+		args = append(args, "--", instruction)
 	}
 	return args
 }
@@ -89,16 +97,28 @@ func Launch(ctx context.Context, run Runner, req Request) (Result, error) {
 	branch := BranchName(req.Issue.Number)
 	res := Result{Branch: branch}
 
-	// Reuse the worktree if it exists: `worktree open` only opens an
-	// existing checkout and fails when there is none.
-	out, openErr := run(ctx, "herdr", "worktree", "open", "--cwd", req.ClonePath, "--branch", branch, "--no-focus")
-	if openErr == nil {
+	// `herdr worktree open` fails for any reason, and its error text does
+	// not say "no such worktree", so ask git whether the branch has one.
+	exists, err := hasWorktree(ctx, run, req.ClonePath, branch)
+	if err != nil {
+		return res, err
+	}
+	var out []byte
+	if exists {
 		res.Reused = true
-	} else {
-		var err error
-		out, err = run(ctx, "herdr", "worktree", "create", "--cwd", req.ClonePath, "--branch", branch, "--no-focus")
+		out, err = run(ctx, "herdr", "worktree", "open", "--cwd", req.ClonePath, "--branch", branch, "--no-focus")
 		if err != nil {
-			return res, herdrErr("create worktree "+branch, errors.Join(err, fmt.Errorf("opening it first also failed: %w", openErr)))
+			return res, herdrErr("open worktree "+branch, err)
+		}
+	} else {
+		args := []string{"worktree", "create", "--cwd", req.ClonePath, "--branch", branch}
+		if base := defaultBase(ctx, run, req.ClonePath); base != "" {
+			args = append(args, "--base", base)
+		}
+		args = append(args, "--no-focus")
+		out, err = run(ctx, "herdr", args...)
+		if err != nil {
+			return res, herdrErr("create worktree "+branch, err)
 		}
 	}
 
@@ -111,9 +131,41 @@ func Launch(ctx context.Context, run Runner, req Request) (Result, error) {
 	args := []string{"agent", "start", AgentName(req.Issue.Number), "--kind", "claude", "--pane", pane, "--"}
 	args = append(args, ClaudeArgs(req.SystemPrompt, req.Instruction)...)
 	if _, err := run(ctx, "herdr", args...); err != nil {
+		// A reused pane may already run Claude Code; the agent is named
+		// after the issue, so `agent get` succeeds exactly then.
+		if res.Reused {
+			if _, getErr := run(ctx, "herdr", "agent", "get", AgentName(req.Issue.Number)); getErr == nil {
+				return res, fmt.Errorf("issue #%d: %w in pane %s (agent %s); use that pane", req.Issue.Number, ErrAlreadyRunning, pane, AgentName(req.Issue.Number))
+			}
+		}
 		return res, herdrErr("start claude in pane "+pane, err)
 	}
 	return res, nil
+}
+
+// hasWorktree reports whether a git worktree of the clone has branch checked
+// out.
+func hasWorktree(ctx context.Context, run Runner, clone, branch string) (bool, error) {
+	out, err := run(ctx, "git", "-C", clone, "worktree", "list", "--porcelain")
+	if err != nil {
+		return false, fmt.Errorf("git: list worktrees of %s: %w", clone, err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == "branch refs/heads/"+branch {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// defaultBase returns the clone's default branch as origin/<name>, or "" when
+// the clone has no origin/HEAD.
+func defaultBase(ctx context.Context, run Runner, clone string) string {
+	out, err := run(ctx, "git", "-C", clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func herdrErr(what string, err error) error {
