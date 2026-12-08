@@ -2,11 +2,20 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"runtime/debug"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/ghauth"
+	"github.com/yagihash/mudi/internal/github"
+	"github.com/yagihash/mudi/internal/tui"
 )
 
 // versionStamp is set at build time by a release (-ldflags "-X main.versionStamp=1.2.3").
@@ -18,8 +27,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		usage(stderr)
-		return 2
+		return list(stderr)
 	}
 	switch args[0] {
 	case "version", "-version", "--version":
@@ -38,12 +46,45 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: mudi <command>")
+	fmt.Fprintln(w, "usage: mudi [command]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "With no command, mudi opens the list of issues selected by the configuration.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "commands:")
 	fmt.Fprintln(w, "  version  print the version")
 	fmt.Fprintln(w, "  doctor   check that gh, herdr and claude are on PATH")
 	fmt.Fprintln(w, "  help     print this help")
+}
+
+// Seams for the issue list; tests replace them.
+var (
+	loadConfig = config.LoadDefault
+	getToken   = func(ctx context.Context) (string, error) { return ghauth.Token(ctx, nil) }
+	httpClient = http.DefaultClient
+	runTUI     = func(src tui.Source, query string) error {
+		_, err := tea.NewProgram(tui.New(src, query), tea.WithAltScreen()).Run()
+		return err
+	}
+)
+
+// list opens the issue list: it reads the configuration, takes the token of
+// the gh login session, and runs the TUI on the query the configuration gives.
+func list(stderr io.Writer) int {
+	cfg, err := loadConfig()
+	if err != nil {
+		fmt.Fprintf(stderr, "mudi: %v\n", err)
+		return 1
+	}
+	token, err := getToken(context.Background())
+	if err != nil {
+		fmt.Fprintf(stderr, "mudi: %v\n", err)
+		return 1
+	}
+	if err := runTUI(github.New(httpClient, token), cfg.Query()); err != nil {
+		fmt.Fprintf(stderr, "mudi: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 // lookPath finds an executable on PATH; tests replace it.
