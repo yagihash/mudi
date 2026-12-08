@@ -25,10 +25,12 @@ const (
 	stateList
 	stateError
 	stateEmpty
+	stateDetail
 )
 
 // loadedMsg carries the result of a search.
 type loadedMsg struct {
+	seq    int
 	issues []github.Issue
 	err    error
 }
@@ -38,10 +40,13 @@ type Model struct {
 	src   Source
 	query string
 
+	seq    int // id of the latest load; older results are dropped
 	state  state
 	issues []github.Issue
 	err    error
 
+	body   []string // wrapped body of the open issue
+	scroll int
 	cursor int
 	offset int // index of the first visible row
 
@@ -57,10 +62,10 @@ func New(src Source, query string) Model {
 func (m Model) Init() tea.Cmd { return m.load() }
 
 func (m Model) load() tea.Cmd {
-	src, query := m.src, m.query
+	src, query, seq := m.src, m.query, m.seq
 	return func() tea.Msg {
 		issues, err := src.SearchIssues(context.Background(), query)
-		return loadedMsg{issues: issues, err: err}
+		return loadedMsg{seq: seq, issues: issues, err: err}
 	}
 }
 
@@ -70,7 +75,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.clamp()
+		if m.state == stateDetail {
+			m.wrapBody()
+		}
 	case loadedMsg:
+		if msg.seq != m.seq {
+			return m, nil
+		}
 		m.issues, m.err = msg.issues, msg.err
 		m.cursor, m.offset = 0, 0
 		switch {
@@ -92,10 +103,66 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if act == actQuit {
 		return m, tea.Quit
 	}
-	if m.state == stateList {
+	if act == actReload && m.state != stateLoading {
+		m.seq++
+		m.state = stateLoading
+		return m, m.load()
+	}
+	switch m.state {
+	case stateList:
+		if act == actOpen {
+			m.state = stateDetail
+			m.scroll = 0
+			m.wrapBody()
+			return m, nil
+		}
 		m.moveCursor(act)
+	case stateDetail:
+		if act == actBack {
+			m.state = stateList
+			return m, nil
+		}
+		m.scrollBody(act)
 	}
 	return m, nil
+}
+
+// wrapBody wraps the open issue's body to the screen width.
+func (m *Model) wrapBody() {
+	m.body = nil
+	body := strings.ReplaceAll(m.issues[m.cursor].Body, "\r\n", "\n")
+	body = strings.TrimRight(body, "\n")
+	if body == "" {
+		m.scroll = 0
+		return
+	}
+	for _, line := range strings.Split(body, "\n") {
+		m.body = append(m.body, wrap(strings.ReplaceAll(line, "\t", "    "), m.width)...)
+	}
+	m.scroll = min(m.scroll, m.maxScroll())
+}
+
+// bodyRows is the number of body lines that fit under the heading.
+func (m Model) bodyRows() int { return max(m.height-3, 1) }
+
+func (m Model) maxScroll() int { return max(len(m.body)-m.bodyRows(), 0) }
+
+func (m *Model) scrollBody(act action) {
+	switch act {
+	case actUp:
+		m.scroll--
+	case actDown:
+		m.scroll++
+	case actPageUp:
+		m.scroll -= m.bodyRows()
+	case actPageDown:
+		m.scroll += m.bodyRows()
+	case actTop:
+		m.scroll = 0
+	case actBottom:
+		m.scroll = m.maxScroll()
+	}
+	m.scroll = min(max(m.scroll, 0), m.maxScroll())
 }
 
 // rows is the number of issue rows that fit: the screen minus the header and
@@ -144,6 +211,17 @@ func (m Model) View() string {
 		fmt.Fprintf(&b, "Error: %v\n", m.err)
 	case stateEmpty:
 		b.WriteString("No issues found.\n")
+	case stateDetail:
+		is := m.issues[m.cursor]
+		b.WriteString(truncate(fmt.Sprintf("%s #%d %s", is.Repo, is.Number, is.Title), m.width) + "\n")
+		b.WriteString(truncate(is.URL, m.width) + "\n")
+		if len(m.body) == 0 {
+			b.WriteString("(no description)\n")
+		}
+		end := min(m.scroll+m.bodyRows(), len(m.body))
+		for _, l := range m.body[min(m.scroll, end):end] {
+			b.WriteString(l + "\n")
+		}
 	case stateList:
 		fmt.Fprintf(&b, "%d issues\n", len(m.issues))
 		end := min(m.offset+m.rows(), len(m.issues))
@@ -170,10 +248,15 @@ func (m Model) row(i int) string {
 }
 
 func (m Model) footer() string {
-	if m.state == stateList {
-		return "↑/↓ j/k move · pgup/pgdn page · g/G top/bottom · q quit"
+	switch m.state {
+	case stateList:
+		return "↑/↓ j/k move · enter open · r reload · g/G top/bottom · q quit"
+	case stateDetail:
+		return "↑/↓ j/k scroll · pgup/pgdn page · esc back · r reload · q quit"
+	case stateLoading:
+		return "q quit"
 	}
-	return "q quit"
+	return "r reload · q quit"
 }
 
 // truncate shortens s to at most width columns, counting East Asian wide
@@ -188,6 +271,20 @@ func truncate(s string, width int) string {
 		w += rw
 	}
 	return s
+}
+
+// wrap splits s into lines of at most width columns. An empty s gives one
+// empty line.
+func wrap(s string, width int) []string {
+	var out []string
+	for {
+		head := truncate(s, width)
+		if head == "" || head == s {
+			return append(out, s)
+		}
+		out = append(out, head)
+		s = s[len(head):]
+	}
 }
 
 func runeWidth(r rune) int {

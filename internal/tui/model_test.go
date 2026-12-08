@@ -178,3 +178,114 @@ func TestQuit(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAndBack(t *testing.T) {
+	m, fake := setup(t)
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "A", Body: "body of A", Labels: []string{"mudi"}})
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "B", Body: "body of B\nsecond line", Labels: []string{"mudi"}})
+	tm := send(loaded(t, m), key("down"), key("enter"))
+	v := tm.View()
+	for _, want := range []string{"o/r #2 B", "https://github.com/o/r/issues/2", "body of B", "second line", "esc back"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("detail missing %q:\n%s", want, v)
+		}
+	}
+	if strings.Contains(v, "body of A") {
+		t.Errorf("wrong issue:\n%s", v)
+	}
+	tm = send(tm, key("esc"))
+	if v := tm.View(); !strings.Contains(v, "2 issues") || !strings.Contains(v, "> o/r #2 B") {
+		t.Errorf("after esc cursor should stay on B:\n%s", v)
+	}
+}
+
+func TestEmptyBody(t *testing.T) {
+	m, fake := setup(t)
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "A", Labels: []string{"mudi"}})
+	if v := send(loaded(t, m), key("enter")).View(); !strings.Contains(v, "(no description)") {
+		t.Errorf("view:\n%s", v)
+	}
+}
+
+func TestBodyScrollsAndWraps(t *testing.T) {
+	m, fake := setup(t)
+	var body []string
+	for i := 1; i <= 20; i++ {
+		body = append(body, fmt.Sprintf("line%d", i))
+	}
+	body = append(body, "abcdefghijklmnopqrstuvwxyz")
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "A", Body: strings.Join(body, "\n"), Labels: []string{"mudi"}})
+	tm := send(loaded(t, m), tea.WindowSizeMsg{Width: 10, Height: 8}, key("enter")) // 5 body rows
+	if v := tm.View(); !strings.Contains(v, "line5") || strings.Contains(v, "line6") {
+		t.Errorf("top:\n%s", v)
+	}
+	if n := len(lines(tm)); n > 8 {
+		t.Errorf("%d lines on an 8-line screen", n)
+	}
+	tm = send(tm, key("j"))
+	if v := tm.View(); !strings.Contains(v, "line6") || strings.Contains(v, "line1\n") {
+		t.Errorf("after j:\n%s", v)
+	}
+	tm = send(tm, key("G"))
+	v := tm.View()
+	if !strings.Contains(v, "abcdefghij\nklmnopqrst\nuvwxyz") {
+		t.Errorf("wrapped end:\n%s", v)
+	}
+	tm = send(tm, key("j"), key("j"))
+	if v2 := tm.View(); v2 != v {
+		t.Errorf("scrolled past the end:\n%s", v2)
+	}
+	tm = send(tm, key("g"))
+	if v := tm.View(); !strings.Contains(v, "line1\n") {
+		t.Errorf("after g:\n%s", v)
+	}
+}
+
+func TestReload(t *testing.T) {
+	m, fake := setup(t)
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "A", Labels: []string{"mudi"}})
+	var tm tea.Model = loaded(t, m)
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "B", Labels: []string{"mudi"}})
+
+	tm, cmd := tm.Update(key("r"))
+	if v := tm.View(); !strings.Contains(v, "Loading") {
+		t.Errorf("reload should show loading:\n%s", v)
+	}
+	tm = run(tm, cmd)
+	if v := tm.View(); !strings.Contains(v, "2 issues") || !strings.Contains(v, "o/r #2 B") {
+		t.Errorf("after reload:\n%s", v)
+	}
+}
+
+func TestReloadFromEmptyAndError(t *testing.T) {
+	m, fake := setup(t)
+	tm := loaded(t, m)
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "A", Labels: []string{"mudi"}})
+	tm = send(tm, key("r"))
+	if v := tm.View(); !strings.Contains(v, "o/r #1 A") {
+		t.Errorf("reload from empty:\n%s", v)
+	}
+
+	c := github.New(&http.Client{Transport: failTransport{}}, "tok")
+	tm = send(loaded(t, tui.New(c, query)), key("r"))
+	if v := tm.View(); !strings.Contains(v, "Error:") || !strings.Contains(v, "r reload") {
+		t.Errorf("reload from error:\n%s", v)
+	}
+}
+
+func TestStaleLoadIgnored(t *testing.T) {
+	m, fake := setup(t)
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "A", Labels: []string{"mudi"}})
+	tm := loaded(t, m)
+	stale := m.Init() // a load started before the reload
+	tm, cmd := tm.Update(key("r"))
+	fake.AddIssue("o", "r", githubtest.Issue{Title: "B", Labels: []string{"mudi"}})
+	tm, _ = tm.Update(stale())
+	if v := tm.View(); !strings.Contains(v, "Loading") {
+		t.Errorf("stale result applied:\n%s", v)
+	}
+	tm = run(tm, cmd)
+	if v := tm.View(); !strings.Contains(v, "2 issues") {
+		t.Errorf("fresh result:\n%s", v)
+	}
+}

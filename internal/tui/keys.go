@@ -16,6 +16,9 @@ const (
 	actPageDown
 	actTop
 	actBottom
+	actOpen
+	actBack
+	actReload
 )
 
 var keyMap = map[string]action{
@@ -33,6 +36,10 @@ var keyMap = map[string]action{
 	"g":      actTop,
 	"end":    actBottom,
 	"G":      actBottom,
+	"enter":  actOpen,
+	"esc":    actBack,
+	"h":      actBack,
+	"r":      actReload,
 }
 
 func actionFor(msg tea.KeyMsg) action { return keyMap[msg.String()] }
