@@ -75,6 +75,9 @@ func (q Queue) Begin(n int, o Options) (queued bool, err error) {
 	}
 	if hasPrev {
 		rec.SessionID = prev.SessionID
+		if plan, ok := prev.PendingPlan(); ok && o.Resume {
+			rec.Queued.AnswersPlan = plan
+		}
 	}
 	if o.Resume && rec.SessionID == "" {
 		return false, errors.New("launch: nothing to resume: the worktree has no recorded session id")

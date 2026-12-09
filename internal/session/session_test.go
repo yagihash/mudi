@@ -147,3 +147,28 @@ func TestQueuedRecordShapes(t *testing.T) {
 		}
 	}
 }
+
+func TestPendingPlan(t *testing.T) {
+	out := OutputPath(t.TempDir())
+	queued := func(plan string, resume bool) Record {
+		return Record{State: Queued, SessionID: "s", OutputFile: out, Queued: &QueuedRun{At: time.Now(), Prompt: "a", Resume: resume, AnswersPlan: plan}}
+	}
+	for name, tt := range map[string]struct {
+		rec  Record
+		want string
+		ok   bool
+	}{
+		"written plan":     {Record{State: Written, SessionID: "s", OutputFile: out, Result: result.Question{Text: "p", Plan: true}}, "p", true},
+		"written question": {Record{State: Written, SessionID: "s", OutputFile: out, Result: result.Question{Text: "q"}}, "", false},
+		"written done":     {Record{State: Written, SessionID: "s", OutputFile: out, Result: result.Done{Outcome: result.Unclear}}, "", false},
+		"queued answer":    {queued("p", true), "p", true},
+		"queued plain":     {queued("", true), "", false},
+	} {
+		if got, ok := tt.rec.PendingPlan(); got != tt.want || ok != tt.ok {
+			t.Errorf("%s: PendingPlan = %q, %v", name, got, ok)
+		}
+	}
+	if err := queued("p", false).validate(); err == nil {
+		t.Error("a plan answered by a non-resume is valid")
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
 	"github.com/yagihash/mudi/internal/state"
@@ -234,5 +235,30 @@ func TestBeginOnARunningIssueIsNotQueued(t *testing.T) {
 	}
 	if e.kind(1) != state.KindRunning || len(e.calls()) != 1 {
 		t.Errorf("kind = %v, calls = %v", e.kind(1), e.calls())
+	}
+}
+
+func TestQueuedAnswerKeepsThePlanItAnswers(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(1)
+	plan := session.Record{State: session.Written, SessionID: "sess-1", OutputFile: session.OutputPath(e.wt(1)), Result: result.Question{Text: "the plan", Plan: true}}
+	plain := session.Record{State: session.Written, SessionID: "sess-2", OutputFile: session.OutputPath(e.wt(3)), Result: result.Question{Text: "which?"}}
+	for n, rec := range map[int]session.Record{1: plan, 3: plain} {
+		if err := session.Save(e.wt(n), rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.begin(q, 2, "go", false) // takes the only slot
+	e.begin(q, 1, "B", true)
+	e.begin(q, 3, "B", true)
+	r1, _, _ := session.Load(e.wt(1))
+	r3, _, _ := session.Load(e.wt(3))
+	if r1.Queued.AnswersPlan != "the plan" || r3.Queued.AnswersPlan != "" {
+		t.Errorf("answers plan = %q (plan), %q (plain question)", r1.Queued.AnswersPlan, r3.Queued.AnswersPlan)
+	}
+	// Queueing the answer again keeps the first record, plan included.
+	e.begin(q, 1, "C", true)
+	if r1, _, _ = session.Load(e.wt(1)); r1.Queued.AnswersPlan != "the plan" || r1.Queued.Prompt != "B" {
+		t.Errorf("record after queueing twice = %+v", r1.Queued)
 	}
 }
