@@ -8,6 +8,7 @@ import (
 
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/done"
+	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/session"
 	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/workspace"
@@ -62,7 +63,17 @@ func sweepOne(ctx context.Context, dataDir string, repo config.Repo, is state.Is
 		case session.Queued, session.Running, session.Finished:
 			return fmt.Errorf("not removing the worktree: its session is %s", rec.State())
 		}
-		outcome, ended := state.OutcomeOf(is.Session)
+		// Decide from the record just read, not from the Session List read
+		// earlier: the record may have changed since (a question, a failure).
+		now, err := launch.FromRecord(worktree, rec)
+		if err != nil {
+			return err
+		}
+		is.Session = now
+		if state.SectionOf(is) != state.Done {
+			return errors.New("not removing the worktree: its record changed since the list was read")
+		}
+		outcome, ended := state.OutcomeOf(now)
 		if !ended {
 			return errors.New("not removing the worktree: the issue has no ended session")
 		}

@@ -65,8 +65,12 @@ func TestLoadRejectsInvalid(t *testing.T) {
 	} {
 		data := t.TempDir()
 		p := workspace.DonePath(data, repo, 1)
-		os.MkdirAll(filepath.Dir(p), 0o755)
-		os.WriteFile(p, []byte(body), 0o644)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		if _, ok, err := Load(data, repo, 1); err == nil || ok || !strings.Contains(err.Error(), "done:") {
 			t.Errorf("%s: %v %v", name, ok, err)
 		}

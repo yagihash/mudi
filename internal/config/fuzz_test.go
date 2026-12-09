@@ -21,6 +21,9 @@ func FuzzParse(f *testing.F) {
 		`query = "a\u001b[31mred"`,
 		`query = "a‮b"`,
 		`query = "a⁦b⁩"`,
+		`query = "a\u200eb"`,
+		`query = "a\u200fb"`,
+		`query = "a\u061cb"`,
 		`model = "m\u007f"`,
 		`model = "x\u0085y"`,
 		"query = \"line\\nbreak\\tand tab\"",
@@ -44,7 +47,8 @@ func FuzzParse(f *testing.F) {
 				if r != '\n' && r != '\t' && unicode.IsControl(r) {
 					t.Fatalf("control character %U left in %q", r, s)
 				}
-				if (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) {
+				if (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) ||
+					r == 0x200E || r == 0x200F || r == 0x061C {
 					t.Fatalf("direction character %U left in %q", r, s)
 				}
 			}

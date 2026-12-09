@@ -112,6 +112,10 @@ func EnsureWorktree(ctx context.Context, clonePath, dataDir string, repo config.
 				return "", fmt.Errorf("workspace: %w", err)
 			}
 			addArgs = append(addArgs, "--force", "--force")
+		case errors.Is(statErr, os.ErrNotExist) && entry.locked:
+			// git refuses to add over a locked registration even with --force
+			// given once, and someone may have locked it on purpose.
+			return "", fmt.Errorf("workspace: the worktree %s is locked (%q) and its directory is gone; mudi leaves a worktree that was locked on purpose alone: run `git -C %s worktree unlock %s` and retry", path, entry.lockReason, clonePath, path)
 		case errors.Is(statErr, os.ErrNotExist):
 			// Registered, directory deleted: take the registration over.
 			addArgs = append(addArgs, "--force")
@@ -180,6 +184,8 @@ func EnsureExclude(ctx context.Context, repoPath string) error {
 type worktreeEntry struct {
 	// lockReason is the reason git recorded for locking the worktree, if any.
 	lockReason string
+	// locked is true when git marks the worktree locked, with or without a reason.
+	locked bool
 }
 
 // findWorktree looks for the registered worktree at path.
@@ -198,6 +204,7 @@ func findWorktree(ctx context.Context, clonePath, path string) (worktreeEntry, b
 			continue
 		}
 		if reason, ok := strings.CutPrefix(l, "locked"); ok && inMatch {
+			cur.locked = true
 			cur.lockReason = strings.TrimSpace(reason)
 		}
 	}
@@ -231,6 +238,9 @@ func isGitRepo(ctx context.Context, path string) bool {
 func git(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	// The lock reason "initializing" is translated in some locales; mudi
+	// compares it, so run git untranslated.
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -297,11 +307,23 @@ func RemoveWorktree(ctx context.Context, dataDir string, repo config.Repo, n int
 	if !isGitRepo(ctx, clonePath) {
 		return nil
 	}
-	if _, registered, err := findWorktree(ctx, clonePath, path); err != nil || !registered {
+	entry, registered, err := findWorktree(ctx, clonePath, path)
+	if err != nil || !registered {
 		return err
 	}
 	// prune skips locked entries (an interrupted add leaves one).
-	_, _ = git(ctx, clonePath, "worktree", "unlock", path)
-	_, err := git(ctx, clonePath, "worktree", "prune")
-	return err
+	if entry.locked {
+		if _, err := git(ctx, clonePath, "worktree", "unlock", path); err != nil {
+			return err
+		}
+	}
+	if _, err := git(ctx, clonePath, "worktree", "prune"); err != nil {
+		return err
+	}
+	if _, left, err := findWorktree(ctx, clonePath, path); err != nil {
+		return err
+	} else if left {
+		return fmt.Errorf("workspace: the registration of %s is still in %s after prune", path, clonePath)
+	}
+	return nil
 }
