@@ -1,0 +1,413 @@
+package reload_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/yagihash/mudi/internal/actions"
+	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/done"
+	"github.com/yagihash/mudi/internal/github"
+	"github.com/yagihash/mudi/internal/github/githubtest"
+	"github.com/yagihash/mudi/internal/launch"
+	"github.com/yagihash/mudi/internal/reload"
+	"github.com/yagihash/mudi/internal/result"
+	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/tui"
+	"github.com/yagihash/mudi/internal/workspace"
+)
+
+const (
+	question = `{"type":"result","subtype":"success","is_error":false,"session_id":"sess-1","structured_output":{"status":"question","question":"which?"}}`
+	finish   = `{"type":"result","subtype":"success","is_error":false,"session_id":"sess-1","structured_output":{"status":"done","outcome":"commented"}}`
+)
+
+var repo = config.Repo{Owner: "o", Name: "r"}
+
+var (
+	buildOnce sync.Once
+	mudiBin   string
+	buildErr  error
+)
+
+func mudi(t *testing.T) string {
+	t.Helper()
+	buildOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "mudi-reload-test")
+		if err != nil {
+			buildErr = err
+			return
+		}
+		mudiBin = filepath.Join(dir, "mudi")
+		if out, err := exec.Command("go", "build", "-o", mudiBin, "github.com/yagihash/mudi/cmd/mudi").CombinedOutput(); err != nil {
+			buildErr = errors.New(string(out))
+		}
+	})
+	if buildErr != nil {
+		t.Fatal(buildErr)
+	}
+	return mudiBin
+}
+
+// world is a data dir, a fake GitHub and a fake claude. The fake logs the
+// worktree it runs in, waits for that worktree's gate file, then prints the
+// contents of the file "out".
+type world struct {
+	t     *testing.T
+	data  string
+	dir   string
+	fake  *githubtest.Server
+	gh    *github.Client
+	clock time.Time
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	data, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho \"$(basename \"$PWD\")\" >> '" + dir + "/calls'\n" +
+		"i=0; while [ ! -e '" + dir + "/gate-'\"$(basename \"$PWD\")\" ] && [ $i -lt 1500 ]; do sleep 0.02; i=$((i+1)); done\n" +
+		"cat '" + dir + "/out'\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_HOST", "127.0.0.1:1") // the runners' GitHub: never reached, their results write nothing
+	t.Setenv("GH_TOKEN", "x")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fake := githubtest.New(t, repo.String())
+	cl, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &world{t: t, data: data, dir: dir, fake: fake, gh: cl, clock: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)}
+	w.output(question)
+	t.Cleanup(func() { // let every claude end, so no runner outlives the test
+		for n := 1; n <= 9; n++ {
+			w.release(n)
+		}
+		time.Sleep(300 * time.Millisecond)
+	})
+	return w
+}
+
+func (w *world) output(line string) {
+	if err := os.WriteFile(filepath.Join(w.dir, "out"), []byte(line+"\n"), 0o644); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *world) release(n int) {
+	_ = os.WriteFile(filepath.Join(w.dir, "gate-issue-"+itoa(n)), nil, 0o644)
+}
+
+func itoa(n int) string { return string(rune('0' + n)) }
+
+func (w *world) calls() []string {
+	b, _ := os.ReadFile(filepath.Join(w.dir, "calls"))
+	return strings.Fields(string(b))
+}
+
+// waitCalls waits until claude has been started n times (a start returns when
+// the runner recorded itself, a moment before it runs claude).
+func (w *world) waitCalls(n int) {
+	w.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for len(w.calls()) < n {
+		if time.Now().After(deadline) {
+			w.t.Fatalf("claude ran %v, want %d times", w.calls(), n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func (w *world) issues(n int) {
+	var in []githubtest.Issue
+	for i := 1; i <= n; i++ {
+		in = append(in, githubtest.Issue{Number: i, Title: "issue " + itoa(i), URL: "https://github.com/o/r/issues/" + itoa(i)})
+	}
+	w.fake.SetIssues(in...)
+}
+
+func (w *world) reloader(max int, githubEvery time.Duration) *reload.Reloader {
+	return &reload.Reloader{
+		GitHub: w.gh, Query: "is:open", GitHubEvery: githubEvery,
+		Queue: launch.Queue{DataDir: w.data, Repo: repo, Max: max, Exe: mudi(w.t)},
+	}
+}
+
+// screen drives the model like the Bubble Tea runtime, one command at a time.
+type screen struct {
+	t       *testing.T
+	m       tea.Model
+	pending []tea.Cmd
+}
+
+func newScreen(t *testing.T, w *world, r *reload.Reloader, max int) *screen {
+	acts := actions.Actions{Queue: r.Queue, SystemPrompt: "sp"}
+	m := tui.New(r.Load, tui.Options{Repo: repo, Query: "is:open", MaxSessions: max, Actions: acts, Interval: 5 * time.Millisecond})
+	s := &screen{t: t, m: m}
+	s.pending = append(s.pending, m.Init())
+	return s
+}
+
+var ansi = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")
+
+func (s *screen) view() string { return ansi.ReplaceAllString(s.m.View().Content, "") }
+
+func (s *screen) send(msg tea.Msg) {
+	next, cmd := s.m.Update(msg)
+	s.m = next
+	s.pending = append(s.pending, cmd)
+}
+
+func (s *screen) key(k string) {
+	if k == "enter" {
+		s.send(tea.KeyPressMsg{Code: tea.KeyEnter})
+		return
+	}
+	s.send(tea.KeyPressMsg{Code: rune(k[0]), Text: k})
+}
+
+func (s *screen) typeText(text string) {
+	for _, r := range text {
+		s.key(string(r))
+	}
+}
+
+// until runs commands until the screen shows all of want.
+func (s *screen) until(want ...string) {
+	s.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		v := s.view()
+		ok := true
+		for _, w := range want {
+			ok = ok && strings.Contains(v, w)
+		}
+		if ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			s.t.Fatalf("the screen never showed %q:\n%s", want, v)
+		}
+		if len(s.pending) == 0 {
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
+		cmd := s.pending[0]
+		s.pending = s.pending[1:]
+		if cmd == nil {
+			continue
+		}
+		if msg := cmd(); msg != nil {
+			s.send(msg)
+		}
+	}
+}
+
+func TestStartAnswerDoneAndTheWorktreeIsCleared(t *testing.T) {
+	w := newWorld(t)
+	w.issues(2)
+	w.release(1)
+	r := w.reloader(3, time.Hour)
+	s := newScreen(t, w, r, 3)
+
+	s.until("Not started (2)")
+	s.key("enter")
+	s.until("Started a session for #1.")
+	s.until("1 needs input", "In progress (1)", "Not started (1)")
+
+	s.key("enter") // answer
+	s.typeText("use B")
+	w.output(finish)
+	s.key("enter")
+	s.until("Sent the answer for #1.")
+	s.until("Done (1)", "Not started (1)")
+	// The sweep removed the worktree and kept the Done record, so #1 stays Done.
+	wt := workspace.WorktreePath(w.data, repo, 1)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(wt); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the worktree of the Done issue is still there")
+		}
+		s.until("Done (1)")
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, ok, err := done.Load(w.data, repo, 1); err != nil || !ok {
+		t.Errorf("Done record = %v, %v", ok, err)
+	}
+	s.until("Done (1)", "Not started (1)")
+	if got := w.calls(); len(got) != 2 {
+		t.Errorf("claude ran %v, want twice (start, answer) in issue-1", got)
+	}
+	// The periodic reads reuse the issues of GitHub: the first search, and one
+	// more that the sweep of the Done issue needed to be sure of its section.
+	if n := len(w.fake.Searches()); n != 2 {
+		t.Errorf("GitHub was searched %d times, want 2", n)
+	}
+}
+
+func TestAtTheLimitTheSecondIsQueuedAndStartsWhenTheFirstEnds(t *testing.T) {
+	w := newWorld(t)
+	w.issues(2)
+	r := w.reloader(1, time.Hour)
+	s := newScreen(t, w, r, 1)
+
+	s.until("Not started (2)")
+	s.key("enter") // #1 runs (its claude waits at its gate)
+	s.until("Started a session for #1.", "1/1 running")
+	s.key("k") // the screen lists Not started (#2) above In progress (#1)
+	s.key("enter")
+	s.until("Queued a session for #2.", "1/1 running, 1 queued")
+	w.waitCalls(1)
+	if got := w.calls(); len(got) != 1 {
+		t.Fatalf("claude ran %v, want only issue-1", got)
+	}
+
+	w.release(1) // #1 asks its question; its slot is free
+	s.until("1 needs input", "1/1 running")
+	// The periodic read started #2 into the free slot.
+	deadline := time.Now().Add(5 * time.Second)
+	for len(w.calls()) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("claude ran %v, want issue-2 after issue-1", w.calls())
+		}
+		s.until("1 needs input")
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := w.calls(); got[0] != "issue-1" || got[1] != "issue-2" {
+		t.Errorf("claude ran %v", got)
+	}
+	w.release(2)
+	s.until("2 needs input")
+}
+
+func TestRReadsGitHubAtOnceAndTheTimerDoesNot(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	r := w.reloader(3, time.Hour)
+	s := newScreen(t, w, r, 3)
+	s.until("Not started (1)")
+
+	w.issues(2) // GitHub changed
+	for i := 0; i < 5; i++ {
+		s.until("Not started (1)")
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := len(w.fake.Searches()); n != 1 {
+		t.Fatalf("GitHub was searched %d times while the timer ran, want 1", n)
+	}
+	s.key("r")
+	s.until("Not started (2)")
+	if n := len(w.fake.Searches()); n != 2 {
+		t.Errorf("GitHub was searched %d times, want 2", n)
+	}
+}
+
+func TestAFailedReadOfGitHubKeepsTheLastIssuesAndSaysSo(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	r := w.reloader(3, 0) // every read goes to GitHub
+	s := newScreen(t, w, r, 3)
+	s.until("Not started (1)")
+
+	w.fake.FailNext("POST", "/graphql", 500)
+	s.key("r")
+	s.until("could not read", "Not started (1)")
+	s.key("r")
+	s.until("reloaded: 1 issues")
+}
+
+// endedWithPRs puts a Written record that says prs_opened in the worktree of issue n.
+func (w *world) endedWithPRs(n int) string {
+	w.t.Helper()
+	wt := workspace.WorktreePath(w.data, repo, n)
+	rec, err := session.NewWritten("sess-1", session.OutputPath(wt), result.Done{Outcome: result.PRsOpened})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := session.Save(wt, rec); err != nil {
+		w.t.Fatal(err)
+	}
+	return wt
+}
+
+func TestSweepDoesNotActOnStaleSubIssuesOfGitHub(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	r := w.reloader(3, time.Hour)
+	if _, err := r.Load(context.Background()); err != nil { // warms the cache: #1 has no sub-issues
+		t.Fatal(err)
+	}
+	// The run created sub-issues on GitHub and then ended with prs_opened.
+	w.fake.SetIssues(githubtest.Issue{Number: 1, Title: "issue 1", URL: "https://github.com/o/r/issues/1",
+		SubIssues: []githubtest.SubIssue{{Number: 2, Title: "sub", State: githubtest.IssueOpen}}})
+	wt := w.endedWithPRs(1)
+
+	issues, err := r.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatalf("the worktree of an issue in review was removed: %v", err)
+	}
+	if len(issues) != 1 || state.SectionOf(issues[0]) != state.InReview {
+		t.Errorf("issues = %+v, want #1 in review", issues)
+	}
+	if n := len(w.fake.Searches()); n != 2 {
+		t.Errorf("GitHub was searched %d times, want 2 (the sweep needed a fresh read)", n)
+	}
+
+	// Once its sub-issue is closed by a merged pull request the issue is Done and is swept.
+	w.fake.SetIssues(githubtest.Issue{Number: 1, Title: "issue 1", URL: "https://github.com/o/r/issues/1",
+		SubIssues: []githubtest.SubIssue{{Number: 2, Title: "sub", State: githubtest.IssueClosed,
+			ClosedBy: []githubtest.PR{{URL: "https://github.com/o/r/pull/9", State: githubtest.PRMerged, Merged: true}}}}})
+	ctx := tui.WithRefresh(context.Background())
+	if _, err := r.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the worktree of a Done issue is still there: %v", err)
+	}
+}
+
+func TestNothingIsSweptWhenGitHubCannotBeReadFresh(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	r := w.reloader(3, time.Hour)
+	if _, err := r.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	wt := w.endedWithPRs(1) // cached #1 has no sub-issues: it reads as Done
+	w.fake.FailNext("POST", "/graphql", 500)
+	if _, err := r.Load(context.Background()); err == nil {
+		t.Error("the failed read was not reported")
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("a worktree was removed on stale issues: %v", err)
+	}
+	if _, err := r.Load(context.Background()); err != nil { // GitHub is back: now it is swept
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the Done issue was not swept once GitHub could be read: %v", err)
+	}
+}

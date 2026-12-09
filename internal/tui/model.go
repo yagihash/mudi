@@ -27,7 +27,28 @@ const (
 	loadAuto        loadKind = iota // the first read
 	loadManual                      // the user asked for it with r
 	loadAfterAction                 // an operation finished; its message stays
+	loadPeriodic                    // the timer asked for it (Options.Interval)
 )
+
+// refreshKey marks the context of a read the user asked for with r.
+type refreshKey struct{}
+
+// Refresh says whether the read that ctx belongs to was asked for by the user
+// with r: a Lister that keeps something it read earlier (the issues of
+// GitHub) reads it again then, and may use what it has otherwise.
+func Refresh(ctx context.Context) bool {
+	v, _ := ctx.Value(refreshKey{}).(bool)
+	return v
+}
+
+// WithRefresh returns ctx marked as the context of a read the user asked for
+// with r (see Refresh). The model sets it itself; a test of a Lister uses it.
+func WithRefresh(ctx context.Context) context.Context {
+	return context.WithValue(ctx, refreshKey{}, true)
+}
+
+// tickMsg is the timer of the periodic read.
+type tickMsg struct{}
 
 // loadedMsg is the result of a Lister call.
 type loadedMsg struct {
@@ -50,6 +71,10 @@ type Options struct {
 	Actions Actions
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+	// Interval is the time between the end of a read and the start of the
+	// next periodic one; 0 means the screen only reads when it starts, after
+	// an operation, and on r.
+	Interval time.Duration
 }
 
 // Model is the list screen.
@@ -69,23 +94,71 @@ type Model struct {
 	input *input // the text field of the message line; nil when closed
 	busy  bool   // an operation runs; enter waits for it
 
+	// Reads never overlap: loading says one is running, and a read asked for
+	// meanwhile is kept in wanted (the strongest one) and started when the
+	// running one ends. ticking says the timer of the periodic read is set,
+	// so there is only one.
+	loading bool
+	wanted  loadKind
+	hasWant bool
+	ticking bool
+
+	readFailed bool // the message on the screen is that the last read failed
+
 	width, height int
 	msg           string
 	msgTone       tone
 }
 
 // New returns the list screen that reads its issues with list.
-func New(list Lister, opts Options) Model { return Model{list: list, opts: opts} }
+// The first read is Init's, so a read is running from the start.
+func New(list Lister, opts Options) Model { return Model{list: list, opts: opts, loading: true} }
 
 // Init starts the first read.
-func (m Model) Init() tea.Cmd { return m.load(loadAuto) }
+func (m Model) Init() tea.Cmd { return m.read(loadAuto) }
 
-func (m Model) load(kind loadKind) tea.Cmd {
+// read is the command of a read of the issues.
+func (m Model) read(kind loadKind) tea.Cmd {
 	list := m.list
 	return func() tea.Msg {
-		issues, err := list(context.Background())
+		ctx := context.Background()
+		if kind == loadManual {
+			ctx = WithRefresh(ctx)
+		}
+		issues, err := list(ctx)
 		return loadedMsg{issues: issues, err: err, kind: kind}
 	}
+}
+
+// load asks for a read. While one runs it starts nothing: the read is started
+// when the running one ends. It is the only place that starts a read after
+// Init, so two reads never run at once.
+func (m Model) load(kind loadKind) (Model, tea.Cmd) {
+	if m.loading {
+		if !m.hasWant || kind == loadManual || m.wanted == loadPeriodic {
+			m.wanted = kind
+		}
+		m.hasWant = true
+		return m, nil
+	}
+	m.loading = true
+	return m, m.read(kind)
+}
+
+// afterLoad is what follows a finished read: the read that was asked for
+// meanwhile, and otherwise the timer of the next periodic read.
+func (m Model) afterLoad() (Model, tea.Cmd) {
+	m.loading = false
+	if m.hasWant {
+		kind := m.wanted
+		m.hasWant = false
+		return m.load(kind)
+	}
+	if m.opts.Interval > 0 && !m.ticking {
+		m.ticking = true
+		return m, tea.Tick(m.opts.Interval, func(time.Time) tea.Msg { return tickMsg{} })
+	}
+	return m, nil
 }
 
 // Update handles keys, the size of the terminal and a finished read.
@@ -95,6 +168,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 	case loadedMsg:
 		m = m.loaded(msg)
+		return m.afterLoad()
+	case tickMsg:
+		m.ticking = false
+		if m.loading {
+			return m, nil // the read that ends next sets the timer again
+		}
+		return m.load(loadPeriodic)
 	case actedMsg:
 		return m.acted(msg)
 	case openedMsg:
@@ -124,7 +204,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.open()
 		case "r":
 			m.msg, m.msgTone = "reloading…", toneMuted
-			return m, m.load(loadManual)
+			return m.load(loadManual)
 		}
 	}
 	return m, nil
@@ -144,11 +224,19 @@ func (m Model) loaded(msg loadedMsg) Model {
 			m.cursor = i
 		}
 	}
+	failed := m.readFailed
+	m.readFailed = msg.err != nil
 	switch {
 	case msg.err != nil:
 		m.msg, m.msgTone = "could not read: "+oneLine(msg.err.Error()), toneAttention
 	case msg.kind == loadAfterAction:
 		// keep the message of the operation
+	case msg.kind == loadPeriodic:
+		// the timer reads quietly: a message of the user's (an operation, a
+		// reload) stays, but the report of a failed read goes when it works again
+		if failed {
+			m.msg = ""
+		}
 	case msg.kind == loadManual:
 		m.msg, m.msgTone = fmt.Sprintf("reloaded: %d issues", len(m.issues)), toneMuted
 	default:

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -270,5 +271,92 @@ func TestMessageLineShowsTheResultOfReload(t *testing.T) {
 	lines := screenOf(next.(Model), 100, 12)
 	if got := strings.TrimSpace(lines[len(lines)-2]); got != "reloaded: 4 issues" {
 		t.Errorf("message line = %q", got)
+	}
+}
+
+// reads counts the reads a Lister was asked for, and whether the user asked
+// for it with r.
+type reads struct {
+	n       int
+	refresh []bool
+}
+
+func (r *reads) lister(is []state.Issue) Lister {
+	return func(ctx context.Context) ([]state.Issue, error) {
+		r.n++
+		r.refresh = append(r.refresh, Refresh(ctx))
+		return is, nil
+	}
+}
+
+func TestPeriodicReadsFollowEachOtherWithoutOverlap(t *testing.T) {
+	var r reads
+	m := New(r.lister([]state.Issue{{Number: 1, Title: "x"}}), Options{Interval: time.Hour})
+	// The first read is running; a timer alone starts none while it runs.
+	next, cmd := m.Update(tickMsg{})
+	m = next.(Model)
+	if cmd != nil {
+		t.Fatal("a periodic read started while the first one runs")
+	}
+	// It ends: the timer for the next one is set (once).
+	next, cmd = m.Update(m.Init()())
+	m = next.(Model)
+	if cmd == nil || r.n != 1 {
+		t.Fatalf("after the first read: cmd = %v, reads = %d", cmd != nil, r.n)
+	}
+	// The timer fires: one read starts.
+	next, cmd = m.Update(tickMsg{})
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatal("the timer did not start a read")
+	}
+	// Another timer (or r) while it runs starts nothing now.
+	next, c2 := m.Update(tickMsg{})
+	m = next.(Model)
+	if c2 != nil {
+		t.Error("a second read started while one runs")
+	}
+	m, c3 := press(m, "r")
+	if c3 != nil {
+		t.Error("r started a read while one runs")
+	}
+	// The running one ends; the read r asked for follows, and it is the
+	// user's (refresh).
+	next, cmd = m.Update(cmd())
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatal("the read asked for with r was dropped")
+	}
+	next, _ = m.Update(cmd())
+	if r.n != 3 || r.refresh[2] != true || r.refresh[1] != false {
+		t.Errorf("reads = %d, refresh = %v", r.n, r.refresh)
+	}
+}
+
+func TestNoIntervalMeansNoTimer(t *testing.T) {
+	var r reads
+	m := New(r.lister(nil), Options{})
+	_, cmd := m.Update(m.Init()())
+	if cmd != nil {
+		t.Error("a timer was set without an Interval")
+	}
+}
+
+func TestAPeriodicReadKeepsTheUsersMessageButClearsAFailedReads(t *testing.T) {
+	m := load(t, newTest(listOf(nil, nil)))
+	m.msg, m.msgTone = "Sent the answer for #1.", toneMuted
+	next, _ := m.Update(loadedMsg{kind: loadPeriodic})
+	m = next.(Model)
+	if m.msg != "Sent the answer for #1." {
+		t.Errorf("msg = %q", m.msg)
+	}
+	next, _ = m.Update(loadedMsg{kind: loadPeriodic, err: errors.New("boom")})
+	m = next.(Model)
+	if !strings.Contains(m.msg, "could not read") {
+		t.Fatalf("msg = %q", m.msg)
+	}
+	next, _ = m.Update(loadedMsg{kind: loadPeriodic})
+	if got := next.(Model).msg; got != "" {
+		t.Errorf("msg after a good read = %q, want it cleared", got)
 	}
 }
