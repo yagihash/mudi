@@ -1,0 +1,175 @@
+// Package state holds the domain types of an issue and its session, and the
+// single place that decides which section an issue is shown in and what enter
+// does on it.
+package state
+
+import "fmt"
+
+// Outcome is how an ended session finished.
+type Outcome int
+
+const (
+	PRsOpened Outcome = iota + 1
+	Commented
+	NeedsHuman
+	Unclear
+)
+
+func (o Outcome) valid() bool { return o >= PRsOpened && o <= Unclear }
+
+func (o Outcome) String() string {
+	switch o {
+	case PRsOpened:
+		return "PRs opened"
+	case Commented:
+		return "commented"
+	case NeedsHuman:
+		return "Needs human"
+	case Unclear:
+		return "Unclear"
+	}
+	return fmt.Sprintf("Outcome(%d)", int(o))
+}
+
+// Kind names the shape of a Session.
+type Kind int
+
+const (
+	KindNotStarted Kind = iota + 1
+	KindRunning
+	KindNeedsInput
+	KindQueued
+	KindEnded
+)
+
+// Session is the state of the session of an issue. It is sealed: the only
+// implementations are the unexported types below, and the only way to get one
+// is a constructor, so a state can not carry data that does not belong to it
+// (an outcome on a running session, a needs-input without a question).
+type Session interface {
+	Kind() Kind
+	sealed()
+}
+
+type (
+	notStarted struct{}
+	running    struct{}
+	queued     struct{}
+	needsInput struct{ question string }
+	ended      struct{ outcome Outcome }
+)
+
+func (notStarted) Kind() Kind { return KindNotStarted }
+func (running) Kind() Kind    { return KindRunning }
+func (queued) Kind() Kind     { return KindQueued }
+func (needsInput) Kind() Kind { return KindNeedsInput }
+func (ended) Kind() Kind      { return KindEnded }
+
+func (notStarted) sealed() {}
+func (running) sealed()    {}
+func (queued) sealed()     {}
+func (needsInput) sealed() {}
+func (ended) sealed()      {}
+
+// NotStarted is the state of an issue that has no session.
+func NotStarted() Session { return notStarted{} }
+
+// Running is a session that is working.
+func Running() Session { return running{} }
+
+// Queued is a session that waits for a free slot.
+func Queued() Session { return queued{} }
+
+// NeedsInput is a session that waits for the user to answer question.
+func NeedsInput(question string) (Session, error) {
+	if question == "" {
+		return nil, fmt.Errorf("state: needs input requires a question")
+	}
+	return needsInput{question: question}, nil
+}
+
+// Ended is a session that finished with outcome.
+func Ended(outcome Outcome) (Session, error) {
+	if !outcome.valid() {
+		return nil, fmt.Errorf("state: unknown outcome %d", int(outcome))
+	}
+	return ended{outcome: outcome}, nil
+}
+
+// Question returns the question of a needs-input session.
+func Question(s Session) (string, bool) {
+	n, ok := s.(needsInput)
+	return n.question, ok
+}
+
+// OutcomeOf returns the outcome of an ended session.
+func OutcomeOf(s Session) (Outcome, bool) {
+	e, ok := s.(ended)
+	return e.outcome, ok
+}
+
+// PRState is the state of a pull request.
+type PRState int
+
+const (
+	PROpen PRState = iota + 1
+	PRMerged
+	PRClosed
+)
+
+// PR is a pull request.
+type PR struct {
+	URL   string
+	State PRState
+}
+
+// SubIssue is a sub-issue of an issue. ClosedBy is the pull request that
+// closes it, if there is one.
+type SubIssue struct {
+	Number   int
+	Title    string
+	Closed   bool
+	ClosedBy *PR
+}
+
+// Issue is an issue of the management repository with its session.
+type Issue struct {
+	Number    int
+	Title     string
+	Body      string
+	URL       string
+	SubIssues []SubIssue
+	Session   Session // nil means NotStarted
+}
+
+func (i Issue) session() Session {
+	if i.Session == nil {
+		return NotStarted()
+	}
+	return i.Session
+}
+
+// SubCounts returns how many sub-issues are closed, and how many there are.
+func (i Issue) SubCounts() (closed, total int) {
+	for _, s := range i.SubIssues {
+		if s.Closed {
+			closed++
+		}
+	}
+	return closed, len(i.SubIssues)
+}
+
+// PRCounts returns how many of the pull requests that close the sub-issues are
+// merged, and how many there are.
+func (i Issue) PRCounts() (merged, total int) {
+	for _, s := range i.SubIssues {
+		if s.ClosedBy == nil {
+			continue
+		}
+		total++
+		if s.ClosedBy.State == PRMerged {
+			merged++
+		}
+	}
+	return merged, total
+}
