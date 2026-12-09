@@ -1,0 +1,232 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/yagihash/mudi/internal/result"
+	"github.com/yagihash/mudi/internal/session"
+)
+
+const resultQuestion = `{"type":"result","subtype":"success","is_error":false,"session_id":"sess-1","structured_output":{"status":"question","question":"which?"}}`
+const resultDone = `{"type":"result","subtype":"success","is_error":false,"session_id":"sess-1","structured_output":{"status":"done","outcome":"commented","comment":"ok"}}`
+
+// fakeClaude installs a `claude` on PATH that records its arguments (one per
+// line, NUL-free) in args.txt and its working directory in cwd.txt, prints
+// the lines of stdout, and exits with exitCode.
+func fakeClaude(t *testing.T, stdout []string, exitCode int) (argsFile, cwdFile string) {
+	t.Helper()
+	dir := t.TempDir()
+	argsFile = filepath.Join(dir, "args.txt")
+	cwdFile = filepath.Join(dir, "cwd.txt")
+	var sb strings.Builder
+	sb.WriteString("#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + argsFile + "'\npwd > '" + cwdFile + "'\n")
+	for _, l := range stdout {
+		sb.WriteString("printf '%s\\n' '" + l + "'\n")
+	}
+	sb.WriteString("echo oops >&2\n")
+	sb.WriteString("exit " + string(rune('0'+exitCode)) + "\n")
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(sb.String()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return argsFile, cwdFile
+}
+
+func readArgs(t *testing.T, f string) []string {
+	t.Helper()
+	b, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+}
+
+func worktree(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+const initLine = `{"type":"system","subtype":"init","session_id":"sess-1"}`
+const midLine = `{"type":"assistant","session_id":"sess-1"}`
+
+func TestStartRecordsQuestion(t *testing.T) {
+	wt := worktree(t)
+	argsFile, cwdFile := fakeClaude(t, []string{initLine, midLine, resultQuestion}, 0)
+
+	rec, err := Run(context.Background(), Options{Worktree: wt, Prompt: "do it", SystemPrompt: "be nice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantArgs := []string{"-p", "--verbose", "--output-format", "stream-json", "--permission-mode", "auto",
+		"--json-schema", result.Schema(), "--append-system-prompt", "be nice", "do it"}
+	// printf '%s\n' prints the schema's own newlines too, so compare joined.
+	if got := strings.Join(readArgs(t, argsFile), "\n"); got != strings.Join(wantArgs, "\n") {
+		t.Errorf("args = %q\nwant %q", got, strings.Join(wantArgs, "\n"))
+	}
+	if cwd, _ := os.ReadFile(cwdFile); strings.TrimSpace(string(cwd)) != wt {
+		t.Errorf("cwd = %q, want %q", cwd, wt)
+	}
+	out, _ := os.ReadFile(session.OutputPath(wt))
+	if want := strings.Join([]string{initLine, midLine, resultQuestion}, "\n") + "\n"; string(out) != want {
+		t.Errorf("output = %q", out)
+	}
+	loaded, ok, err := session.Load(wt)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	want := session.Record{State: session.Finished, SessionID: "sess-1", OutputFile: session.OutputPath(wt), Result: result.Question{Text: "which?"}}
+	if !reflect.DeepEqual(loaded, want) || !reflect.DeepEqual(rec, want) {
+		t.Errorf("record = %+v / %+v, want %+v", loaded, rec, want)
+	}
+}
+
+func TestModelPassedOnlyWhenSet(t *testing.T) {
+	wt := worktree(t)
+	argsFile, _ := fakeClaude(t, []string{resultQuestion}, 0)
+	if _, err := Run(context.Background(), Options{Worktree: wt, Prompt: "p", SystemPrompt: "s", Model: "opus"}); err != nil {
+		t.Fatal(err)
+	}
+	args := readArgs(t, argsFile)
+	if i := indexOf(args, "--model"); i < 0 || args[i+1] != "opus" {
+		t.Errorf("args = %q, want --model opus", args)
+	}
+	if _, err := Run(context.Background(), Options{Worktree: wt, Prompt: "p", SystemPrompt: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	if indexOf(readArgs(t, argsFile), "--model") >= 0 {
+		t.Error("--model passed although unset")
+	}
+}
+
+func indexOf(s []string, v string) int {
+	for i, x := range s {
+		if x == v {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestResumeUsesRecordedSessionID(t *testing.T) {
+	wt := worktree(t)
+	fakeClaude(t, []string{initLine, resultQuestion}, 0)
+	if _, err := Run(context.Background(), Options{Worktree: wt, Prompt: "start", SystemPrompt: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	argsFile, _ := fakeClaude(t, []string{initLine, resultDone}, 0)
+	rec, err := Run(context.Background(), Options{Worktree: wt, Prompt: "my answer", SystemPrompt: "s", Resume: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := readArgs(t, argsFile)
+	if i := indexOf(args, "--resume"); i < 0 || args[i+1] != "sess-1" || args[len(args)-1] != "my answer" {
+		t.Errorf("args = %q", args)
+	}
+	if d, ok := rec.Result.(result.Done); !ok || d.Outcome != result.Commented {
+		t.Errorf("result = %+v", rec.Result)
+	}
+	if loaded, _, _ := session.Load(wt); !reflect.DeepEqual(loaded, rec) {
+		t.Errorf("recorded %+v, returned %+v", loaded, rec)
+	}
+	// Output of the resumed run is appended to the first run's.
+	out, _ := os.ReadFile(session.OutputPath(wt))
+	if got := strings.Count(string(out), `"type":"result"`); got != 2 {
+		t.Errorf("output has %d result lines, want 2: %q", got, out)
+	}
+}
+
+func TestResumeWithoutSessionFails(t *testing.T) {
+	wt := worktree(t)
+	argsFile, _ := fakeClaude(t, []string{resultQuestion}, 0)
+	if _, err := Run(context.Background(), Options{Worktree: wt, Resume: true}); err == nil {
+		t.Fatal("want error")
+	}
+	if _, err := os.Stat(argsFile); err == nil {
+		t.Error("claude ran")
+	}
+}
+
+func TestFailuresAreRecorded(t *testing.T) {
+	cases := map[string]struct {
+		stdout []string
+		exit   int
+	}{
+		"is_error":      {[]string{initLine, `{"type":"result","subtype":"success","is_error":true,"session_id":"sess-1"}`}, 0},
+		"error subtype": {[]string{initLine, `{"type":"result","subtype":"error_max_turns","is_error":false,"session_id":"sess-1"}`}, 0},
+		"no result":     {[]string{initLine, midLine}, 0},
+		"no output":     {nil, 0},
+		"bad result":    {[]string{initLine, `{"type":"result","subtype":"success","is_error":false,"session_id":"sess-1","structured_output":{"status":"bogus"}}`}, 0},
+		"nonzero exit":  {[]string{initLine, resultQuestion}, 3},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			wt := worktree(t)
+			fakeClaude(t, c.stdout, c.exit)
+			rec, err := Run(context.Background(), Options{Worktree: wt, Prompt: "p", SystemPrompt: "s"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec.State != session.Failed || rec.Error == "" || rec.Result != nil {
+				t.Errorf("record = %+v, want failed with an error", rec)
+			}
+			loaded, ok, err := session.Load(wt)
+			if err != nil || !ok || !reflect.DeepEqual(loaded, rec) {
+				t.Errorf("loaded = %+v, %v, %v", loaded, ok, err)
+			}
+			if len(c.stdout) > 0 && !strings.Contains(rec.SessionID, "sess-1") {
+				t.Errorf("session id = %q, want it kept for resume", rec.SessionID)
+			}
+		})
+	}
+}
+
+func TestNonzeroExitMentionsStderr(t *testing.T) {
+	wt := worktree(t)
+	fakeClaude(t, nil, 2)
+	rec, _ := Run(context.Background(), Options{Worktree: wt})
+	if !strings.Contains(rec.Error, "oops") {
+		t.Errorf("error = %q, want stderr included", rec.Error)
+	}
+}
+
+func TestRunningRecordBlocksSecondRun(t *testing.T) {
+	wt := worktree(t)
+	argsFile, _ := fakeClaude(t, []string{resultQuestion}, 0)
+	running := session.Record{State: session.Running, SessionID: "sess-1", OutputFile: session.OutputPath(wt)}
+	if err := session.Save(wt, running); err != nil {
+		t.Fatal(err)
+	}
+	for _, resume := range []bool{false, true} {
+		_, err := Run(context.Background(), Options{Worktree: wt, Resume: resume})
+		if !errors.Is(err, ErrAlreadyRunning) {
+			t.Errorf("resume=%v: err = %v, want ErrAlreadyRunning", resume, err)
+		}
+	}
+	if _, err := os.Stat(argsFile); err == nil {
+		t.Error("claude ran")
+	}
+	if got, _, _ := session.Load(wt); !reflect.DeepEqual(got, running) {
+		t.Errorf("record changed: %+v", got)
+	}
+}
+
+func TestMissingClaudeLeavesRecordAlone(t *testing.T) {
+	wt := worktree(t)
+	t.Setenv("PATH", t.TempDir())
+	if _, err := Run(context.Background(), Options{Worktree: wt}); err == nil {
+		t.Fatal("want error")
+	}
+	if _, ok, _ := session.Load(wt); ok {
+		t.Error("a record was written")
+	}
+}

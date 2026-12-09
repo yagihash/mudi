@@ -2,10 +2,16 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"runtime/debug"
+
+	"github.com/yagihash/mudi/internal/runner"
+	"github.com/yagihash/mudi/internal/session"
 )
 
 // versionStamp is set at build time by a release (-ldflags "-X main.versionStamp=1.2.3").
@@ -23,6 +29,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 0
 		}
 	}
+	if len(args) > 0 && args[0] == sessionCommand {
+		return runSession(args[1:], stderr)
+	}
 	fmt.Fprintln(stderr, "mudi: being rebuilt; only `mudi version` is available for now")
 	return 2
 }
@@ -35,4 +44,40 @@ func version() string {
 		return info.Main.Version
 	}
 	return "(devel)"
+}
+
+// sessionCommand is the internal subcommand that runs one claude session in
+// the foreground. mudi starts it itself; it is not meant to be typed and is
+// left out of the usage.
+const sessionCommand = "__session"
+
+func runSession(args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet(sessionCommand, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var o runner.Options
+	fs.StringVar(&o.Worktree, "worktree", "", "worktree to run in")
+	fs.StringVar(&o.Prompt, "prompt", "", "instruction for claude")
+	fs.StringVar(&o.SystemPrompt, "system-prompt", "", "text for --append-system-prompt")
+	fs.StringVar(&o.Model, "model", "", "model; omitted when empty")
+	fs.BoolVar(&o.Resume, "resume", false, "continue the recorded session")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		return 2
+	}
+	if o.Worktree == "" || o.Prompt == "" {
+		fmt.Fprintf(stderr, "mudi: %s needs -worktree and -prompt\n", sessionCommand)
+		return 2
+	}
+	rec, err := runner.Run(context.Background(), o)
+	if err != nil {
+		fmt.Fprintf(stderr, "mudi: %v\n", err)
+		if errors.Is(err, runner.ErrAlreadyRunning) {
+			return 3
+		}
+		return 1
+	}
+	if rec.State == session.Failed {
+		fmt.Fprintf(stderr, "mudi: session failed: %s\n", rec.Error)
+		return 1
+	}
+	return 0
 }
