@@ -51,6 +51,14 @@ func SectionOf(i Issue) Section {
 	}
 }
 
+// PlanActions reports whether the plan keys (approve, reject) work on an
+// issue: only when its session stopped with a plan. It is the only place that
+// decides this.
+func PlanActions(i Issue) bool {
+	n, ok := i.session().(needsInput)
+	return ok && n.plan
+}
+
 // Action is what enter does on an issue.
 type Action int
 

@@ -16,9 +16,12 @@ const (
 	// Failed is a session that crashed or whose claude failed. It is not
 	// written to GitHub.
 	Failed
+	// Rejected is a session the user ended by rejecting its plan. It is
+	// decided by mudi, not by claude, and is not written to GitHub.
+	Rejected
 )
 
-func (o Outcome) valid() bool { return o >= PRsOpened && o <= Failed }
+func (o Outcome) valid() bool { return o >= PRsOpened && o <= Rejected }
 
 func (o Outcome) String() string {
 	switch o {
@@ -32,6 +35,8 @@ func (o Outcome) String() string {
 		return "Unclear"
 	case Failed:
 		return "Failed"
+	case Rejected:
+		return "Rejected"
 	}
 	return fmt.Sprintf("Outcome(%d)", int(o))
 }
@@ -60,8 +65,11 @@ type (
 	notStarted struct{}
 	running    struct{}
 	queued     struct{}
-	needsInput struct{ question string }
-	ended      struct{ outcome Outcome }
+	needsInput struct {
+		question string
+		plan     bool
+	}
+	ended struct{ outcome Outcome }
 )
 
 func (notStarted) Kind() Kind { return KindNotStarted }
@@ -93,6 +101,16 @@ func NeedsInput(question string) (Session, error) {
 	return needsInput{question: question}, nil
 }
 
+// NeedsPlanApproval is a session that stopped with a plan, waiting for the
+// user to approve it, reject it or say what to change. It is a different
+// constructor from NeedsInput so that only a plan can be approved.
+func NeedsPlanApproval(plan string) (Session, error) {
+	if plan == "" {
+		return nil, fmt.Errorf("state: a plan needs its text")
+	}
+	return needsInput{question: plan, plan: true}, nil
+}
+
 // Ended is a session that finished with outcome.
 func Ended(outcome Outcome) (Session, error) {
 	if !outcome.valid() {
@@ -101,7 +119,8 @@ func Ended(outcome Outcome) (Session, error) {
 	return ended{outcome: outcome}, nil
 }
 
-// Question returns the question of a needs-input session.
+// Question returns the question of a needs-input session; for a plan it is
+// the text of the plan.
 func Question(s Session) (string, bool) {
 	n, ok := s.(needsInput)
 	return n.question, ok

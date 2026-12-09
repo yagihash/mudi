@@ -14,9 +14,9 @@ import (
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/prompt"
 	"github.com/yagihash/mudi/internal/reload"
-	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/sessionlog"
 	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/textsafe"
 	"github.com/yagihash/mudi/internal/tui"
 	"github.com/yagihash/mudi/internal/workspace"
 )
@@ -64,7 +64,7 @@ func realScreenDeps() (screenDeps, error) {
 
 func runScreen(stderr io.Writer, d screenDeps) int {
 	fail := func(format string, args ...any) int {
-		fmt.Fprintf(stderr, "mudi: %s\n", result.Sanitize(fmt.Sprintf(format, args...)))
+		fmt.Fprintf(stderr, "mudi: %s\n", textsafe.Line(fmt.Sprintf(format, args...)))
 		return 1
 	}
 	path := d.ConfigPath
