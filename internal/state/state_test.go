@@ -44,6 +44,12 @@ func TestSectionAndEnterAction(t *testing.T) {
 		add("ended "+o.String(), endedSession(t, o), Done, ActionNone)
 	}
 	add("ended Failed", endedSession(t, Failed), InProgress, ActionRetry)
+	add("ended Rejected", endedSession(t, Rejected), Done, ActionNone)
+	pl, err := NeedsPlanApproval("the plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add("plan", pl, InProgress, ActionAnswer)
 	cases = append(cases, c{
 		name:    "ended PRs opened",
 		session: endedSession(t, PRsOpened),
@@ -112,5 +118,37 @@ func TestSectionOrderAndCounts(t *testing.T) {
 	}
 	if m, n := i.PRCounts(); m != 1 || n != 2 {
 		t.Errorf("PRCounts = %d/%d", m, n)
+	}
+}
+
+func TestPlanActions(t *testing.T) {
+	plan, _ := NeedsPlanApproval("p")
+	ni, _ := NeedsInput("q?")
+	cases := map[string]struct {
+		s    Session
+		want bool
+	}{
+		"plan":        {plan, true},
+		"needs input": {ni, false},
+		"running":     {Running(), false},
+		"queued":      {Queued(), false},
+		"not started": {NotStarted(), false},
+		"nil":         {nil, false},
+		"ended":       {endedSession(t, Commented), false},
+		"rejected":    {endedSession(t, Rejected), false},
+	}
+	for name, c := range cases {
+		if got := PlanActions(Issue{Session: c.s}); got != c.want {
+			t.Errorf("%s: PlanActions = %v, want %v", name, got, c.want)
+		}
+	}
+	if q, ok := Question(plan); !ok || q != "p" {
+		t.Errorf("Question(plan) = %q, %v", q, ok)
+	}
+	if _, err := NeedsPlanApproval(""); err == nil {
+		t.Error("NeedsPlanApproval accepted an empty plan")
+	}
+	if got := Rejected.String(); got != "Rejected" {
+		t.Errorf("Rejected.String() = %q", got)
 	}
 }
