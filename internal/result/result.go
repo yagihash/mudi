@@ -11,7 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
+
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 //go:embed schema.json
@@ -95,7 +96,7 @@ func Parse(structuredOutput []byte) (Result, error) {
 		if r.Question == nil {
 			return nil, errors.New("result: status question requires question")
 		}
-		q := clean(*r.Question)
+		q := textsafe.Multiline(*r.Question)
 		if strings.TrimSpace(q) == "" {
 			return nil, errors.New("result: question is empty")
 		}
@@ -109,11 +110,11 @@ func Parse(structuredOutput []byte) (Result, error) {
 			if s.Title == nil || s.Body == nil {
 				return nil, fmt.Errorf("result: sub_issues[%d] requires title and body", i)
 			}
-			t := strings.TrimSpace(clean(*s.Title))
+			t := strings.TrimSpace(textsafe.Multiline(*s.Title))
 			if t == "" {
 				return nil, fmt.Errorf("result: sub_issues[%d] has an empty title", i)
 			}
-			out = append(out, SubIssue{Title: t, Body: clean(*s.Body)})
+			out = append(out, SubIssue{Title: t, Body: textsafe.Multiline(*s.Body)})
 		}
 		return SubIssues{Issues: out}, nil
 	case "done":
@@ -129,7 +130,7 @@ func Parse(structuredOutput []byte) (Result, error) {
 		return Done{
 			Outcome: o,
 			Labels:  cleanAll(r.Labels),
-			Comment: clean(deref(r.Comment)),
+			Comment: textsafe.Multiline(deref(r.Comment)),
 			PRURLs:  cleanAll(r.PRURLs),
 		}, nil
 	case "":
@@ -218,7 +219,7 @@ const maxDetail = 500
 func failureDetail(res string, errs []string) string {
 	parts := make([]string, 0, 1+len(errs))
 	for _, p := range append([]string{res}, errs...) {
-		if p = strings.TrimSpace(clean(p)); p != "" {
+		if p = strings.TrimSpace(textsafe.Multiline(p)); p != "" {
 			parts = append(parts, p)
 		}
 	}
@@ -229,45 +230,12 @@ func failureDetail(res string, errs []string) string {
 	return d
 }
 
-func quoteClean(s string) string { return strconv.Quote(clean(s)) }
-
-// Sanitize drops what must not reach a terminal, a log or a prompt from text
-// that came from outside: control characters other than newline and tab, and
-// the formatting characters that change the direction of text.
-func Sanitize(s string) string { return clean(s) }
-
-// IsUnsafeRune reports whether r is dropped by Sanitize, newline and tab
-// included (callers that take a single-line value reject those too).
-func IsUnsafeRune(r rune) bool { return unicode.IsControl(r) || isBidi(r) }
-
-func isBidi(r rune) bool {
-	switch {
-	case r == 0x061C, r == 0x200E, r == 0x200F:
-		return true
-	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
-		return true
-	}
-	return false
-}
-
-// clean drops control characters other than newline and tab, and bidi
-// formatting characters.
-func clean(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' {
-			return r
-		}
-		if IsUnsafeRune(r) {
-			return -1
-		}
-		return r
-	}, s)
-}
+func quoteClean(s string) string { return strconv.Quote(textsafe.Multiline(s)) }
 
 func cleanAll(in []string) []string {
 	out := make([]string, 0, len(in))
 	for _, s := range in {
-		if s = strings.TrimSpace(clean(s)); s != "" {
+		if s = strings.TrimSpace(textsafe.Multiline(s)); s != "" {
 			out = append(out, s)
 		}
 	}

@@ -9,7 +9,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"unicode"
+
+	"github.com/yagihash/mudi/internal/textsafe"
 
 	"github.com/cli/go-gh/v2/pkg/api"
 
@@ -184,8 +185,8 @@ func (n *issueNode) issue() (state.Issue, error) {
 	}
 	is := state.Issue{
 		Number: num,
-		Title:  stripControl(*n.Title, false),
-		Body:   stripControl(*n.Body, true),
+		Title:  textsafe.Line(*n.Title),
+		Body:   textsafe.Multiline(*n.Body),
 		URL:    *n.URL,
 	}
 	for _, sn := range n.SubIssues.Nodes {
@@ -219,7 +220,7 @@ func (n *subNode) subIssue() (state.SubIssue, error) {
 	case *n.Closes.TotalCount > maxClosingPRs:
 		return state.SubIssue{}, fmt.Errorf("sub-issue #%d: %d closing pull requests, more than the %d mudi reads", num, *n.Closes.TotalCount, maxClosingPRs)
 	}
-	sub := state.SubIssue{Number: num, Title: stripControl(*n.Title, false)}
+	sub := state.SubIssue{Number: num, Title: textsafe.Line(*n.Title)}
 	switch *n.State {
 	case "OPEN":
 	case "CLOSED":
@@ -279,7 +280,7 @@ func (n *prNode) pr() (state.PR, error) {
 	case *n.State == "CLOSED":
 		pr.State = state.PRClosed
 	default:
-		return state.PR{}, fmt.Errorf("pull request %s: unknown state %q", *n.URL, stripControl(*n.State, false))
+		return state.PR{}, fmt.Errorf("pull request %s: unknown state %q", *n.URL, textsafe.Line(*n.State))
 	}
 	return pr, nil
 }
@@ -287,24 +288,10 @@ func (n *prNode) pr() (state.PR, error) {
 // checkURL accepts only a github.com URL without control characters.
 func checkURL(u string) error {
 	if !strings.HasPrefix(u, "https://github.com/") {
-		return fmt.Errorf("url %q is not under https://github.com/", stripControl(u, false))
+		return fmt.Errorf("url %q is not under https://github.com/", textsafe.Line(u))
 	}
-	if strings.ContainsFunc(u, unicode.IsControl) {
-		return fmt.Errorf("url %q has control characters", stripControl(u, false))
+	if strings.ContainsFunc(u, textsafe.IsUnsafe) {
+		return fmt.Errorf("url %q has control characters", textsafe.Line(u))
 	}
 	return nil
-}
-
-// stripControl removes control characters, which could drive the terminal.
-// With multiline, newlines and tabs stay.
-func stripControl(s string, multiline bool) string {
-	return strings.Map(func(r rune) rune {
-		if multiline && (r == '\n' || r == '\t') {
-			return r
-		}
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, s)
 }

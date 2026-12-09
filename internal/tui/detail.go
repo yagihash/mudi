@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yagihash/mudi/internal/textsafe"
+
 	"charm.land/lipgloss/v2"
 
 	"github.com/yagihash/mudi/internal/sessionlog"
@@ -103,7 +105,7 @@ func (m Model) rightLines(w, h int) []string {
 		return nil
 	}
 	var lines []string
-	for _, l := range wrap(fmt.Sprintf("#%d %s", is.Number, sanitize(is.Title)), w) {
+	for _, l := range wrap(fmt.Sprintf("#%d %s", is.Number, textsafe.Line(is.Title)), w) {
 		lines = append(lines, lipgloss.NewStyle().Bold(true).Render(l))
 	}
 	for _, pr := range is.PRs() {
@@ -149,7 +151,7 @@ func prLine(pr state.PR, w int) string {
 	case state.PRClosed:
 		tn = toneMuted
 	}
-	text := truncate(sanitize(prLabel(pr.URL)), w)
+	text := truncate(textsafe.Line(prLabel(pr.URL)), w)
 	return paint(tn, "\x1b]8;;"+pr.URL+"\x1b\\"+text+"\x1b]8;;\x1b\\")
 }
 
@@ -232,7 +234,7 @@ func entryLines(e sessionlog.Entry, w int) []string {
 	prefix := paint(toneMuted, at) + " " + paint(kindTone(e.Kind), kind) + " "
 	indent := strings.Repeat(" ", logPrefixWidth)
 	var out []string
-	for i, l := range wrap(sanitize(e.Text), max(w-logPrefixWidth, 1)) {
+	for i, l := range wrap(textsafe.Line(e.Text), max(w-logPrefixWidth, 1)) {
 		if i == 0 {
 			out = append(out, prefix+l)
 		} else {

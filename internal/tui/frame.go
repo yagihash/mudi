@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/yagihash/mudi/internal/textsafe"
+
 	"charm.land/lipgloss/v2"
 
 	"github.com/yagihash/mudi/internal/state"
@@ -13,7 +15,7 @@ import (
 // right the number of sessions that need an answer and the sessions that run.
 func (m Model) topLine() string {
 	left := lipgloss.NewStyle().Bold(true).Render("mudi") + "  " +
-		sanitize(m.opts.Repo.String()) + "  " + paint(toneMuted, sanitize(m.opts.Query))
+		textsafe.Line(m.opts.Repo.String()) + "  " + paint(toneMuted, textsafe.Line(m.opts.Query))
 	right := m.counts()
 	w := m.rowWidth()
 	free := w - lipgloss.Width(left) - lipgloss.Width(right)

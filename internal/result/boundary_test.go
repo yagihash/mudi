@@ -5,12 +5,14 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 func noUnsafe(t *testing.T, where, s string) {
 	t.Helper()
 	for _, r := range s {
-		if r != '\n' && r != '\t' && IsUnsafeRune(r) {
+		if r != '\n' && r != '\t' && textsafe.IsUnsafe(r) {
 			t.Fatalf("%s keeps %U in %q", where, r, s)
 		}
 		if r == '\n' || r == '\t' {

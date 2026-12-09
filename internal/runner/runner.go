@@ -21,8 +21,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
+
+	"github.com/yagihash/mudi/internal/textsafe"
 
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/result"
@@ -241,12 +242,7 @@ func subIssuesPrompt(urls []string) string {
 	var sb strings.Builder
 	sb.WriteString("The sub-issues you proposed were created, in the order you proposed them:\n")
 	for _, u := range urls {
-		sb.WriteString("- " + strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return -1
-			}
-			return r
-		}, u) + "\n")
+		sb.WriteString("- " + textsafe.Line(u) + "\n")
 	}
 	sb.WriteString("Continue with the issue.")
 	return sb.String()
@@ -441,7 +437,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	}
 	if err := cmd.Wait(); err != nil {
 		msg := "claude failed: " + err.Error()
-		if s := strings.TrimSpace(result.Sanitize(stderr.String())); s != "" {
+		if s := strings.TrimSpace(textsafe.Multiline(stderr.String())); s != "" {
 			msg += ": " + s
 		}
 		return fail(msg)
@@ -480,7 +476,7 @@ func checkSessionID(id string) error {
 		return errors.New("starts with \"-\"")
 	case !utf8.ValidString(id):
 		return errors.New("not valid UTF-8")
-	case strings.IndexFunc(id, result.IsUnsafeRune) >= 0:
+	case strings.IndexFunc(id, textsafe.IsUnsafe) >= 0:
 		return errors.New("holds a control or direction-changing character")
 	}
 	return nil
