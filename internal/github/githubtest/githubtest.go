@@ -3,8 +3,9 @@
 // mudi sends, by operation name, from that state. It runs on the in-memory
 // network of httptest.NewTestServer, so it needs no port.
 //
-// The REST writes (labels, comments) change the same state, and a test reads
-// the state back to check them.
+// The REST writes (labels, comments, issues, sub-issue links) change the same
+// state, and a test reads the state back to check them. FailNext makes one
+// request fail, to test that a repeated write settles to the same state.
 package githubtest
 
 import (
@@ -74,11 +75,33 @@ type Server struct {
 	labels   map[int]map[string]bool
 	comments map[int][]string
 	rawREST  map[string]string
+	created  []createdIssue
+	links    map[int][]int // parent number -> numbers of created issues
+	fails    []failRule
 }
+
+// Login is the user the fake's token belongs to, and the author of every
+// issue created through it.
+const Login = "mudi-user"
+
+type createdIssue struct {
+	Number int
+	Title  string
+	Body   string
+}
+
+type failRule struct {
+	method, suffix string
+	code           int
+}
+
+// issueID is the id GitHub would give issue n. The REST API links sub-issues
+// by id, not by number.
+func issueID(n int) int { return 1_000_000 + n }
 
 // New starts a fake GitHub that holds the issues of repo ("owner/name").
 func New(t testing.TB, repo string) *Server {
-	s := &Server{t: t, repo: repo, raw: map[string]string{}, labels: map[int]map[string]bool{}, comments: map[int][]string{}, rawREST: map[string]string{}}
+	s := &Server{t: t, repo: repo, raw: map[string]string{}, labels: map[int]map[string]bool{}, comments: map[int][]string{}, rawREST: map[string]string{}, links: map[int][]int{}}
 	// REST routes name the host, as the real API does. GraphQL stays on the
 	// catch-all, which does not care about the host.
 	mux := http.NewServeMux()
@@ -86,7 +109,23 @@ func New(t testing.TB, repo string) *Server {
 	mux.HandleFunc("POST api.github.com/repos/{owner}/{repo}/issues/{n}/labels", s.restAddLabels)
 	mux.HandleFunc("GET api.github.com/repos/{owner}/{repo}/issues/{n}/comments", s.restListComments)
 	mux.HandleFunc("POST api.github.com/repos/{owner}/{repo}/issues/{n}/comments", s.restAddComment)
-	s.srv = httptest.NewTestServer(t, mux)
+	mux.HandleFunc("GET api.github.com/user", s.restUser)
+	mux.HandleFunc("GET api.github.com/repos/{owner}/{repo}/issues", s.restListIssues)
+	mux.HandleFunc("POST api.github.com/repos/{owner}/{repo}/issues", s.restCreateIssue)
+	mux.HandleFunc("GET api.github.com/repos/{owner}/{repo}/issues/{n}/sub_issues", s.restListSubIssues)
+	mux.HandleFunc("POST api.github.com/repos/{owner}/{repo}/issues/{n}/sub_issues", s.restLinkSubIssue)
+	s.srv = httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.failed(r) {
+			s.restError(w, http.StatusInternalServerError, "injected failure")
+			return
+		}
+		if body, ok := s.rawBody(r); ok {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, body)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	return s
 }
 
@@ -235,6 +274,13 @@ func (s *Server) issueList(q string) any {
 					n.SubIssuesSummary.Completed++
 				}
 			}
+			for _, k := range s.links[is.Number] {
+				c := s.createdIssue(k)
+				sn := subNode{Number: c.Number, Title: c.Title, State: IssueOpen}
+				sn.ClosedByPullRequestsReferences.Nodes = []prNode{}
+				n.SubIssues.Nodes = append(n.SubIssues.Nodes, sn)
+				n.SubIssuesSummary.Total++
+			}
 			nodes = append(nodes, n)
 		}
 	}
@@ -290,14 +336,6 @@ func (s *Server) restIssue(w http.ResponseWriter, r *http.Request) (n int, ok bo
 		return 0, false
 	}
 	s.mu.Lock()
-	for k, body := range s.rawREST {
-		if m, suffix, _ := strings.Cut(k, " "); m == r.Method && strings.HasSuffix(r.URL.Path, suffix) {
-			s.mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, body)
-			return 0, false
-		}
-	}
 	if !s.hasIssue(n) {
 		s.mu.Unlock()
 		s.restError(w, http.StatusNotFound, "Not Found")
@@ -312,7 +350,75 @@ func (s *Server) hasIssue(n int) bool {
 			return true
 		}
 	}
+	return s.createdIssue(n) != nil
+}
+
+func (s *Server) createdIssue(n int) *createdIssue {
+	for i := range s.created {
+		if s.created[i].Number == n {
+			return &s.created[i]
+		}
+	}
+	return nil
+}
+
+// FailNext makes the next request whose method is method and whose path ends
+// with pathSuffix fail with status code, before it changes anything. It
+// fires once.
+func (s *Server) FailNext(method, pathSuffix string, code int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fails = append(s.fails, failRule{method, pathSuffix, code})
+}
+
+func (s *Server) rawBody(r *http.Request) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, body := range s.rawREST {
+		if m, suffix, _ := strings.Cut(k, " "); m == r.Method && strings.HasSuffix(r.URL.Path, suffix) {
+			return body, true
+		}
+	}
+	return "", false
+}
+
+func (s *Server) failed(r *http.Request) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, f := range s.fails {
+		if f.method == r.Method && strings.HasSuffix(r.URL.Path, f.suffix) {
+			s.fails = append(s.fails[:i], s.fails[i+1:]...)
+			return true
+		}
+	}
 	return false
+}
+
+// Created returns the number, title and body of every issue created through
+// the REST API, in order.
+func (s *Server) Created() []Issue {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []Issue{}
+	for _, c := range s.created {
+		out = append(out, Issue{Number: c.Number, Title: c.Title, Body: c.Body})
+	}
+	return out
+}
+
+// Parent returns the number of the issue that issue n is a sub-issue of, or
+// 0 when it is nobody's sub-issue.
+func (s *Server) Parent(n int) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for p, kids := range s.links {
+		for _, k := range kids {
+			if k == n {
+				return p
+			}
+		}
+	}
+	return 0
 }
 
 func (s *Server) restError(w http.ResponseWriter, code int, msg string) {
@@ -406,4 +512,152 @@ func (s *Server) restAddComment(w http.ResponseWriter, r *http.Request) {
 	}
 	s.comments[n] = append(s.comments[n], in.Body)
 	s.restJSON(w, http.StatusCreated, commentJSON{ID: len(s.comments[n]), Body: in.Body})
+}
+
+func (s *Server) issueURL(host string, n int) string {
+	return fmt.Sprintf("https://%s/%s/issues/%d", strings.TrimPrefix(host, "api."), s.repo, n)
+}
+
+type issueJSON struct {
+	ID      int    `json:"id"`
+	Number  int    `json:"number"`
+	HTMLURL string `json:"html_url"`
+	Title   string `json:"title"`
+	Body    string `json:"body"`
+	State   string `json:"state"`
+	User    struct {
+		Login string `json:"login"`
+	} `json:"user"`
+}
+
+func (s *Server) issueJSON(host string, c createdIssue) issueJSON {
+	j := issueJSON{ID: issueID(c.Number), Number: c.Number, HTMLURL: s.issueURL(host, c.Number), Title: c.Title, Body: c.Body, State: "open"}
+	j.User.Login = Login
+	return j
+}
+
+func (s *Server) restUser(w http.ResponseWriter, r *http.Request) {
+	s.restJSON(w, http.StatusOK, map[string]string{"login": Login})
+}
+
+// restListIssues lists the issues created through the REST API, open ones,
+// by creator. The fake's seeded issues have no author and are left out.
+func (s *Server) restListIssues(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("owner")+"/"+r.PathValue("repo") != s.repo {
+		s.restError(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := r.URL.Query().Get("creator"); c != "" && c != Login {
+		s.restJSON(w, http.StatusOK, []issueJSON{})
+		return
+	}
+	all := []issueJSON{}
+	for _, c := range s.created {
+		all = append(all, s.issueJSON(r.Host, c))
+	}
+	s.page(w, r, len(all), func(lo, hi int) any { return all[lo:hi] })
+}
+
+// page answers one page of a list of total items, with the Link header.
+func (s *Server) page(w http.ResponseWriter, r *http.Request, total int, slice func(lo, hi int) any) {
+	perPage, page := 30, 1
+	if v, err := strconv.Atoi(r.URL.Query().Get("per_page")); err == nil && v > 0 {
+		perPage = min(v, 100)
+	}
+	if v, err := strconv.Atoi(r.URL.Query().Get("page")); err == nil && v > 0 {
+		page = v
+	}
+	lo := min((page-1)*perPage, total)
+	hi := min(lo+perPage, total)
+	if hi < total {
+		q := r.URL.Query()
+		q.Set("per_page", strconv.Itoa(perPage))
+		q.Set("page", strconv.Itoa(page+1))
+		w.Header().Set("Link", fmt.Sprintf(`<https://%s%s?%s>; rel="next"`, r.Host, r.URL.Path, q.Encode()))
+	}
+	s.restJSON(w, http.StatusOK, slice(lo, hi))
+}
+
+func (s *Server) restCreateIssue(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("owner")+"/"+r.PathValue("repo") != s.repo {
+		s.restError(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	var in struct {
+		Title string `json:"title"`
+		Body  string `json:"body"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Title == "" {
+		s.restError(w, http.StatusUnprocessableEntity, "bad body")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := 0
+	for _, is := range s.issues {
+		next = max(next, is.Number)
+	}
+	for _, c := range s.created {
+		next = max(next, c.Number)
+	}
+	c := createdIssue{Number: next + 1, Title: in.Title, Body: in.Body}
+	s.created = append(s.created, c)
+	s.restJSON(w, http.StatusCreated, s.issueJSON(r.Host, c))
+}
+
+func (s *Server) restListSubIssues(w http.ResponseWriter, r *http.Request) {
+	n, ok := s.restIssue(w, r)
+	if !ok {
+		return
+	}
+	defer s.mu.Unlock()
+	all := []issueJSON{}
+	for _, is := range s.issues {
+		if is.Number == n {
+			for _, sub := range is.SubIssues {
+				all = append(all, s.issueJSON(r.Host, createdIssue{Number: sub.Number, Title: sub.Title}))
+			}
+		}
+	}
+	for _, k := range s.links[n] {
+		all = append(all, s.issueJSON(r.Host, *s.createdIssue(k)))
+	}
+	s.page(w, r, len(all), func(lo, hi int) any { return all[lo:hi] })
+}
+
+func (s *Server) restLinkSubIssue(w http.ResponseWriter, r *http.Request) {
+	n, ok := s.restIssue(w, r)
+	if !ok {
+		return
+	}
+	defer s.mu.Unlock()
+	var in struct {
+		SubIssueID int `json:"sub_issue_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		s.restError(w, http.StatusUnprocessableEntity, "bad body")
+		return
+	}
+	var child *createdIssue
+	for i := range s.created {
+		if issueID(s.created[i].Number) == in.SubIssueID {
+			child = &s.created[i]
+		}
+	}
+	if child == nil {
+		s.restError(w, http.StatusNotFound, "sub_issue_id is not an issue id")
+		return
+	}
+	for _, kids := range s.links {
+		for _, k := range kids {
+			if k == child.Number {
+				s.restError(w, http.StatusUnprocessableEntity, "Issue is already a sub-issue")
+				return
+			}
+		}
+	}
+	s.links[n] = append(s.links[n], child.Number)
+	s.restJSON(w, http.StatusCreated, map[string]int{"number": n})
 }

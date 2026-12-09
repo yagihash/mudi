@@ -120,3 +120,108 @@ func TestAddCommentBrokenResponses(t *testing.T) {
 		t.Error("list that is not an array: want an error")
 	}
 }
+
+func TestCreateSubIssueTwiceIsOne(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1, Title: "p", URL: "u1"})
+	c := client(t, fake)
+	var urls []string
+	for range 2 {
+		u, err := c.CreateSubIssue(context.Background(), repo, 1, "s1", "child", "do it")
+		if err != nil {
+			t.Fatal(err)
+		}
+		urls = append(urls, u)
+	}
+	if urls[0] != urls[1] || urls[0] == "" {
+		t.Errorf("urls = %q", urls)
+	}
+	created := fake.Created()
+	if len(created) != 1 || created[0].Body != "do it\n\n<!-- mudi:s1 -->" || fake.Parent(created[0].Number) != 1 {
+		t.Fatalf("created = %+v", created)
+	}
+	if want := fmt.Sprintf("https://github.com/o/r/issues/%d", created[0].Number); urls[0] != want {
+		t.Errorf("url = %q, want %q", urls[0], want)
+	}
+	// A different key is a different issue.
+	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "s2", "other", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(fake.Created()); n != 2 {
+		t.Errorf("%d issues, want 2", n)
+	}
+}
+
+func TestCreateSubIssueRetryAfterLinkFails(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1, Title: "p", URL: "u1"})
+	c := client(t, fake)
+	fake.FailNext("POST", "/issues/1/sub_issues", 500)
+	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "s1", "child", "x"); err == nil {
+		t.Fatal("want the injected failure")
+	}
+	if len(fake.Created()) != 1 || fake.Parent(fake.Created()[0].Number) != 0 {
+		t.Fatalf("after the failure: created = %+v", fake.Created())
+	}
+	u, err := c.CreateSubIssue(context.Background(), repo, 1, "s1", "child", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := fake.Created()
+	if len(created) != 1 || fake.Parent(created[0].Number) != 1 || !strings.HasSuffix(u, fmt.Sprint("/", created[0].Number)) {
+		t.Errorf("created = %+v, url = %q", created, u)
+	}
+}
+
+func TestCreateSubIssueShowsInIssueList(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1, Title: "p", Body: "b", URL: "u1"})
+	c := client(t, fake)
+	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "s1", "child", "x"); err != nil {
+		t.Fatal(err)
+	}
+	issues, err := c.ListIssues(context.Background(), repo, "is:open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || len(issues[0].SubIssues) != 1 || issues[0].SubIssues[0].Title != "child" || issues[0].SubIssues[0].Closed {
+		t.Errorf("issues = %+v", issues)
+	}
+}
+
+func TestCreateSubIssueBrokenResponses(t *testing.T) {
+	for name, body := range map[string]string{
+		"no url":    `{"id":5,"number":2}`,
+		"no id":     `{"number":2,"html_url":"u"}`,
+		"no number": `{"id":5,"html_url":"u"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := githubtest.New(t, "o/r")
+			fake.SetIssues(githubtest.Issue{Number: 1})
+			fake.SetRawREST("POST", "/repos/o/r/issues", body)
+			if _, err := client(t, fake).CreateSubIssue(context.Background(), repo, 1, "k", "t", "b"); err == nil {
+				t.Error("want an error")
+			}
+		})
+	}
+}
+
+func TestCreateSubIssueFindsMarkOnLaterPage(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1})
+	c := client(t, fake)
+	// 130 unlinked issues by the same user push the marked one to page 2.
+	for i := range 130 {
+		if _, err := c.CreateSubIssue(context.Background(), repo, 1, fmt.Sprintf("k%d", i), "t", "b"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fake.FailNext("POST", "/issues/1/sub_issues", 500)
+	_, _ = c.CreateSubIssue(context.Background(), repo, 1, "late", "t", "b")
+	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "late", "t", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(fake.Created()); n != 131 {
+		t.Errorf("%d issues, want 131", n)
+	}
+}
