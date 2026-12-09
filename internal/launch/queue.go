@@ -47,7 +47,11 @@ func (q Queue) now() time.Time {
 func (q Queue) Begin(n int, o Options) (queued bool, err error) {
 	mu.Lock()
 	defer mu.Unlock()
+	return q.begin(n, o)
+}
 
+// begin is Begin with mu held.
+func (q Queue) begin(n int, o Options) (queued bool, err error) {
 	o.Worktree = workspace.WorktreePath(q.DataDir, q.Repo, n)
 	o.Repo, o.Issue = q.Repo, n
 	o.Exe = q.Exe
