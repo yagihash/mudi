@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/result"
@@ -282,6 +283,11 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 			}
 			if json.Unmarshal(trimmed, &head) == nil {
 				if head.SessionID != "" && head.SessionID != rec.SessionID {
+					if err := checkSessionID(head.SessionID); err != nil {
+						_ = cmd.Process.Kill()
+						_ = cmd.Wait()
+						return fail("claude printed an unusable session_id: " + err.Error())
+					}
 					rec.SessionID = head.SessionID
 					if err := session.Save(o.Worktree, rec); err != nil {
 						_ = cmd.Process.Kill()
@@ -305,7 +311,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	}
 	if err := cmd.Wait(); err != nil {
 		msg := "claude failed: " + err.Error()
-		if s := strings.TrimSpace(stderr.String()); s != "" {
+		if s := strings.TrimSpace(result.Sanitize(stderr.String())); s != "" {
 			msg += ": " + s
 		}
 		return fail(msg)
@@ -322,6 +328,29 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	}
 	done := session.Record{State: session.Finished, PID: os.Getpid(), SessionID: rec.SessionID, OutputFile: outPath, Result: res}
 	return done, session.Save(o.Worktree, done)
+}
+
+// maxSessionIDLen bounds the length of a session id taken from claude.
+const maxSessionIDLen = 128
+
+// checkSessionID checks a session id read from claude's output, once, where it
+// is read. It is later passed to `--resume` and used in keys, so it must not be
+// empty, hold control or direction-changing characters, or start with "-"
+// (which would read as a flag), and must be short.
+func checkSessionID(id string) error {
+	switch {
+	case id == "":
+		return errors.New("empty")
+	case len(id) > maxSessionIDLen:
+		return fmt.Errorf("longer than %d bytes", maxSessionIDLen)
+	case strings.HasPrefix(id, "-"):
+		return errors.New("starts with \"-\"")
+	case !utf8.ValidString(id):
+		return errors.New("not valid UTF-8")
+	case strings.IndexFunc(id, result.IsUnsafeRune) >= 0:
+		return errors.New("holds a control or direction-changing character")
+	}
+	return nil
 }
 
 // tail keeps the last max bytes written to it.

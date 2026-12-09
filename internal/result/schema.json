@@ -44,5 +44,28 @@
     }
   },
   "required": ["status"],
+  "oneOf": [
+    {
+      "properties": {"status": {"const": "question"}},
+      "required": ["status", "question"],
+      "not": {"anyOf": [
+        {"required": ["sub_issues"]}, {"required": ["outcome"]}, {"required": ["labels"]},
+        {"required": ["comment"]}, {"required": ["pr_urls"]}
+      ]}
+    },
+    {
+      "properties": {"status": {"const": "sub_issues"}},
+      "required": ["status", "sub_issues"],
+      "not": {"anyOf": [
+        {"required": ["question"]}, {"required": ["outcome"]}, {"required": ["labels"]},
+        {"required": ["comment"]}, {"required": ["pr_urls"]}
+      ]}
+    },
+    {
+      "properties": {"status": {"const": "done"}},
+      "required": ["status", "outcome"],
+      "not": {"anyOf": [{"required": ["question"]}, {"required": ["sub_issues"]}]}
+    }
+  ],
   "additionalProperties": false
 }

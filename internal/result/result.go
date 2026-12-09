@@ -3,10 +3,13 @@
 package result
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -62,15 +65,23 @@ type raw struct {
 	SubIssues []rawSubIssue `json:"sub_issues"`
 	Outcome   *string       `json:"outcome"`
 	Labels    []string      `json:"labels"`
-	Comment   string        `json:"comment"`
+	Comment   *string       `json:"comment"`
 	PRURLs    []string      `json:"pr_urls"`
 }
 
 // Parse validates a structured_output object and converts it to a Result.
 func Parse(structuredOutput []byte) (Result, error) {
 	var r raw
-	if err := json.Unmarshal(structuredOutput, &r); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(structuredOutput))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
 		return nil, fmt.Errorf("result: invalid structured output: %w", err)
+	}
+	if dec.More() {
+		return nil, errors.New("result: invalid structured output: trailing data")
+	}
+	if err := r.rejectForeign(); err != nil {
+		return nil, err
 	}
 	switch r.Status {
 	case "question":
@@ -111,7 +122,7 @@ func Parse(structuredOutput []byte) (Result, error) {
 		return Done{
 			Outcome: o,
 			Labels:  cleanAll(r.Labels),
-			Comment: clean(r.Comment),
+			Comment: clean(deref(r.Comment)),
 			PRURLs:  cleanAll(r.PRURLs),
 		}, nil
 	case "":
@@ -121,6 +132,43 @@ func Parse(structuredOutput []byte) (Result, error) {
 	}
 }
 
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// rejectForeign returns an error when a value that belongs to another status
+// is present (for example an outcome beside status question). Such a value
+// would be dropped silently otherwise, and the answer is not what the schema
+// asks for. An unknown or missing status is left to Parse.
+func (r raw) rejectForeign() error {
+	own := map[string][]string{
+		"question":   {"question"},
+		"sub_issues": {"sub_issues"},
+		"done":       {"outcome", "labels", "comment", "pr_urls"},
+	}
+	owned, known := own[r.Status]
+	if !known {
+		return nil
+	}
+	present := map[string]bool{
+		"question":   r.Question != nil,
+		"sub_issues": r.SubIssues != nil,
+		"outcome":    r.Outcome != nil,
+		"labels":     r.Labels != nil,
+		"comment":    r.Comment != nil,
+		"pr_urls":    r.PRURLs != nil,
+	}
+	for field, has := range present {
+		if has && !slices.Contains(owned, field) {
+			return fmt.Errorf("result: status %s does not take %s", r.Status, field)
+		}
+	}
+	return nil
+}
+
 // ParseStreamLine parses the final `{"type":"result",...}` line of
 // `--output-format stream-json`.
 func ParseStreamLine(line []byte) (Result, error) {
@@ -128,6 +176,8 @@ func ParseStreamLine(line []byte) (Result, error) {
 		Type             string          `json:"type"`
 		Subtype          string          `json:"subtype"`
 		IsError          bool            `json:"is_error"`
+		Result           string          `json:"result"`
+		Errors           []string        `json:"errors"`
 		StructuredOutput json.RawMessage `json:"structured_output"`
 	}
 	if err := json.Unmarshal(line, &l); err != nil {
@@ -137,7 +187,11 @@ func ParseStreamLine(line []byte) (Result, error) {
 		return nil, fmt.Errorf("result: line type is %q, not result", l.Type)
 	}
 	if l.IsError || l.Subtype != "success" {
-		return nil, fmt.Errorf("result: session did not succeed (subtype %q, is_error %t)", l.Subtype, l.IsError)
+		msg := fmt.Sprintf("result: session did not succeed (subtype %s, is_error %t)", quoteClean(l.Subtype), l.IsError)
+		if detail := failureDetail(l.Result, l.Errors); detail != "" {
+			msg += ": " + detail
+		}
+		return nil, errors.New(msg)
 	}
 	if len(l.StructuredOutput) == 0 || string(l.StructuredOutput) == "null" {
 		return nil, errors.New("result: result line has no structured_output")
@@ -145,13 +199,53 @@ func ParseStreamLine(line []byte) (Result, error) {
 	return Parse(l.StructuredOutput)
 }
 
-// clean drops control characters other than newline and tab.
+// maxDetail bounds how much of claude's own failure text goes in an error.
+const maxDetail = 500
+
+// failureDetail joins claude's failure text, cleaned and cut to a bound.
+func failureDetail(res string, errs []string) string {
+	parts := make([]string, 0, 1+len(errs))
+	for _, p := range append([]string{res}, errs...) {
+		if p = strings.TrimSpace(clean(p)); p != "" {
+			parts = append(parts, p)
+		}
+	}
+	d := strings.Join(parts, "; ")
+	if r := []rune(d); len(r) > maxDetail {
+		d = string(r[:maxDetail]) + "..."
+	}
+	return d
+}
+
+func quoteClean(s string) string { return strconv.Quote(clean(s)) }
+
+// Sanitize drops what must not reach a terminal, a log or a prompt from text
+// that came from outside: control characters other than newline and tab, and
+// the formatting characters that change the direction of text.
+func Sanitize(s string) string { return clean(s) }
+
+// IsUnsafeRune reports whether r is dropped by Sanitize, newline and tab
+// included (callers that take a single-line value reject those too).
+func IsUnsafeRune(r rune) bool { return unicode.IsControl(r) || isBidi(r) }
+
+func isBidi(r rune) bool {
+	switch {
+	case r == 0x061C, r == 0x200E, r == 0x200F:
+		return true
+	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
+		return true
+	}
+	return false
+}
+
+// clean drops control characters other than newline and tab, and bidi
+// formatting characters.
 func clean(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {
 			return r
 		}
-		if unicode.IsControl(r) {
+		if IsUnsafeRune(r) {
 			return -1
 		}
 		return r
