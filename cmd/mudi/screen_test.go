@@ -65,10 +65,10 @@ func TestScreenStartErrorsGoToStderrWithoutOpeningTheScreen(t *testing.T) {
 		client error
 		want   string
 	}{
-		"bad config":  {config: "max_sessions = 0\n", want: "max_sessions"},
-		"no repo":     {config: "", want: "no target repository"},
+		"bad config":          {config: "max_sessions = 0\n", want: "max_sessions"},
+		"no repo":             {config: "", want: "no target repository"},
 		"empty system prompt": {config: "repo = \"o/r\"\n", want: "system-prompt.md is empty"},
-		"no gh login": {config: "repo = \"o/r\"\n", client: errors.New("authentication token not found\x1b[31m"), want: "authentication token not found"},
+		"no gh login":         {config: "repo = \"o/r\"\n", client: errors.New("authentication token not found\x1b[31m"), want: "authentication token not found"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
