@@ -163,11 +163,13 @@ func TestQueuedAreStartedOldestFirstAndQueueingTwiceKeepsTheFirstTime(t *testing
 	e.begin(q, 9, "go", false) // queued first
 	e.begin(q, 7, "go", false)
 	rec, _, _ := session.Load(e.wt(9))
-	first := rec.Queued.At
+	qr0, _ := rec.Queued()
+	first := qr0.At
 	e.begin(q, 9, "other prompt", false) // again: still one entry, same time
 	rec, _, _ = session.Load(e.wt(9))
-	if rec.State != session.Queued || !rec.Queued.At.Equal(first) || rec.Queued.Prompt != "go" {
-		t.Errorf("record after queueing twice = %+v", rec.Queued)
+	qr, _ := rec.Queued()
+	if rec.State() != session.Queued || !qr.At.Equal(first) || qr.Prompt != "go" {
+		t.Errorf("record after queueing twice = %+v", qr)
 	}
 
 	e.finish(5)
@@ -190,7 +192,7 @@ func TestQueuedResumeKeepsTheAnswerAndSessionID(t *testing.T) {
 	e := newQueueEnv(t, done)
 	q := e.queue(1)
 	// Issue 1 asked a question in an earlier session.
-	rec := session.Record{State: session.Finished, SessionID: "sess-1", OutputFile: session.OutputPath(e.wt(1)), Result: mustResult(t, question)}
+	rec := mk(t)(session.NewWriteFailed("sess-1", session.OutputPath(e.wt(1)), mustResult(t, question), "not written"))
 	if err := session.Save(e.wt(1), rec); err != nil {
 		t.Fatal(err)
 	}
@@ -241,8 +243,14 @@ func TestBeginOnARunningIssueIsNotQueued(t *testing.T) {
 func TestQueuedAnswerKeepsThePlanItAnswers(t *testing.T) {
 	e := newQueueEnv(t, done)
 	q := e.queue(1)
-	plan := session.Record{State: session.Written, SessionID: "sess-1", OutputFile: session.OutputPath(e.wt(1)), Result: result.Question{Text: "the plan", Plan: true}}
-	plain := session.Record{State: session.Written, SessionID: "sess-2", OutputFile: session.OutputPath(e.wt(3)), Result: result.Question{Text: "which?"}}
+	plan, err := session.NewWritten("sess-1", session.OutputPath(e.wt(1)), result.Question{Text: "the plan", Plan: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := session.NewWritten("sess-2", session.OutputPath(e.wt(3)), result.Question{Text: "which?"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for n, rec := range map[int]session.Record{1: plan, 3: plain} {
 		if err := session.Save(e.wt(n), rec); err != nil {
 			t.Fatal(err)
@@ -253,12 +261,15 @@ func TestQueuedAnswerKeepsThePlanItAnswers(t *testing.T) {
 	e.begin(q, 3, "B", true)
 	r1, _, _ := session.Load(e.wt(1))
 	r3, _, _ := session.Load(e.wt(3))
-	if r1.Queued.AnswersPlan != "the plan" || r3.Queued.AnswersPlan != "" {
-		t.Errorf("answers plan = %q (plan), %q (plain question)", r1.Queued.AnswersPlan, r3.Queued.AnswersPlan)
+	q1, _ := r1.Queued()
+	q3, _ := r3.Queued()
+	if q1.AnswersPlan != "the plan" || q3.AnswersPlan != "" {
+		t.Errorf("answers plan = %q (plan), %q (plain question)", q1.AnswersPlan, q3.AnswersPlan)
 	}
 	// Queueing the answer again keeps the first record, plan included.
 	e.begin(q, 1, "C", true)
-	if r1, _, _ = session.Load(e.wt(1)); r1.Queued.AnswersPlan != "the plan" || r1.Queued.Prompt != "B" {
-		t.Errorf("record after queueing twice = %+v", r1.Queued)
+	r1, _, _ = session.Load(e.wt(1))
+	if q1, _ = r1.Queued(); q1.AnswersPlan != "the plan" || q1.Prompt != "B" {
+		t.Errorf("record after queueing twice = %+v", q1)
 	}
 }

@@ -56,7 +56,7 @@ func Retry(o Options) error {
 	if err != nil {
 		return err
 	}
-	o.Resume = ok && rec.SessionID != ""
+	o.Resume = ok && rec.SessionID() != ""
 	return Start(o)
 }
 
@@ -99,7 +99,7 @@ func Start(o Options) error {
 	if hasPrev && prev.Busy() {
 		return runner.ErrAlreadyRunning
 	}
-	if o.Resume && (!hasPrev || prev.SessionID == "") {
+	if o.Resume && (!hasPrev || prev.SessionID() == "") {
 		return errors.New("launch: nothing to resume: the worktree has no recorded session id")
 	}
 
@@ -124,12 +124,12 @@ func Start(o Options) error {
 			}
 			// A session that failed, or a result that could not be written,
 			// is recorded as such; that is not a failure to start.
-			if rec, ok, _ := session.Load(o.Worktree); ok && rec.Error != "" {
+			if rec, ok, _ := session.Load(o.Worktree); ok && rec.Error() != "" {
 				return nil
 			}
 			return fmt.Errorf("launch: runner exited before recording itself: %w", werr)
 		case <-tick.C:
-			if rec, ok, _ := session.Load(o.Worktree); ok && rec.PID == pid {
+			if rec, ok, _ := session.Load(o.Worktree); ok && rec.PID() == pid {
 				return nil
 			}
 		case <-deadline:

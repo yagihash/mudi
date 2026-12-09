@@ -123,7 +123,7 @@ func TestStartReturnsAtOnceAndStateFollowsTheRecord(t *testing.T) {
 		t.Fatalf("Read = %v, %v; want running", s, err)
 	}
 	rec, _, _ := session.Load(wt)
-	if rec.State != session.Running || !session.Alive(rec.PID) || rec.PID == os.Getpid() {
+	if rec.State() != session.Running || !session.Alive(rec.PID()) || rec.PID() == os.Getpid() {
 		t.Errorf("record = %+v", rec)
 	}
 	release(t, gate)
@@ -168,7 +168,7 @@ func TestSubIssuesThatCannotBeCreatedReadAsFailed(t *testing.T) {
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		rec, _, _ := session.Load(wt)
-		if rec.State == session.Finished && rec.Error != "" {
+		if rec.State() == session.Finished && rec.Error() != "" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -193,8 +193,8 @@ func TestStartTwiceWhileRunningStartsOnce(t *testing.T) {
 			t.Errorf("second start: err = %v, want ErrAlreadyRunning", err)
 		}
 	}
-	if again, _, _ := session.Load(wt); again.PID != first.PID {
-		t.Errorf("pid changed %d -> %d", first.PID, again.PID)
+	if again, _, _ := session.Load(wt); again.PID() != first.PID() {
+		t.Errorf("pid changed %d -> %d", first.PID(), again.PID())
 	}
 	release(t, gate)
 	waitKind(t, wt, state.KindNeedsInput)
@@ -236,8 +236,7 @@ func TestNoRecordAndNoWorktreeAreNotStarted(t *testing.T) {
 		t.Errorf("no worktree: %v, %v", s, err)
 	}
 	wt := workspace.WorktreePath(data, config.Repo{Owner: "o", Name: "r"}, 7)
-	rec := session.Record{State: session.Written, SessionID: "s", OutputFile: session.OutputPath(wt),
-		Result: mustResult(t, done)}
+	rec := mk(t)(session.NewWritten("s", session.OutputPath(wt), mustResult(t, done)))
 	if err := session.Save(wt, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -252,15 +251,7 @@ func TestNoRecordAndNoWorktreeAreNotStarted(t *testing.T) {
 func TestRunnerThatDiedBeforeItsResultIsEnded(t *testing.T) {
 	wt := worktree(t)
 	// A runner killed mid-session leaves a Running record with a dead pid.
-	p := exec.Command("true")
-	if err := p.Run(); err != nil {
-		t.Fatal(err)
-	}
-	dead := p.Process.Pid
-	if session.Alive(dead) {
-		t.Skip("pid reused")
-	}
-	if err := session.Save(wt, session.Record{State: session.Running, PID: dead, SessionID: "sess-1", OutputFile: session.OutputPath(wt)}); err != nil {
+	if err := session.Save(wt, mk(t)(session.NewRunning(deadPid(t), "sess-1", session.OutputPath(wt)))); err != nil {
 		t.Fatal(err)
 	}
 	s, err := Read(wt)
@@ -288,7 +279,7 @@ func TestKilledRunnerReadsBackAsEnded(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, _, _ := session.Load(wt)
-	if err := syscall.Kill(rec.PID, syscall.SIGKILL); err != nil {
+	if err := syscall.Kill(rec.PID(), syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	s := waitKind(t, wt, state.KindEnded)
@@ -336,7 +327,7 @@ func TestRetryResumesWhenThereIsASessionAndStartsOverOtherwise(t *testing.T) {
 	if err := p.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if err := session.Save(wt, session.Record{State: session.Running, PID: p.Process.Pid, SessionID: "sess-1", OutputFile: session.OutputPath(wt)}); err != nil {
+	if err := session.Save(wt, mk(t)(session.NewRunning(p.Process.Pid, "sess-1", session.OutputPath(wt)))); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -356,7 +347,7 @@ func TestRetryResumesWhenThereIsASessionAndStartsOverOtherwise(t *testing.T) {
 
 	// A failed record without a session id: retry starts over.
 	wt2 := worktree(t)
-	if err := session.Save(wt2, session.Record{State: session.Failed, Error: "boom", OutputFile: session.OutputPath(wt2)}); err != nil {
+	if err := session.Save(wt2, mk(t)(session.NewFailed("", session.OutputPath(wt2), "boom"))); err != nil {
 		t.Fatal(err)
 	}
 	if err := Retry(opts(t, wt2, true)); err != nil {
@@ -380,7 +371,7 @@ func TestUnwrittenResultOfADeadRunnerReadsAsFailedAndRetryOnlyWrites(t *testing.
 
 	// A result with nothing to write, whose runner died: retry settles it.
 	wt := worktree(t)
-	rec := session.Record{State: session.Finished, PID: deadPid(t), SessionID: "sess-1", OutputFile: session.OutputPath(wt), Result: mustResult(t, done)}
+	rec := mk(t)(session.NewFinished(deadPid(t), "sess-1", session.OutputPath(wt), mustResult(t, done)))
 	if err := session.Save(wt, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +389,7 @@ func TestUnwrittenResultOfADeadRunnerReadsAsFailedAndRetryOnlyWrites(t *testing.
 	// leaves it unwritten and says why.
 	wt2 := worktree(t)
 	commented := mustResult(t, strings.Replace(done, `"outcome":"prs_opened"`, `"outcome":"prs_opened","comment":"hi"`, 1))
-	rec = session.Record{State: session.Finished, SessionID: "sess-1", OutputFile: session.OutputPath(wt2), Result: commented, Error: "earlier"}
+	rec = mk(t)(session.NewWriteFailed("sess-1", session.OutputPath(wt2), commented, "earlier"))
 	if err := session.Save(wt2, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +400,7 @@ func TestUnwrittenResultOfADeadRunnerReadsAsFailedAndRetryOnlyWrites(t *testing.
 		t.Errorf("outcome = %v", o)
 	}
 	got, _, _ := session.Load(wt2)
-	if got.State != session.Finished || got.Error == "" || got.Error == "earlier" || got.PID != 0 {
+	if got.State() != session.Finished || got.Error() == "" || got.Error() == "earlier" || got.PID() != 0 {
 		t.Errorf("record = %+v, want finished with the new reason", got)
 	}
 	if _, err := os.Stat(argsFile); err == nil {
@@ -417,22 +408,27 @@ func TestUnwrittenResultOfADeadRunnerReadsAsFailedAndRetryOnlyWrites(t *testing.
 	}
 }
 
+// deadPid is the pid of a process that has ended. A pid can be reused, so it
+// looks for one that is dead right now rather than trusting the first.
 func deadPid(t *testing.T) int {
 	t.Helper()
-	p := exec.Command("true")
-	if err := p.Run(); err != nil {
-		t.Fatal(err)
+	for range 10 {
+		p := exec.Command("true")
+		if err := p.Run(); err != nil {
+			t.Fatal(err)
+		}
+		if !session.Alive(p.Process.Pid) {
+			return p.Process.Pid
+		}
 	}
-	if session.Alive(p.Process.Pid) {
-		t.Skip("pid reused")
-	}
-	return p.Process.Pid
+	t.Fatal("no dead pid found")
+	return 0
 }
 
 func TestQueuedRecordReadsBackAsQueued(t *testing.T) {
 	wt := worktree(t)
-	rec := session.Record{State: session.Queued, OutputFile: session.OutputPath(wt),
-		Queued: &session.QueuedRun{At: time.Now(), Prompt: "go", SystemPrompt: "sp"}}
+	rec := mk(t)(session.NewQueued("", session.OutputPath(wt),
+		session.QueuedRun{At: time.Now(), Prompt: "go", SystemPrompt: "sp"}))
 	if err := session.Save(wt, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -441,5 +437,18 @@ func TestQueuedRecordReadsBackAsQueued(t *testing.T) {
 		if s, err := Read(wt); err != nil || s.Kind() != state.KindQueued {
 			t.Fatalf("Read = %v, %v; want queued", s, err)
 		}
+	}
+}
+
+// mk turns a constructor's result into a Record, failing the test on an error:
+// mk(t)(session.NewRunning(...)).
+func mk(t *testing.T) func(session.Record, error) session.Record {
+	t.Helper()
+	return func(r session.Record, err error) session.Record {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
 	}
 }

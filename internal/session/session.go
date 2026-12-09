@@ -61,26 +61,102 @@ type QueuedRun struct {
 	AnswersPlan string
 }
 
-// Record is what mudi remembers about the session of one worktree.
+// Record is what mudi remembers about the session of one worktree. Its fields
+// are private and the only ways to make one are the constructors below and
+// Load, which all refuse the impossible combinations, so a Record that exists
+// is a valid one. The zero Record is not valid and Save rejects it.
 type Record struct {
-	State State
-	// PID is the runner process that owns the record: set when State is
+	state State
+	// pid is the runner process that owns the record: set when state is
 	// Running, and when it is Finished while a runner writes the result.
-	PID int
-	// SessionID is claude's session id, used to resume. It may be empty
+	pid int
+	// sessionID is claude's session id, used to resume. It may be empty
 	// while Running (claude has not printed one yet) or when Failed.
-	SessionID string
-	// OutputFile is the file the stream-json output is appended to.
-	OutputFile string
-	// Queued is set exactly when State is Queued.
-	Queued *QueuedRun
-	// Result is the validated final answer; set exactly when State is
+	sessionID string
+	// outputFile is the file the stream-json output is appended to.
+	outputFile string
+	// queued is set exactly when state is Queued.
+	queued *QueuedRun
+	// result is the validated final answer; set exactly when state is
 	// Finished or Written.
-	Result result.Result
-	// Error says why the session failed (Failed), or why writing the result
+	result result.Result
+	// err says why the session failed (Failed), or why writing the result
 	// failed (Finished with no runner).
-	Error string
+	err string
 }
+
+// NewQueued is a session that waits for a free slot. A run that resumes needs
+// the session id to resume.
+func NewQueued(sessionID, outputFile string, q QueuedRun) (Record, error) {
+	return checked(Record{state: Queued, sessionID: sessionID, outputFile: outputFile, queued: &q})
+}
+
+// NewRunning is a session whose runner, process pid, started claude. The
+// session id may be empty until claude prints one.
+func NewRunning(pid int, sessionID, outputFile string) (Record, error) {
+	return checked(Record{state: Running, pid: pid, sessionID: sessionID, outputFile: outputFile})
+}
+
+// NewFinished is a session that ended with res, which the runner with this pid
+// is writing to GitHub.
+func NewFinished(pid int, sessionID, outputFile string, res result.Result) (Record, error) {
+	return checked(Record{state: Finished, pid: pid, sessionID: sessionID, outputFile: outputFile, result: res})
+}
+
+// NewWriteFailed is a session that ended with res which could not be written
+// to GitHub, for the reason in msg. No runner works on it, so a retry writes
+// it again.
+func NewWriteFailed(sessionID, outputFile string, res result.Result, msg string) (Record, error) {
+	if msg == "" {
+		return Record{}, errors.New("session: a result that was not written needs the reason")
+	}
+	return checked(Record{state: Finished, sessionID: sessionID, outputFile: outputFile, result: res, err: msg})
+}
+
+// NewWritten is a session whose result is written to GitHub.
+func NewWritten(sessionID, outputFile string, res result.Result) (Record, error) {
+	return checked(Record{state: Written, sessionID: sessionID, outputFile: outputFile, result: res})
+}
+
+// NewFailed is a session that did not produce a valid final result.
+func NewFailed(sessionID, outputFile, msg string) (Record, error) {
+	return checked(Record{state: Failed, sessionID: sessionID, outputFile: outputFile, err: msg})
+}
+
+func checked(r Record) (Record, error) {
+	if err := r.validate(); err != nil {
+		return Record{}, err
+	}
+	return r, nil
+}
+
+// State is where the session is in its life.
+func (r Record) State() State { return r.state }
+
+// PID is the runner process that owns the record (Running, or Finished while
+// a runner writes the result); 0 otherwise.
+func (r Record) PID() int { return r.pid }
+
+// SessionID is claude's session id; it may be empty.
+func (r Record) SessionID() string { return r.sessionID }
+
+// OutputFile is the file the stream-json output is appended to.
+func (r Record) OutputFile() string { return r.outputFile }
+
+// Queued is how to start a Queued session; ok is false for any other state.
+func (r Record) Queued() (q QueuedRun, ok bool) {
+	if r.queued == nil {
+		return QueuedRun{}, false
+	}
+	return *r.queued, true
+}
+
+// Result is the final answer of a Finished or Written session, nil otherwise.
+func (r Record) Result() result.Result { return r.result }
+
+// Error says why the session failed, or why writing its result failed; empty
+// otherwise.
+func (r Record) Error() string { return r.err }
 
 // Dir is the directory holding the records of a worktree.
 func Dir(worktree string) string { return filepath.Join(worktree, ".mudi") }
@@ -111,35 +187,35 @@ type storedQueued struct {
 }
 
 func (r Record) validate() error {
-	if (r.State == Queued) != (r.Queued != nil) {
+	if (r.state == Queued) != (r.queued != nil) {
 		return errors.New("session: a queued record, and only it, has queue data")
 	}
-	switch r.State {
+	switch r.state {
 	case Queued:
-		q := r.Queued
-		if r.PID != 0 || r.Result != nil || r.Error != "" || q.At.IsZero() || q.Prompt == "" || (q.Resume && r.SessionID == "") || (q.AnswersPlan != "" && !q.Resume) {
+		q := r.queued
+		if r.pid != 0 || r.result != nil || r.err != "" || q.At.IsZero() || q.Prompt == "" || (q.Resume && r.sessionID == "") || (q.AnswersPlan != "" && !q.Resume) {
 			return errors.New("session: a queued record needs a time and a prompt (and a session id to resume; a plan answered only by a resume), and no pid, result or error")
 		}
 	case Running:
-		if r.Result != nil || r.Error != "" || r.PID <= 0 {
+		if r.result != nil || r.err != "" || r.pid <= 0 {
 			return errors.New("session: a running record has a pid and no result or error")
 		}
 	case Finished:
-		if r.Result == nil || r.SessionID == "" || r.PID < 0 || (r.PID > 0 && r.Error != "") {
+		if r.result == nil || r.sessionID == "" || r.pid < 0 || (r.pid > 0 && r.err != "") {
 			return errors.New("session: a finished record needs a result and a session id, and has an error only when no runner works on it")
 		}
 	case Written:
-		if _, sub := r.Result.(result.SubIssues); r.PID != 0 || r.Result == nil || sub || r.Error != "" || r.SessionID == "" {
+		if _, sub := r.result.(result.SubIssues); r.pid != 0 || r.result == nil || sub || r.err != "" || r.sessionID == "" {
 			return errors.New("session: a written record needs a session id and a result other than sub_issues, and no pid or error")
 		}
 	case Failed:
-		if r.PID != 0 || r.Result != nil || r.Error == "" {
+		if r.pid != 0 || r.result != nil || r.err == "" {
 			return errors.New("session: a failed record needs an error and no result")
 		}
 	default:
-		return fmt.Errorf("session: unknown state %q", r.State)
+		return fmt.Errorf("session: unknown state %q", r.state)
 	}
-	if r.OutputFile == "" {
+	if r.outputFile == "" {
 		return errors.New("session: record has no output file")
 	}
 	return nil
@@ -151,12 +227,12 @@ func Save(worktree string, r Record) error {
 	if err := r.validate(); err != nil {
 		return err
 	}
-	s := stored{State: r.State, PID: r.PID, SessionID: r.SessionID, OutputFile: r.OutputFile, Error: r.Error}
-	if q := r.Queued; q != nil {
+	s := stored{State: r.state, PID: r.pid, SessionID: r.sessionID, OutputFile: r.outputFile, Error: r.err}
+	if q := r.queued; q != nil {
 		s.Queued = &storedQueued{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Resume, AnswersPlan: q.AnswersPlan}
 	}
-	if r.Result != nil {
-		b, err := encodeResult(r.Result)
+	if r.result != nil {
+		b, err := encodeResult(r.result)
 		if err != nil {
 			return err
 		}
@@ -201,16 +277,16 @@ func Load(worktree string) (r Record, ok bool, err error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return Record{}, false, fmt.Errorf("session: corrupt record %s: %w", Path(worktree), err)
 	}
-	r = Record{State: s.State, PID: s.PID, SessionID: s.SessionID, OutputFile: s.OutputFile, Error: s.Error}
+	r = Record{state: s.State, pid: s.PID, sessionID: s.SessionID, outputFile: s.OutputFile, err: s.Error}
 	if q := s.Queued; q != nil {
-		r.Queued = &QueuedRun{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Resume, AnswersPlan: q.AnswersPlan}
+		r.queued = &QueuedRun{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Resume, AnswersPlan: q.AnswersPlan}
 	}
 	if len(s.Result) > 0 {
 		res, err := result.Parse(s.Result)
 		if err != nil {
 			return Record{}, false, fmt.Errorf("session: corrupt record %s: %w", Path(worktree), err)
 		}
-		r.Result = res
+		r.result = res
 	}
 	if err := r.validate(); err != nil {
 		return Record{}, false, fmt.Errorf("%w (%s)", err, Path(worktree))
@@ -277,14 +353,14 @@ func nonNil(s []string) []string {
 // is the answer to a plan (which mudi records on the issue) or to an ordinary
 // question (which it does not).
 func (r Record) PendingPlan() (string, bool) {
-	switch r.State {
+	switch r.state {
 	case Written:
-		if q, ok := r.Result.(result.Question); ok && q.Plan {
+		if q, ok := r.result.(result.Question); ok && q.Plan {
 			return q.Text, true
 		}
 	case Queued:
-		if r.Queued.AnswersPlan != "" {
-			return r.Queued.AnswersPlan, true
+		if r.queued.AnswersPlan != "" {
+			return r.queued.AnswersPlan, true
 		}
 	}
 	return "", false
@@ -294,7 +370,7 @@ func (r Record) PendingPlan() (string, bool) {
 // writes the result of a finished session. It is the one place that tells a
 // record that is being worked on from one whose runner died.
 func (r Record) Busy() bool {
-	return (r.State == Running || r.State == Finished) && Alive(r.PID)
+	return (r.state == Running || r.state == Finished) && Alive(r.pid)
 }
 
 // Alive reports whether a process with this pid exists. A pid that was

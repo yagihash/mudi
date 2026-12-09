@@ -2,7 +2,7 @@ package state
 
 import "testing"
 
-func sessions(t *testing.T, o Outcome) Session {
+func endedSession(t *testing.T, o Outcome) Session {
 	t.Helper()
 	s, err := Ended(o)
 	if err != nil {
@@ -41,12 +41,12 @@ func TestSectionAndEnterAction(t *testing.T) {
 	add("queued", Queued(), InProgress, ActionNone)
 	add("needs input", ni, InProgress, ActionAnswer)
 	for _, o := range []Outcome{Commented, NeedsHuman, Unclear} {
-		add("ended "+o.String(), sessions(t, o), Done, ActionNone)
+		add("ended "+o.String(), endedSession(t, o), Done, ActionNone)
 	}
-	add("ended Failed", sessions(t, Failed), InProgress, ActionRetry)
+	add("ended Failed", endedSession(t, Failed), InProgress, ActionRetry)
 	cases = append(cases, c{
 		name:    "ended PRs opened",
-		session: sessions(t, PRsOpened),
+		session: endedSession(t, PRsOpened),
 		section: map[string]Section{"none": Done, "someOpen": InReview, "allClosed": Done},
 		action:  map[string]Action{"none": ActionNone, "someOpen": ActionRequestFix, "allClosed": ActionNone},
 	})
@@ -87,7 +87,7 @@ func TestAccessors(t *testing.T) {
 	if _, ok := Question(Running()); ok {
 		t.Error("running has a question")
 	}
-	if o, ok := OutcomeOf(sessions(t, Unclear)); !ok || o != Unclear {
+	if o, ok := OutcomeOf(endedSession(t, Unclear)); !ok || o != Unclear {
 		t.Errorf("OutcomeOf = %v, %v", o, ok)
 	}
 	if _, ok := OutcomeOf(Running()); ok {
@@ -97,7 +97,7 @@ func TestAccessors(t *testing.T) {
 
 func TestSectionOrderAndCounts(t *testing.T) {
 	want := []string{"In review", "Not started", "In progress", "Done"}
-	for n, s := range Sections {
+	for n, s := range Sections() {
 		if s.String() != want[n] {
 			t.Errorf("Sections[%d] = %v", n, s)
 		}

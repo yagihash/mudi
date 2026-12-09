@@ -59,15 +59,19 @@ func TestSessionSubcommand(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	rec, ok, err := session.Load(wt)
-	if err != nil || !ok || rec.State != session.Written || rec.SessionID != "s1" {
+	if err != nil || !ok || rec.State() != session.Written || rec.SessionID() != "s1" {
 		t.Fatalf("record = %+v, %v, %v", rec, ok, err)
 	}
-	if q, _ := rec.Result.(result.Question); q.Text != "q?" {
-		t.Errorf("result = %+v", rec.Result)
+	if q, _ := rec.Result().(result.Question); q.Text != "q?" {
+		t.Errorf("result = %+v", rec.Result())
 	}
 
 	// A record that says "running" blocks a second run.
-	if err := session.Save(wt, session.Record{State: session.Running, PID: os.Getpid(), OutputFile: session.OutputPath(wt)}); err != nil {
+	running, err := session.NewRunning(os.Getpid(), "", session.OutputPath(wt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(wt, running); err != nil {
 		t.Fatal(err)
 	}
 	if code := runWith(args, &out, &errOut, noGitHub); code != 3 {
@@ -102,7 +106,7 @@ func TestSessionSubcommandWritesDoneToGitHub(t *testing.T) {
 	if got := fake.Comments(7); len(got) != 1 || !strings.HasPrefix(got[0], "all good") {
 		t.Errorf("comments = %q", got)
 	}
-	if rec, _, _ := session.Load(wt); rec.State != session.Written {
+	if rec, _, _ := session.Load(wt); rec.State() != session.Written {
 		t.Errorf("record = %+v", rec)
 	}
 
@@ -113,7 +117,7 @@ func TestSessionSubcommandWritesDoneToGitHub(t *testing.T) {
 	if code := runWith(args, &out, &errOut, newGitHub); code != 1 {
 		t.Errorf("exit = %d, want 1", code)
 	}
-	if rec, _, _ := session.Load(wt2); rec.State != session.Finished || rec.Error == "" {
+	if rec, _, _ := session.Load(wt2); rec.State() != session.Finished || rec.Error() == "" {
 		t.Errorf("record = %+v, want finished with an error", rec)
 	}
 }

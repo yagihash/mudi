@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/result"
@@ -88,25 +89,28 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 	if hasPrev && prev.Busy() {
 		return session.Record{}, ErrAlreadyRunning
 	}
-	if hasPrev && prev.State == session.Finished {
-		prev.PID, prev.Error = os.Getpid(), ""
-		if err := session.Save(o.Worktree, prev); err != nil {
+	if hasPrev && prev.State() == session.Finished {
+		owned, err := session.NewFinished(os.Getpid(), prev.SessionID(), prev.OutputFile(), prev.Result())
+		if err != nil {
 			return session.Record{}, err
 		}
-		return o.deliver(ctx, prev)
+		if err := session.Save(o.Worktree, owned); err != nil {
+			return session.Record{}, err
+		}
+		return o.deliver(ctx, owned)
 	}
 	sessionID := ""
 	if o.Resume {
-		if !hasPrev || prev.SessionID == "" {
+		if !hasPrev || prev.SessionID() == "" {
 			return session.Record{}, errors.New("runner: nothing to resume: the worktree has no recorded session id")
 		}
-		sessionID = prev.SessionID
+		sessionID = prev.SessionID()
 		if err := o.writeAnswer(ctx, prev); err != nil {
 			return session.Record{}, err
 		}
 	}
 	rec, err := o.runClaude(ctx, o.Prompt, o.Resume, sessionID)
-	if err != nil || rec.State != session.Finished {
+	if err != nil || rec.State() != session.Finished {
 		return rec, err
 	}
 	return o.deliver(ctx, rec)
@@ -125,26 +129,36 @@ const maxSubIssueRounds = 5
 // up. Every write is safe to repeat, so the retry does not double anything.
 func (o Options) deliver(ctx context.Context, rec session.Record) (session.Record, error) {
 	for round := 0; ; round++ {
-		sub, isSub := rec.Result.(result.SubIssues)
+		sub, isSub := rec.Result().(result.SubIssues)
 		if !isSub {
 			break
 		}
 		next, err := o.resumeWithSubIssues(ctx, rec, sub, round)
 		if err != nil {
-			rec.PID, rec.Error = 0, err.Error()
-			return rec, session.Save(o.Worktree, rec)
+			return o.writeFailed(rec, err)
 		}
-		if next.State != session.Finished {
+		if next.State() != session.Finished {
 			return next, nil // claude failed; the record says so
 		}
 		rec = next
 	}
 	if err := o.write(ctx, rec); err != nil {
-		rec.PID, rec.Error = 0, err.Error()
-		return rec, session.Save(o.Worktree, rec)
+		return o.writeFailed(rec, err)
 	}
-	written := session.Record{State: session.Written, SessionID: rec.SessionID, OutputFile: rec.OutputFile, Result: rec.Result}
+	written, err := session.NewWritten(rec.SessionID(), rec.OutputFile(), rec.Result())
+	if err != nil {
+		return session.Record{}, err
+	}
 	return written, session.Save(o.Worktree, written)
+}
+
+// writeFailed records that the result of rec was not written, and why.
+func (o Options) writeFailed(rec session.Record, cause error) (session.Record, error) {
+	failed, err := session.NewWriteFailed(rec.SessionID(), rec.OutputFile(), rec.Result(), cause.Error())
+	if err != nil {
+		return session.Record{}, err
+	}
+	return failed, session.Save(o.Worktree, failed)
 }
 
 // resumeWithSubIssues creates the sub-issues of the result as sub-issues of
@@ -160,14 +174,14 @@ func (o Options) resumeWithSubIssues(ctx context.Context, rec session.Record, su
 	}
 	urls := make([]string, 0, len(sub.Issues))
 	for i, s := range sub.Issues {
-		key := markKey("sub", rec.SessionID, strconv.Itoa(i), s.Title, s.Body)
+		key := markKey("sub", rec.SessionID(), strconv.Itoa(i), s.Title, s.Body)
 		u, err := o.GitHub.CreateSubIssue(ctx, o.Repo, o.Issue, key, s.Title, s.Body)
 		if err != nil {
 			return session.Record{}, err
 		}
 		urls = append(urls, u)
 	}
-	next, err := o.runClaude(ctx, subIssuesPrompt(urls), true, rec.SessionID)
+	next, err := o.runClaude(ctx, subIssuesPrompt(urls), true, rec.SessionID())
 	if err != nil {
 		return session.Record{}, err
 	}
@@ -194,15 +208,15 @@ func subIssuesPrompt(urls []string) string {
 // write does the GitHub writes of a result. An ordinary question has none; a
 // plan is written as a comment, so the issue shows what was proposed.
 func (o Options) write(ctx context.Context, rec session.Record) error {
-	switch r := rec.Result.(type) {
+	switch r := rec.Result().(type) {
 	case result.Done:
-		return o.writeDone(ctx, rec.SessionID, r)
+		return o.writeDone(ctx, rec.SessionID(), r)
 	case result.Question:
 		if r.Plan {
 			if o.GitHub == nil {
 				return errors.New("no GitHub client")
 			}
-			_, err := o.GitHub.AddComment(ctx, o.Repo, o.Issue, planKey(rec.SessionID, r.Text), r.Text)
+			_, err := o.GitHub.AddComment(ctx, o.Repo, o.Issue, planKey(rec.SessionID(), r.Text), r.Text)
 			return err
 		}
 	}
@@ -226,7 +240,7 @@ func (o Options) writeAnswer(ctx context.Context, prev session.Record) error {
 	if o.GitHub == nil {
 		return errors.New("runner: no GitHub client to record the answer to the plan")
 	}
-	key := markKey("answer", planKey(prev.SessionID, plan), o.Prompt)
+	key := markKey("answer", planKey(prev.SessionID(), plan), o.Prompt)
 	_, err := o.GitHub.AddComment(ctx, o.Repo, o.Issue, key, o.Prompt)
 	return err
 }
@@ -273,12 +287,18 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 		return session.Record{}, fmt.Errorf("runner: %w", err)
 	}
 	outPath := session.OutputPath(o.Worktree)
-	rec := session.Record{State: session.Running, PID: os.Getpid(), SessionID: sessionID, OutputFile: outPath}
+	rec, err := session.NewRunning(os.Getpid(), sessionID, outPath)
+	if err != nil {
+		return session.Record{}, err
+	}
 	if err := session.Save(o.Worktree, rec); err != nil {
 		return session.Record{}, err
 	}
 	fail := func(msg string) (session.Record, error) {
-		failed := session.Record{State: session.Failed, SessionID: rec.SessionID, OutputFile: outPath, Error: msg}
+		failed, err := session.NewFailed(rec.SessionID(), outPath, msg)
+		if err != nil {
+			return session.Record{}, err
+		}
 		return failed, session.Save(o.Worktree, failed)
 	}
 
@@ -320,13 +340,22 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 				SessionID string `json:"session_id"`
 			}
 			if json.Unmarshal(trimmed, &head) == nil {
-				if head.SessionID != "" && head.SessionID != rec.SessionID {
-					rec.SessionID = head.SessionID
-					if err := session.Save(o.Worktree, rec); err != nil {
+				if head.SessionID != "" && head.SessionID != rec.SessionID() {
+					if err := checkSessionID(head.SessionID); err != nil {
+						_ = cmd.Process.Kill()
+						_ = cmd.Wait()
+						return fail("claude printed an unusable session_id: " + err.Error())
+					}
+					next, err := session.NewRunning(os.Getpid(), head.SessionID, outPath)
+					if err == nil {
+						err = session.Save(o.Worktree, next)
+					}
+					if err != nil {
 						_ = cmd.Process.Kill()
 						_ = cmd.Wait()
 						return session.Record{}, err
 					}
+					rec = next
 				}
 				if head.Type == "result" {
 					lastResult = append(lastResult[:0], trimmed...)
@@ -344,7 +373,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	}
 	if err := cmd.Wait(); err != nil {
 		msg := "claude failed: " + err.Error()
-		if s := strings.TrimSpace(stderr.String()); s != "" {
+		if s := strings.TrimSpace(result.Sanitize(stderr.String())); s != "" {
 			msg += ": " + s
 		}
 		return fail(msg)
@@ -356,11 +385,37 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	if err != nil {
 		return fail(err.Error())
 	}
-	if rec.SessionID == "" {
+	if rec.SessionID() == "" {
 		return fail("claude printed no session_id")
 	}
-	done := session.Record{State: session.Finished, PID: os.Getpid(), SessionID: rec.SessionID, OutputFile: outPath, Result: res}
+	done, err := session.NewFinished(os.Getpid(), rec.SessionID(), outPath, res)
+	if err != nil {
+		return session.Record{}, err
+	}
 	return done, session.Save(o.Worktree, done)
+}
+
+// maxSessionIDLen bounds the length of a session id taken from claude.
+const maxSessionIDLen = 128
+
+// checkSessionID checks a session id read from claude's output, once, where it
+// is read. It is later passed to `--resume` and used in keys, so it must not be
+// empty, hold control or direction-changing characters, or start with "-"
+// (which would read as a flag), and must be short.
+func checkSessionID(id string) error {
+	switch {
+	case id == "":
+		return errors.New("empty")
+	case len(id) > maxSessionIDLen:
+		return fmt.Errorf("longer than %d bytes", maxSessionIDLen)
+	case strings.HasPrefix(id, "-"):
+		return errors.New("starts with \"-\"")
+	case !utf8.ValidString(id):
+		return errors.New("not valid UTF-8")
+	case strings.IndexFunc(id, result.IsUnsafeRune) >= 0:
+		return errors.New("holds a control or direction-changing character")
+	}
+	return nil
 }
 
 // tail keeps the last max bytes written to it.

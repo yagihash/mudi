@@ -26,14 +26,14 @@ func TestPlanIsCommentedOnceAndAPlainQuestionIsNot(t *testing.T) {
 	wt, fake, o := planEnv(t)
 	fakeClaude(t, []string{initLine, planLine}, 0)
 	rec, err := Run(context.Background(), o)
-	if err != nil || rec.State != session.Written {
+	if err != nil || rec.State() != session.Written {
 		t.Fatal(rec, err)
 	}
 	if c := fake.Comments(7); len(c) != 1 || !strings.HasPrefix(c[0], "Plan: change a and b") {
 		t.Fatalf("comments = %q, want the plan once", c)
 	}
-	if q, _ := rec.Result.(result.Question); !q.Plan {
-		t.Errorf("recorded result %#v lost its plan flag", rec.Result)
+	if q, _ := rec.Result().(result.Question); !q.Plan {
+		t.Errorf("recorded result %#v lost its plan flag", rec.Result())
 	}
 
 	// The same plan again (another worktree, same session) is still one comment.
@@ -64,11 +64,11 @@ func TestFailedPlanWriteIsRetriedWithoutClaudeOrDoubling(t *testing.T) {
 	dir := fakeClaudeSeq(t, initLine+"\n"+planLine)
 	fake.FailNext("POST", "/issues/7/comments", 500)
 	rec, err := Run(context.Background(), o)
-	if err != nil || rec.State != session.Finished || rec.Error == "" {
+	if err != nil || rec.State() != session.Finished || rec.Error() == "" {
 		t.Fatalf("%+v, %v", rec, err)
 	}
 	o.Resume = true
-	if rec, err = Run(context.Background(), o); err != nil || rec.State != session.Written {
+	if rec, err = Run(context.Background(), o); err != nil || rec.State() != session.Written {
 		t.Fatalf("%+v, %v", rec, err)
 	}
 	if claudeCalls(dir) != 1 {
@@ -83,7 +83,7 @@ func answerPlan(t *testing.T, wt string, o Options, answer string) {
 	t.Helper()
 	o.Resume, o.Prompt = true, answer
 	rec, err := Run(context.Background(), o)
-	if err != nil || rec.State != session.Written {
+	if err != nil || rec.State() != session.Written {
 		t.Fatalf("%+v, %v", rec, err)
 	}
 }
@@ -148,9 +148,10 @@ func TestAnswerThroughTheQueueIsCommentedOnce(t *testing.T) {
 	wt, fake, o := planEnv(t)
 	fakeClaudeSeq(t, resultDone)
 	// What launch.Queue leaves for a plan answer that waited for a slot.
-	rec := session.Record{
-		State: session.Queued, SessionID: "sess-1", OutputFile: session.OutputPath(wt),
-		Queued: &session.QueuedRun{At: time.Now(), Prompt: "B", SystemPrompt: "s", Resume: true, AnswersPlan: "Plan: change a and b"},
+	rec, err := session.NewQueued("sess-1", session.OutputPath(wt),
+		session.QueuedRun{At: time.Now(), Prompt: "B", SystemPrompt: "s", Resume: true, AnswersPlan: "Plan: change a and b"})
+	if err != nil {
+		t.Fatal(err)
 	}
 	if err := session.Save(wt, rec); err != nil {
 		t.Fatal(err)
@@ -189,7 +190,7 @@ func TestFailedAnswerWriteStartsNoClaude(t *testing.T) {
 	if claudeCalls(dir) != 1 {
 		t.Errorf("claude ran %d times", claudeCalls(dir))
 	}
-	if loaded, _, _ := session.Load(wt); loaded.State != session.Written {
+	if loaded, _, _ := session.Load(wt); loaded.State() != session.Written {
 		t.Errorf("record = %+v, want the plan kept", loaded)
 	}
 	answerPlan(t, wt, o, "B")

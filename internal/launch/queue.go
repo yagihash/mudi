@@ -55,7 +55,7 @@ func (q Queue) Begin(n int, o Options) (queued bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if hasPrev && prev.State == session.Queued {
+	if hasPrev && prev.State() == session.Queued {
 		return true, nil
 	}
 	running, err := q.running()
@@ -66,21 +66,21 @@ func (q Queue) Begin(n int, o Options) (queued bool, err error) {
 		// A live session of this issue is not queued: Start reports it.
 		return false, Start(o)
 	}
-	rec := session.Record{
-		State:      session.Queued,
-		OutputFile: session.OutputPath(o.Worktree),
-		Queued: &session.QueuedRun{
-			At: q.now(), Prompt: o.Prompt, SystemPrompt: o.SystemPrompt, Model: o.Model, Resume: o.Resume,
-		},
-	}
+	sessionID, answersPlan := "", ""
 	if hasPrev {
-		rec.SessionID = prev.SessionID
+		sessionID = prev.SessionID()
 		if plan, ok := prev.PendingPlan(); ok && o.Resume {
-			rec.Queued.AnswersPlan = plan
+			answersPlan = plan
 		}
 	}
-	if o.Resume && rec.SessionID == "" {
+	if o.Resume && sessionID == "" {
 		return false, errors.New("launch: nothing to resume: the worktree has no recorded session id")
+	}
+	rec, err := session.NewQueued(sessionID, session.OutputPath(o.Worktree), session.QueuedRun{
+		At: q.now(), Prompt: o.Prompt, SystemPrompt: o.SystemPrompt, Model: o.Model, Resume: o.Resume, AnswersPlan: answersPlan,
+	})
+	if err != nil {
+		return false, err
 	}
 	return true, session.Save(o.Worktree, rec)
 }
@@ -101,7 +101,7 @@ func (q Queue) Fill() (started []string, err error) {
 	running := 0
 	type waiting struct {
 		wt  workspace.IssueWorktree
-		rec session.Record
+		run session.QueuedRun
 	}
 	var queue []waiting
 	for _, iw := range wts {
@@ -112,20 +112,21 @@ func (q Queue) Fill() (started []string, err error) {
 		}
 		switch {
 		case !ok:
-		case rec.State == session.Queued:
-			queue = append(queue, waiting{iw, rec})
+		case rec.State() == session.Queued:
+			run, _ := rec.Queued()
+			queue = append(queue, waiting{iw, run})
 		case live(rec):
 			running++
 		}
 	}
-	sort.SliceStable(queue, func(i, j int) bool { return queue[i].rec.Queued.At.Before(queue[j].rec.Queued.At) })
+	sort.SliceStable(queue, func(i, j int) bool { return queue[i].run.At.Before(queue[j].run.At) })
 
 	var errs []error
 	for _, w := range queue {
 		if running >= q.Max {
 			break
 		}
-		r := w.rec.Queued
+		r := w.run
 		o := Options{Exe: q.Exe}
 		o.Repo, o.Issue = q.Repo, w.wt.Number
 		o.Worktree, o.Prompt, o.SystemPrompt, o.Model, o.Resume = w.wt.Path, r.Prompt, r.SystemPrompt, r.Model, r.Resume
