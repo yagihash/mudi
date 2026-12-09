@@ -360,3 +360,18 @@ func TestRetryResumesWhenThereIsASessionAndStartsOverOtherwise(t *testing.T) {
 		t.Errorf("claude args = %q, want a fresh start", b)
 	}
 }
+
+func TestQueuedRecordReadsBackAsQueued(t *testing.T) {
+	wt := worktree(t)
+	rec := session.Record{State: session.Queued, OutputFile: session.OutputPath(wt),
+		Queued: &session.QueuedRun{At: time.Now(), Prompt: "go", SystemPrompt: "sp"}}
+	if err := session.Save(wt, rec); err != nil {
+		t.Fatal(err)
+	}
+	// Reading again (as after reopening mudi) gives the same answer.
+	for i := 0; i < 2; i++ {
+		if s, err := Read(wt); err != nil || s.Kind() != state.KindQueued {
+			t.Fatalf("Read = %v, %v; want queued", s, err)
+		}
+	}
+}

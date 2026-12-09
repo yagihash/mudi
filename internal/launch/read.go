@@ -19,6 +19,7 @@ func ReadIssue(dataDir, owner, repo string, n int) (state.Session, error) {
 // place that does this.
 //
 //   - no record: NotStarted
+//   - Queued: Queued (waiting for a free slot)
 //   - Running with a live runner: Running
 //   - Finished with a question: NeedsInput; with done: Ended
 //   - Finished with sub_issues: Running. mudi creates the sub-issues and
@@ -37,6 +38,8 @@ func Read(worktree string) (state.Session, error) {
 		return state.NotStarted(), nil
 	}
 	switch rec.State {
+	case session.Queued:
+		return state.Queued(), nil
 	case session.Running:
 		if session.Alive(rec.PID) {
 			return state.Running(), nil
