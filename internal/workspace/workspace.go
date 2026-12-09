@@ -49,6 +49,12 @@ func WorktreePath(dataDir string, repo config.Repo, n int) string {
 	return filepath.Join(dataDir, "worktrees", repo.Owner, repo.Name, fmt.Sprintf("issue-%d", n))
 }
 
+// DonePath is the file that keeps the small record of issue number n once it
+// is Done. It lives outside the worktree, so it outlives it.
+func DonePath(dataDir string, repo config.Repo, n int) string {
+	return filepath.Join(dataDir, "done", repo.Owner, repo.Name, fmt.Sprintf("issue-%d.json", n))
+}
+
 // EnsureClone clones url to ClonePath unless a clone is already there, and
 // returns the clone's path.
 func EnsureClone(ctx context.Context, dataDir string, repo config.Repo, url string) (string, error) {

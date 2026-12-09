@@ -11,6 +11,7 @@ import (
 
 	"github.com/yagihash/mudi/internal/board"
 	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/done"
 	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/result"
@@ -180,6 +181,68 @@ func TestBrokenRecordLeavesOutOnlyThatIssue(t *testing.T) {
 	for _, is := range got {
 		if state.SectionOf(is) != state.NotStartedSection {
 			t.Errorf("issue %d: not in Not started", is.Number)
+		}
+	}
+}
+
+func saveDone(t *testing.T, data string, n int, o state.Outcome) {
+	t.Helper()
+	rec, err := done.New("sid", o, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := done.Save(data, repo, n, rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDoneRecordWithoutWorktree(t *testing.T) {
+	data := t.TempDir()
+	fake := githubtest.New(t, repo.String())
+	fake.SetIssues(
+		githubtest.Issue{Number: 1, Title: "commented", URL: "https://github.com/o/r/issues/1"},
+		githubtest.Issue{Number: 2, Title: "needs human", URL: "https://github.com/o/r/issues/1"},
+		githubtest.Issue{Number: 3, Title: "unclear", URL: "https://github.com/o/r/issues/1"},
+		githubtest.Issue{Number: 4, Title: "prs closed", URL: "https://github.com/o/r/issues/1", SubIssues: []githubtest.SubIssue{closedSub(100)}},
+		githubtest.Issue{Number: 5, Title: "prs open", URL: "https://github.com/o/r/issues/1", SubIssues: []githubtest.SubIssue{openSub(101)}},
+		githubtest.Issue{Number: 6, Title: "both", URL: "https://github.com/o/r/issues/1"},
+		githubtest.Issue{Number: 7, Title: "neither", URL: "https://github.com/o/r/issues/1"},
+		githubtest.Issue{Number: 8, Title: "broken", URL: "https://github.com/o/r/issues/1"},
+	)
+	saveDone(t, data, 1, state.Commented)
+	saveDone(t, data, 2, state.NeedsHuman)
+	saveDone(t, data, 3, state.Unclear)
+	saveDone(t, data, 4, state.PRsOpened)
+	saveDone(t, data, 5, state.PRsOpened)
+	// The worktree record (a question) wins over the Done record.
+	saveDone(t, data, 6, state.Commented)
+	r, err := session.NewWritten("sid", "out", result.Question{Text: "which?"})
+	save(t, data, 6, r, err)
+	p := workspace.DonePath(data, repo, 8)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cl, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := board.List(context.Background(), cl, data, repo, "")
+	if err == nil || !strings.Contains(err.Error(), "#8") {
+		t.Fatalf("err = %v, want one naming issue #8", err)
+	}
+	want := map[int]state.Section{
+		1: state.Done, 2: state.Done, 3: state.Done, 4: state.Done,
+		5: state.InReview, 6: state.InProgress, 7: state.NotStartedSection,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d issues, want %d", len(got), len(want))
+	}
+	for _, is := range got {
+		if s := state.SectionOf(is); s != want[is.Number] {
+			t.Errorf("issue %d: section %v, want %v", is.Number, s, want[is.Number])
 		}
 	}
 }
