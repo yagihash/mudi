@@ -55,13 +55,29 @@ func LoadLineTimes(worktree string) (map[int64]time.Time, error) {
 
 // Answer is something the user told the session when it was resumed.
 type Answer struct {
+	// Seq numbers the answers of the session from 1, in the order given. It
+	// is what makes recording an answer safe to repeat.
+	Seq  int       `json:"seq"`
 	At   time.Time `json:"at"`
 	Text string    `json:"text"`
 }
 
 // AppendAnswer records an answer. It appends to the file, so earlier answers
-// stay.
+// stay. An answer with a Seq that is already recorded is not recorded again,
+// so a run that is started again for the same answer leaves one line.
 func AppendAnswer(worktree string, a Answer) error {
+	if a.Seq <= 0 {
+		return errors.New("session: an answer needs a number")
+	}
+	have, err := LoadAnswers(worktree)
+	if err != nil {
+		return err
+	}
+	for _, h := range have {
+		if h.Seq == a.Seq {
+			return nil
+		}
+	}
 	b, err := json.Marshal(a)
 	if err != nil {
 		return err
@@ -93,7 +109,7 @@ func LoadAnswers(worktree string) ([]Answer, error) {
 	var out []Answer
 	for _, l := range bytes.Split(data, []byte("\n")) {
 		var a Answer
-		if json.Unmarshal(l, &a) == nil && !a.At.IsZero() {
+		if json.Unmarshal(l, &a) == nil && !a.At.IsZero() && a.Seq > 0 {
 			out = append(out, a)
 		}
 	}

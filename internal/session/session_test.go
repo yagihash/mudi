@@ -147,3 +147,53 @@ func TestQueuedRecordShapes(t *testing.T) {
 		}
 	}
 }
+
+func TestFailureCarriesItsEndTimeAndAnswerNumber(t *testing.T) {
+	wt := t.TempDir()
+	before := time.Now().Add(-time.Second)
+	f, err := NewFailed("s", OutputPath(wt), "boom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.EndedAt().Before(before) || f.EndedAt().After(time.Now().Add(time.Second)) {
+		t.Fatalf("EndedAt = %v", f.EndedAt())
+	}
+	f, err = f.ForAnswer(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(wt, f); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := Load(wt)
+	if err != nil || !got.EndedAt().Equal(f.EndedAt()) || got.AnswerSeq() != 3 {
+		t.Fatalf("loaded %+v, %v", got, err)
+	}
+	w, err := NewWritten("s", OutputPath(wt), result.Done{Outcome: result.Commented})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !w.EndedAt().IsZero() {
+		t.Error("a written record has an end time")
+	}
+	if _, err := w.ForAnswer(1); err == nil {
+		t.Error("a written record was marked for an answer")
+	}
+}
+
+func TestAppendAnswerIsIdempotentByNumber(t *testing.T) {
+	wt := t.TempDir()
+	at := time.Now()
+	for _, a := range []Answer{{Seq: 1, At: at, Text: "a"}, {Seq: 1, At: at, Text: "a"}, {Seq: 2, At: at, Text: "a"}} {
+		if err := AppendAnswer(wt, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := LoadAnswers(wt)
+	if err != nil || len(got) != 2 || got[0].Seq != 1 || got[1].Seq != 2 {
+		t.Errorf("answers = %+v, %v", got, err)
+	}
+	if err := AppendAnswer(wt, Answer{At: at, Text: "x"}); err == nil {
+		t.Error("an answer without a number was recorded")
+	}
+}

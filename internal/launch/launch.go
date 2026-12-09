@@ -26,7 +26,13 @@ import (
 // the foreground (see Args for its flags).
 const SessionCommand = "__session"
 
-// Options describes one start. Resume continues the recorded session.
+// ErrQueued is returned by Start when the worktree's session waits in the
+// queue: starting it is the queue's job (Queue.Fill), which keeps to the limit
+// of sessions running at once. Start does not take the place from the queue.
+var ErrQueued = errors.New("launch: the session is queued; the queue starts it")
+
+// Options describes one start. Resume continues the recorded session; Answer
+// says Prompt is the user's answer to its question (it needs Resume).
 type Options struct {
 	runner.Options
 	// Exe is the program run as the runner; empty means mudi's own
@@ -44,6 +50,9 @@ func Args(o runner.Options) []string {
 	if o.Resume {
 		args = append(args, "-resume")
 	}
+	if o.Answer {
+		args = append(args, "-answer")
+	}
 	return args
 }
 
@@ -51,12 +60,21 @@ func Args(o runner.Options) []string {
 // record has a session id, and starts from the beginning otherwise. o.Resume
 // is decided here. When the record holds a result that was not written to
 // GitHub, the runner writes it again and does not run claude for it.
+//
+// o.Answer says whether o.Prompt is a user's answer. The caller knows: the
+// prompt of a session that failed before its first answer is the instruction,
+// which the Session log must not show as something the user said. Retry runs
+// an answer again as the same answer (the log keeps one line for it), and an
+// answer needs a recorded session to continue; a fresh start has none.
 func Retry(o Options) error {
 	rec, ok, err := session.Load(o.Worktree)
 	if err != nil {
 		return err
 	}
 	o.Resume = ok && rec.SessionID() != ""
+	if o.Answer && !o.Resume {
+		return errors.New("launch: nothing to answer: the worktree has no recorded session id")
+	}
 	return Start(o)
 }
 
@@ -69,7 +87,15 @@ const startTimeout = 10 * time.Second
 // calling it again for the same issue while it works starts nothing. Starts
 // for one worktree are serialized by a file lock, so two callers (even in
 // two mudi processes) can not both start.
-func Start(o Options) error {
+func Start(o Options) error { return start(o, false) }
+
+// start is Start; fromQueue says the queue is starting a session it holds, the
+// only case that may start over a queued record. It is the one place that
+// decides what a start does to a queued session.
+func start(o Options, fromQueue bool) error {
+	if o.Answer && !o.Resume {
+		return errors.New("launch: an answer continues a recorded session")
+	}
 	if o.Worktree == "" || o.Prompt == "" || o.Repo == (config.Repo{}) || o.Issue <= 0 {
 		return errors.New("launch: worktree, prompt, repo and issue are required")
 	}
@@ -99,10 +125,14 @@ func Start(o Options) error {
 	if hasPrev && prev.Busy() {
 		return runner.ErrAlreadyRunning
 	}
+	if hasPrev && prev.State() == session.Queued && !fromQueue {
+		return ErrQueued
+	}
 	if o.Resume && (!hasPrev || prev.SessionID() == "") {
 		return errors.New("launch: nothing to resume: the worktree has no recorded session id")
 	}
 
+	before := touch(o.Worktree)
 	cmd := exec.Command(exe, Args(o.Options)...)
 	cmd.Dir = o.Worktree
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -123,8 +153,10 @@ func Start(o Options) error {
 				return nil
 			}
 			// A session that failed, or a result that could not be written,
-			// is recorded as such; that is not a failure to start.
-			if rec, ok, _ := session.Load(o.Worktree); ok && rec.Error() != "" {
+			// is recorded as such; that is not a failure to start. The record
+			// must be one this runner wrote: an error left by an earlier run
+			// says nothing about this one.
+			if rec, ok, _ := session.Load(o.Worktree); ok && rec.Error() != "" && touch(o.Worktree) != before {
 				return nil
 			}
 			return fmt.Errorf("launch: runner exited before recording itself: %w", werr)
@@ -148,4 +180,27 @@ func lock(worktree string) (unlock func(), err error) {
 		return nil, fmt.Errorf("launch: %w", err)
 	}
 	return func() { _ = f.Close() }, nil // closing releases the lock
+}
+
+// stamp identifies one write of a record: the record is replaced atomically,
+// so a write is a new file, with its own identity, time and size.
+type stamp struct {
+	exists bool
+	mtime  time.Time
+	size   int64
+	ino    uint64
+}
+
+// touch is the stamp of the record of a worktree now. Two equal stamps mean the
+// record was not written in between.
+func touch(worktree string) stamp {
+	fi, err := os.Stat(session.Path(worktree))
+	if err != nil {
+		return stamp{}
+	}
+	st := stamp{exists: true, mtime: fi.ModTime(), size: fi.Size()}
+	if sys, ok := fi.Sys().(*syscall.Stat_t); ok {
+		st.ino = sys.Ino
+	}
+	return st
 }

@@ -17,17 +17,21 @@ import (
 // NotStarted. The worktree record wins when both exist.
 func ReadIssue(dataDir string, repo config.Repo, n int) (state.Session, error) {
 	wt := workspace.WorktreePath(dataDir, repo, n)
-	if _, ok, err := session.Load(wt); err != nil || ok {
-		return Read(wt)
+	rec, ok, err := session.Load(wt)
+	if err != nil {
+		return nil, err
 	}
-	rec, ok, err := donerec.Load(dataDir, repo, n)
+	if ok {
+		return fromRecord(wt, rec)
+	}
+	done, ok, err := donerec.Load(dataDir, repo, n)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return state.NotStarted(), nil
 	}
-	return state.Ended(rec.Outcome())
+	return state.Ended(done.Outcome())
 }
 
 // Read turns the record of a worktree into a state.Session. It is the only
@@ -50,6 +54,12 @@ func Read(worktree string) (state.Session, error) {
 	if !ok {
 		return state.NotStarted(), nil
 	}
+	return fromRecord(worktree, rec)
+}
+
+// fromRecord is Read for a record already loaded; worktree is only named in
+// an error.
+func fromRecord(worktree string, rec session.Record) (state.Session, error) {
 	switch rec.State() {
 	case session.Queued:
 		return state.Queued(), nil

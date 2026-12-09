@@ -38,8 +38,8 @@ func (q Queue) now() time.Time {
 	return time.Now()
 }
 
-// Begin starts (or resumes, when o.Resume is set; o.Prompt is then the user's
-// answer) the session of issue n. When Max sessions already run it records
+// Begin starts (or resumes, when o.Resume is set; o.Answer says o.Prompt is
+// then the user's answer) the session of issue n. When Max sessions already run it records
 // the request as queued instead and returns queued = true. Queueing an issue
 // that is already queued changes nothing (its time stays the first one), and
 // a session that is already running returns runner.ErrAlreadyRunning.
@@ -74,7 +74,7 @@ func (q Queue) Begin(n int, o Options) (queued bool, err error) {
 		return false, errors.New("launch: nothing to resume: the worktree has no recorded session id")
 	}
 	rec, err := session.NewQueued(sessionID, session.OutputPath(o.Worktree), session.QueuedRun{
-		At: q.now(), Prompt: o.Prompt, SystemPrompt: o.SystemPrompt, Model: o.Model, Resume: o.Resume,
+		At: q.now(), Prompt: o.Prompt, SystemPrompt: o.SystemPrompt, Model: o.Model, Resume: o.Resume, Answer: o.Answer,
 	})
 	if err != nil {
 		return false, err
@@ -126,8 +126,8 @@ func (q Queue) Fill() (started []string, err error) {
 		r := w.run
 		o := Options{Exe: q.Exe}
 		o.Repo, o.Issue = q.Repo, w.wt.Number
-		o.Worktree, o.Prompt, o.SystemPrompt, o.Model, o.Resume = w.wt.Path, r.Prompt, r.SystemPrompt, r.Model, r.Resume
-		if err := Start(o); err != nil {
+		o.Worktree, o.Prompt, o.SystemPrompt, o.Model, o.Resume, o.Answer = w.wt.Path, r.Prompt, r.SystemPrompt, r.Model, r.Resume, r.Answer
+		if err := start(o, true); err != nil {
 			errs = append(errs, err)
 			continue
 		}

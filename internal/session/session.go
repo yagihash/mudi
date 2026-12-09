@@ -51,9 +51,11 @@ type QueuedRun struct {
 	Prompt       string
 	SystemPrompt string
 	Model        string
-	// Resume continues the record's SessionID; Prompt is then the user's
-	// answer.
+	// Resume continues the record's SessionID.
 	Resume bool
+	// Answer says Prompt is the user's answer to the session's question
+	// (only with Resume), not an instruction.
+	Answer bool
 }
 
 // Record is what mudi remembers about the session of one worktree. Its fields
@@ -78,6 +80,12 @@ type Record struct {
 	// err says why the session failed (Failed), or why writing the result
 	// failed (Finished with no runner).
 	err string
+	// endedAt is when err was recorded; set exactly when err is.
+	endedAt time.Time
+	// answerSeq is the number (in the answers file) of the answer the run
+	// that wrote this record was started for; 0 when it was not started for
+	// an answer. Only Running and Failed records have it.
+	answerSeq int
 }
 
 // NewQueued is a session that waits for a free slot. A run that resumes needs
@@ -105,7 +113,7 @@ func NewWriteFailed(sessionID, outputFile string, res result.Result, msg string)
 	if msg == "" {
 		return Record{}, errors.New("session: a result that was not written needs the reason")
 	}
-	return checked(Record{state: Finished, sessionID: sessionID, outputFile: outputFile, result: res, err: msg})
+	return checked(Record{state: Finished, sessionID: sessionID, outputFile: outputFile, result: res, err: msg, endedAt: time.Now().UTC()})
 }
 
 // NewWritten is a session whose result is written to GitHub.
@@ -115,7 +123,15 @@ func NewWritten(sessionID, outputFile string, res result.Result) (Record, error)
 
 // NewFailed is a session that did not produce a valid final result.
 func NewFailed(sessionID, outputFile, msg string) (Record, error) {
-	return checked(Record{state: Failed, sessionID: sessionID, outputFile: outputFile, err: msg})
+	return checked(Record{state: Failed, sessionID: sessionID, outputFile: outputFile, err: msg, endedAt: time.Now().UTC()})
+}
+
+// ForAnswer is r for a run that was started for answer number seq (1 or more)
+// of the answers file, so a retry can tell whether that answer is already
+// recorded. Only Running and Failed records say which answer they are for.
+func (r Record) ForAnswer(seq int) (Record, error) {
+	r.answerSeq = seq
+	return checked(r)
 }
 
 func checked(r Record) (Record, error) {
@@ -153,6 +169,14 @@ func (r Record) Result() result.Result { return r.result }
 // otherwise.
 func (r Record) Error() string { return r.err }
 
+// EndedAt is when Error was recorded (the end of a failed session, or of a
+// failed write); the zero time when there is no error.
+func (r Record) EndedAt() time.Time { return r.endedAt }
+
+// AnswerSeq is the number of the answer the run that wrote this record was
+// started for; 0 when it was not started for an answer.
+func (r Record) AnswerSeq() int { return r.answerSeq }
+
 // Dir is the directory holding the records of a worktree.
 func Dir(worktree string) string { return filepath.Join(worktree, ".mudi") }
 
@@ -169,6 +193,8 @@ type stored struct {
 	OutputFile string          `json:"output_file"`
 	Result     json.RawMessage `json:"result,omitempty"`
 	Error      string          `json:"error,omitempty"`
+	EndedAt    *time.Time      `json:"ended_at,omitempty"`
+	AnswerSeq  int             `json:"answer_seq,omitempty"`
 	Queued     *storedQueued   `json:"queued,omitempty"`
 }
 
@@ -178,6 +204,7 @@ type storedQueued struct {
 	SystemPrompt string    `json:"system_prompt"`
 	Model        string    `json:"model,omitempty"`
 	Resume       bool      `json:"resume,omitempty"`
+	Answer       bool      `json:"answer,omitempty"`
 }
 
 func (r Record) validate() error {
@@ -187,8 +214,8 @@ func (r Record) validate() error {
 	switch r.state {
 	case Queued:
 		q := r.queued
-		if r.pid != 0 || r.result != nil || r.err != "" || q.At.IsZero() || q.Prompt == "" || (q.Resume && r.sessionID == "") {
-			return errors.New("session: a queued record needs a time and a prompt (and a session id to resume), and no pid, result or error")
+		if r.pid != 0 || r.result != nil || r.err != "" || q.At.IsZero() || q.Prompt == "" || (q.Resume && r.sessionID == "") || (q.Answer && !q.Resume) {
+			return errors.New("session: a queued record needs a time and a prompt (and a session id to resume, for a run that resumes), and no pid, result or error")
 		}
 	case Running:
 		if r.result != nil || r.err != "" || r.pid <= 0 {
@@ -209,6 +236,12 @@ func (r Record) validate() error {
 	default:
 		return fmt.Errorf("session: unknown state %q", r.state)
 	}
+	if r.err == "" && !r.endedAt.IsZero() {
+		return errors.New("session: only a record with an error has an end time")
+	}
+	if r.answerSeq < 0 || (r.answerSeq > 0 && r.state != Running && r.state != Failed) {
+		return errors.New("session: only a running or failed record says which answer it is for")
+	}
 	if r.outputFile == "" {
 		return errors.New("session: record has no output file")
 	}
@@ -221,9 +254,13 @@ func Save(worktree string, r Record) error {
 	if err := r.validate(); err != nil {
 		return err
 	}
-	s := stored{State: r.state, PID: r.pid, SessionID: r.sessionID, OutputFile: r.outputFile, Error: r.err}
+	s := stored{State: r.state, PID: r.pid, SessionID: r.sessionID, OutputFile: r.outputFile, Error: r.err, AnswerSeq: r.answerSeq}
+	if !r.endedAt.IsZero() {
+		at := r.endedAt.UTC()
+		s.EndedAt = &at
+	}
 	if q := r.queued; q != nil {
-		s.Queued = &storedQueued{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Resume}
+		s.Queued = &storedQueued{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Resume, Answer: q.Answer}
 	}
 	if r.result != nil {
 		b, err := encodeResult(r.result)
@@ -271,9 +308,12 @@ func Load(worktree string) (r Record, ok bool, err error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return Record{}, false, fmt.Errorf("session: corrupt record %s: %w", Path(worktree), err)
 	}
-	r = Record{state: s.State, pid: s.PID, sessionID: s.SessionID, outputFile: s.OutputFile, err: s.Error}
+	r = Record{state: s.State, pid: s.PID, sessionID: s.SessionID, outputFile: s.OutputFile, err: s.Error, answerSeq: s.AnswerSeq}
+	if s.EndedAt != nil {
+		r.endedAt = s.EndedAt.UTC()
+	}
 	if q := s.Queued; q != nil {
-		r.queued = &QueuedRun{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Resume}
+		r.queued = &QueuedRun{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Resume, Answer: q.Answer}
 	}
 	if len(s.Result) > 0 {
 		res, err := result.Parse(s.Result)
