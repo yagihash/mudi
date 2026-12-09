@@ -187,7 +187,7 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(d.DataDir, "worktrees", "o", "r", "issue-1")); err == nil {
 		t.Error("the worktree of the Done issue is still there")
 	}
-	if n := len(fake.Searches()); n != 1 {
-		t.Errorf("GitHub was searched %d times, want 1 (reads reuse it)", n)
+	if n := len(fake.Searches()); n != 2 {
+		t.Errorf("GitHub was searched %d times, want 2 (reads reuse it; the sweep of the Done issue needed one fresh read)", n)
 	}
 }
