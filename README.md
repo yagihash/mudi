@@ -18,6 +18,10 @@ With Go:
 go install github.com/yagihash/mudi/cmd/mudi@latest
 ```
 
+## Configuration
+
+mudi reads `~/.config/mudi/config.toml` (or `$XDG_CONFIG_HOME/mudi/config.toml`). To replace the built-in system prompt given to Claude, put your own in `system-prompt.md` next to it; an unreadable or empty file is an error, not a fallback to the default.
+
 ## Development
 
 ```sh

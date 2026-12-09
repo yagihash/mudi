@@ -2,10 +2,42 @@
 // What claude does with an issue is decided by this text, not by Go code.
 package prompt
 
-import _ "embed"
+import (
+	_ "embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
 
 //go:embed system-prompt.md
-var system string
+var defaultPrompt string
 
-// System returns the system prompt passed with --append-system-prompt.
-func System() string { return system }
+// FileName is the name of the file that replaces the default prompt. It sits
+// next to config.toml.
+const FileName = "system-prompt.md"
+
+// Load returns the system prompt passed with --append-system-prompt: the
+// content of system-prompt.md in the directory of the config file configPath
+// when it exists, otherwise the default. It is the only place that chooses.
+// A file that cannot be read, or is empty, is an error; mudi does not fall
+// back to the default behind the user's back.
+func Load(configPath string) (string, error) {
+	path := filepath.Join(filepath.Dir(configPath), FileName)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return defaultPrompt, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(string(data)) == "" {
+		return "", fmt.Errorf("%s is empty", path)
+	}
+	return string(data), nil
+}
+
+// Default returns the built-in system prompt.
+func Default() string { return defaultPrompt }

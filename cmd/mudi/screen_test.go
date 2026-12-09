@@ -65,13 +65,19 @@ func TestScreenStartErrorsGoToStderrWithoutOpeningTheScreen(t *testing.T) {
 		client error
 		want   string
 	}{
-		"bad config":  {config: "max_sessions = 0\n", want: "max_sessions"},
-		"no repo":     {config: "", want: "no target repository"},
-		"no gh login": {config: "repo = \"o/r\"\n", client: errors.New("authentication token not found\x1b[31m"), want: "authentication token not found"},
+		"bad config":          {config: "max_sessions = 0\n", want: "max_sessions"},
+		"no repo":             {config: "", want: "no target repository"},
+		"empty system prompt": {config: "repo = \"o/r\"\n", want: "system-prompt.md is empty"},
+		"no gh login":         {config: "repo = \"o/r\"\n", client: errors.New("authentication token not found\x1b[31m"), want: "authentication token not found"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			d, _ := fakeDeps(t, c.config)
+			if name == "empty system prompt" {
+				if err := os.WriteFile(filepath.Join(filepath.Dir(d.ConfigPath), "system-prompt.md"), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if c.client != nil {
 				d.NewClient = func() (*github.Client, error) { return nil, c.client }
 			}
@@ -161,6 +167,9 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
 
 	d, fake := fakeDeps(t, "repo = \"o/r\"\nmodel = \"m-x\"\nmax_sessions = 2\n")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(d.ConfigPath), "system-prompt.md"), []byte("USERS-PROMPT"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	d.Exe = exe
 	d.Show = func(m tea.Model) error {
 		p := &pump{t: t, m: m, pending: []tea.Cmd{m.Init()}}
@@ -183,7 +192,7 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 	}
 	b, _ := os.ReadFile(calls)
 	got := string(b)
-	for _, want := range []string{"--model m-x", "Handle issue https://github.com/o/r/issues/1.", "--resume s1 B"} {
+	for _, want := range []string{"--model m-x", "--append-system-prompt USERS-PROMPT", "Handle issue https://github.com/o/r/issues/1.", "--resume s1 B"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("claude calls lack %q:\n%s", want, got)
 		}
