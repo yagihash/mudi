@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/state"
 )
 
@@ -22,9 +23,17 @@ type loadedMsg struct {
 	manual bool // the user asked for it with r
 }
 
+// Options is what the screen shows besides the issues.
+type Options struct {
+	Repo        config.Repo
+	Query       string
+	MaxSessions int // the limit of running sessions, from the config
+}
+
 // Model is the list screen.
 type Model struct {
 	list Lister
+	opts Options
 
 	// issues is in screen order: grouped by section, in the order of
 	// state.Sections. The cursor is an index into it, so j and k move across
@@ -34,10 +43,11 @@ type Model struct {
 
 	width, height int
 	msg           string
+	msgTone       tone
 }
 
 // New returns the list screen that reads its issues with list.
-func New(list Lister) Model { return Model{list: list} }
+func New(list Lister, opts Options) Model { return Model{list: list, opts: opts} }
 
 // Init starts the first read.
 func (m Model) Init() tea.Cmd { return m.load(false) }
@@ -66,7 +76,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "k", "up":
 			m.cursor = max(m.cursor-1, 0)
 		case "r":
-			m.msg = "reloading…"
+			m.msg, m.msgTone = "reloading…", toneMuted
 			return m, m.load(true)
 		}
 	}
@@ -89,9 +99,9 @@ func (m Model) loaded(msg loadedMsg) Model {
 	}
 	switch {
 	case msg.err != nil:
-		m.msg = "could not read: " + oneLine(msg.err.Error())
+		m.msg, m.msgTone = "could not read: "+oneLine(msg.err.Error()), toneAttention
 	case msg.manual:
-		m.msg = fmt.Sprintf("reloaded: %d issues", len(m.issues))
+		m.msg, m.msgTone = fmt.Sprintf("reloaded: %d issues", len(m.issues)), toneMuted
 	default:
 		m.msg = ""
 	}
@@ -121,15 +131,28 @@ func (m Model) View() tea.View {
 	return v
 }
 
-// render is the whole screen as a string.
+// chromeLines is the lines around the list: the top line, the message line
+// and the key line.
+const chromeLines = 3
+
+// render is the whole screen: the top line, the list, the message line and
+// the key line. With a known height the list is padded to a fixed size, so the
+// key line is always on the last line.
 func (m Model) render() string {
 	lines, cursorLine := m.bodyLines()
-	if h := m.bodyHeight(); h > 0 && len(lines) > h {
-		// keep the cursor in view, with the window at the top when it fits
-		start := min(max(cursorLine-h+1, 0), len(lines)-h)
-		lines = lines[start : start+h]
+	if h := m.bodyHeight(); h > 0 {
+		if len(lines) > h {
+			// keep the cursor in view, with the window at the top when it fits
+			start := min(max(cursorLine-h+1, 0), len(lines)-h)
+			lines = lines[start : start+h]
+		}
+		for len(lines) < h {
+			lines = append(lines, "")
+		}
 	}
-	return strings.Join(lines, "\n")
+	all := append([]string{m.topLine()}, lines...)
+	all = append(all, m.messageLine(), m.keyLine())
+	return strings.Join(all, "\n")
 }
 
 // defaultWidth is used until the terminal has told its size.
@@ -144,7 +167,12 @@ func (m Model) rowWidth() int {
 
 // bodyHeight is the number of lines the list may use; 0 means no limit yet
 // (the size of the terminal is not known).
-func (m Model) bodyHeight() int { return m.height }
+func (m Model) bodyHeight() int {
+	if m.height <= 0 {
+		return 0
+	}
+	return max(m.height-chromeLines, 1)
+}
 
 // bodyLines is a header line per section that has issues, then its rows. It
 // also says which line holds the cursor.
