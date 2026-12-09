@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/yagihash/mudi/internal/config"
@@ -230,4 +231,33 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 		return "", fmt.Errorf("workspace: git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.String(), nil
+}
+
+// IssueWorktree is the worktree of one issue.
+type IssueWorktree struct {
+	Number int
+	Path   string
+}
+
+// IssueWorktrees returns the worktrees of the issues of repo that have
+// one under dataDir, in issue-number order. A missing directory means none.
+func IssueWorktrees(dataDir string, repo config.Repo) ([]IssueWorktree, error) {
+	dir := filepath.Dir(WorktreePath(dataDir, repo, 0))
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("workspace: %w", err)
+	}
+	var items []IssueWorktree
+	for _, e := range entries {
+		var n int
+		if _, err := fmt.Sscanf(e.Name(), "issue-%d", &n); err != nil || !e.IsDir() || e.Name() != fmt.Sprintf("issue-%d", n) {
+			continue
+		}
+		items = append(items, IssueWorktree{n, filepath.Join(dir, e.Name())})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Number < items[j].Number })
+	return items, nil
 }
