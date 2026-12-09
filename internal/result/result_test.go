@@ -13,6 +13,8 @@ func TestParse(t *testing.T) {
 		want Result
 	}{
 		{"question", `{"status":"question","question":"Which repo?"}`, Question{Text: "Which repo?"}},
+		{"plan question", `{"status":"question","question":"Plan: ...","plan":true}`, Question{Text: "Plan: ...", Plan: true}},
+		{"plan false", `{"status":"question","question":"q","plan":false}`, Question{Text: "q"}},
 		{"question strips control chars", "{\"status\":\"question\",\"question\":\"a\\u001b[31mb\\nc\\td\\u0000\"}", Question{Text: "a[31mb\nc\td"}},
 		{"sub_issues", `{"status":"sub_issues","sub_issues":[{"title":"A","body":"a"},{"title":"B","body":""}]}`,
 			SubIssues{Issues: []SubIssue{{"A", "a"}, {"B", ""}}}},
@@ -47,6 +49,10 @@ func TestParseErrors(t *testing.T) {
 		"sub_issues empty":      `{"status":"sub_issues","sub_issues":[]}`,
 		"sub_issue no body":     `{"status":"sub_issues","sub_issues":[{"title":"A"}]}`,
 		"sub_issue blank title": `{"status":"sub_issues","sub_issues":[{"title":" ","body":"b"}]}`,
+		"plan on done":          `{"status":"done","outcome":"unclear","plan":true}`,
+		"plan false on done":    `{"status":"done","outcome":"unclear","plan":false}`,
+		"plan on sub_issues":    `{"status":"sub_issues","sub_issues":[{"title":"A","body":"a"}],"plan":true}`,
+		"plan not a bool":       `{"status":"question","question":"q","plan":"yes"}`,
 		"done no outcome":       `{"status":"done"}`,
 		"done bad outcome":      `{"status":"done","outcome":"finished"}`,
 	} {
@@ -100,7 +106,7 @@ func TestSchema(t *testing.T) {
 		t.Fatalf("outcome enum: %v", got)
 	}
 	// Every property the parser reads exists in the schema.
-	for _, p := range []string{"status", "question", "sub_issues", "outcome", "labels", "comment", "pr_urls"} {
+	for _, p := range []string{"status", "question", "plan", "sub_issues", "outcome", "labels", "comment", "pr_urls"} {
 		if _, ok := s.Properties[p]; !ok {
 			t.Errorf("schema lacks %s", p)
 		}

@@ -224,7 +224,8 @@ func encodeResult(res result.Result) (json.RawMessage, error) {
 		v = struct {
 			Status   string `json:"status"`
 			Question string `json:"question"`
-		}{"question", x.Text}
+			Plan     *bool  `json:"plan,omitempty"`
+		}{"question", x.Text, planFlag(x.Plan)}
 	case result.SubIssues:
 		subs := make([]subIssue, 0, len(x.Issues))
 		for _, s := range x.Issues {
@@ -246,6 +247,15 @@ func encodeResult(res result.Result) (json.RawMessage, error) {
 		return nil, fmt.Errorf("session: unknown result type %T", res)
 	}
 	return json.Marshal(v)
+}
+
+// planFlag is nil unless the question is a plan, so ordinary questions keep
+// their stored shape.
+func planFlag(plan bool) *bool {
+	if !plan {
+		return nil
+	}
+	return &plan
 }
 
 func nonNil(s []string) []string {

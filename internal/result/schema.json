@@ -9,6 +9,10 @@
       "type": "string",
       "description": "status=question: the question or plan to show the user."
     },
+    "plan": {
+      "type": "boolean",
+      "description": "status=question only: true when the question is the plan of a fix that spans several repositories (what you found and what you will change); false or omitted for any other question. It must not be set with any other status."
+    },
     "sub_issues": {
       "type": "array",
       "minItems": 1,

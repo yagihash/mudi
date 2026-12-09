@@ -20,8 +20,14 @@ func Schema() string { return schema }
 // Result is the sealed sum of the possible final answers.
 type Result interface{ isResult() }
 
-// Question asks the user something (or presents a plan).
-type Question struct{ Text string }
+// Question asks the user something. When Plan is set it is the plan of a fix
+// that spans several repositories (the investigation and what to change),
+// which mudi also records on the management issue; any other question stays
+// inside mudi. Plan is the one place that tells the two apart.
+type Question struct {
+	Text string
+	Plan bool
+}
 
 // SubIssue is a proposed sub-issue.
 type SubIssue struct{ Title, Body string }
@@ -59,6 +65,7 @@ type rawSubIssue struct {
 type raw struct {
 	Status    string        `json:"status"`
 	Question  *string       `json:"question"`
+	Plan      *bool         `json:"plan"`
 	SubIssues []rawSubIssue `json:"sub_issues"`
 	Outcome   *string       `json:"outcome"`
 	Labels    []string      `json:"labels"`
@@ -72,6 +79,9 @@ func Parse(structuredOutput []byte) (Result, error) {
 	if err := json.Unmarshal(structuredOutput, &r); err != nil {
 		return nil, fmt.Errorf("result: invalid structured output: %w", err)
 	}
+	if r.Plan != nil && r.Status != "question" {
+		return nil, fmt.Errorf("result: plan is only valid with status question, not %q", r.Status)
+	}
 	switch r.Status {
 	case "question":
 		if r.Question == nil {
@@ -81,7 +91,7 @@ func Parse(structuredOutput []byte) (Result, error) {
 		if strings.TrimSpace(q) == "" {
 			return nil, errors.New("result: question is empty")
 		}
-		return Question{Text: q}, nil
+		return Question{Text: q, Plan: r.Plan != nil && *r.Plan}, nil
 	case "sub_issues":
 		if len(r.SubIssues) == 0 {
 			return nil, errors.New("result: status sub_issues requires at least one sub-issue")
