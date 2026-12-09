@@ -1,0 +1,207 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/yagihash/mudi/internal/state"
+)
+
+func planIssues(t *testing.T, text string) []state.Issue {
+	t.Helper()
+	plan, err := state.NeedsPlanApproval(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []state.Issue{
+		{Number: 47, Title: "Fix the thing", Session: plan},
+		{Number: 2, Title: "fresh"},
+	}
+}
+
+func planModel(t *testing.T, text string, f *fakeActions) Model {
+	t.Helper()
+	list := listOf(planIssues(t, text), nil)
+	m := New(list, Options{MaxSessions: 3, Actions: f})
+	m = sized(settleModel(m, m.Init()), 60, 12)
+	m, _ = press(m, "j") // the plan is in In progress, below Not started
+	m, _ = press(m, "enter")
+	return m
+}
+
+func TestEnterOnAPlanOpensTheFullScreenPlan(t *testing.T) {
+	f := &fakeActions{}
+	m := planModel(t, "# Plan\n\nstep one\nstep two", f)
+	got := strip(m.render())
+	lines := strings.Split(got, "\n")
+	if len(lines) != 12 {
+		t.Fatalf("the screen has %d lines, want 12:\n%s", len(lines), got)
+	}
+	if !strings.HasPrefix(lines[0], "#47 Fix the thing") || !strings.HasSuffix(lines[0], "Plan") {
+		t.Errorf("top line = %q", lines[0])
+	}
+	for _, want := range []string{"# Plan", "step one", "step two"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("screen lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "fresh") {
+		t.Errorf("the list shows through:\n%s", got)
+	}
+	if last := lines[len(lines)-1]; last != "a approve  x reject  enter request changes  esc back" {
+		t.Errorf("key line = %q", last)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("opening the plan called %q", f.calls)
+	}
+}
+
+func TestListKeyLineAndEnterOfOtherIssuesAreUnchanged(t *testing.T) {
+	f := &fakeActions{}
+	m := New(listOf(planIssues(t, "p"), nil), Options{MaxSessions: 3, Actions: f})
+	m = sized(settleModel(m, m.Init()), 80, 12)
+	if got := strip(m.render()); strings.Contains(got, "a approve") || !strings.Contains(got, "enter start") {
+		t.Errorf("list:\n%s", got)
+	}
+	m, _ = press(m, "j")
+	if got := strip(m.render()); strings.Contains(got, "a approve") || !strings.Contains(got, "enter review plan") {
+		t.Errorf("list on the plan:\n%s", got)
+	}
+	m, _ = press(m, "k")
+	m, cmd := press(m, "enter") // on "fresh"
+	m = settle(t, m, cmd)
+	if m.plan != nil || strings.Join(f.calls, ",") != "Start(2)" {
+		t.Errorf("plan = %v, calls = %q", m.plan, f.calls)
+	}
+}
+
+func TestPlanScrolls(t *testing.T) {
+	var b strings.Builder
+	for i := 1; i <= 30; i++ {
+		fmt.Fprintf(&b, "line %02d\n", i)
+	}
+	m := planModel(t, b.String(), &fakeActions{})
+	if got := strip(m.render()); !strings.Contains(got, "line 01") || strings.Contains(got, "line 10") {
+		t.Fatalf("top:\n%s", got)
+	}
+	m, _ = press(m, "j")
+	m, _ = press(m, "j")
+	if got := strip(m.render()); strings.Contains(got, "line 01") || !strings.Contains(got, "line 03") {
+		t.Errorf("after j j:\n%s", got)
+	}
+	m, _ = press(m, "k")
+	if got := strip(m.render()); !strings.Contains(got, "line 02") || strings.Contains(got, "line 01") {
+		t.Errorf("after k:\n%s", got)
+	}
+	m, _ = special(m, tea.KeyPgDown)
+	m, _ = special(m, tea.KeyPgDown)
+	m, _ = special(m, tea.KeyPgDown)
+	m, _ = special(m, tea.KeyPgDown)
+	m, _ = special(m, tea.KeyPgDown)
+	if got := strip(m.render()); !strings.Contains(got, "line 30") {
+		t.Errorf("the end of the plan is out of reach:\n%s", got)
+	}
+	m, _ = special(m, tea.KeyPgUp)
+	if got := strip(m.render()); strings.Contains(got, "line 30") {
+		t.Errorf("pgup did not scroll:\n%s", got)
+	}
+}
+
+func TestPlanKeysCallTheirActionsAndGoBackToTheList(t *testing.T) {
+	cases := []struct {
+		name string
+		keys func(Model) (Model, tea.Cmd)
+		call string
+		msg  string
+	}{
+		{"approve", func(m Model) (Model, tea.Cmd) { return press(m, "a") }, "Approve(47)", "Approved the plan for #47."},
+		{"reject", func(m Model) (Model, tea.Cmd) { return press(m, "x") }, "Reject(47)", "Rejected the plan for #47."},
+		{"revise", func(m Model) (Model, tea.Cmd) {
+			m, _ = press(m, "enter")
+			if got := strip(m.render()); !strings.Contains(got, "Request changes to the plan for #47: ") || !strings.Contains(got, "enter send  esc cancel") {
+				t.Errorf("input:\n%s", got)
+			}
+			m = typeText(m, "split it")
+			return special(m, tea.KeyEnter)
+		}, `RevisePlan(47,"split it")`, "Sent the revision request for #47."},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeActions{}
+			m := planModel(t, "the plan", f)
+			m, cmd := c.keys(m)
+			if m.plan != nil {
+				t.Error("the plan screen stayed")
+			}
+			m = settle(t, m, cmd)
+			if strings.Join(f.calls, ",") != c.call {
+				t.Errorf("calls = %q, want %s", f.calls, c.call)
+			}
+			got := strip(m.render())
+			if !strings.Contains(got, c.msg) || !strings.Contains(got, "fresh") {
+				t.Errorf("list with message:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestPlanEscGoesBackWithoutAnswerAndEscClosesTheInput(t *testing.T) {
+	f := &fakeActions{}
+	m := planModel(t, "the plan", f)
+	m, _ = press(m, "enter")
+	m = typeText(m, "abc")
+	m, _ = special(m, tea.KeyEscape)
+	if m.plan == nil || m.plan.input != nil {
+		t.Fatalf("esc in the input: plan = %+v", m.plan)
+	}
+	if got := strip(m.render()); !strings.Contains(got, "a approve") {
+		t.Errorf("keys:\n%s", got)
+	}
+	m, _ = special(m, tea.KeyEscape)
+	if m.plan != nil || len(f.calls) != 0 {
+		t.Errorf("plan = %v, calls = %q", m.plan, f.calls)
+	}
+	if got := strip(m.render()); !strings.Contains(got, "fresh") {
+		t.Errorf("list:\n%s", got)
+	}
+}
+
+func TestPlanEmptyRevisionIsNotSentAndFailureShowsTheSanitizedError(t *testing.T) {
+	f := &fakeActions{err: fmt.Errorf("boom\x1b[31m red")}
+	m := planModel(t, "the plan", f)
+	m, _ = press(m, "enter")
+	m, cmd := special(m, tea.KeyEnter)
+	if cmd != nil || m.plan == nil || m.plan.input == nil {
+		t.Fatal("an empty revision was sent")
+	}
+	m, _ = special(m, tea.KeyEscape)
+	m, cmd = press(m, "x")
+	m = settle(t, m, cmd)
+	got := strip(m.render())
+	if !strings.Contains(got, "boom") || strings.Contains(m.render(), "\x1b[31m red") {
+		t.Errorf("message:\n%q", m.render())
+	}
+}
+
+func TestPlanTextIsSanitized(t *testing.T) {
+	m := planModel(t, "ok\x1b]0;evil\x07 text", &fakeActions{})
+	if got := m.render(); strings.Contains(got, "evil\x07") || strings.Contains(got, "\x1b]0") {
+		t.Errorf("control characters reached the screen: %q", got)
+	}
+}
+
+func TestRejectedOutcomeIsGrayInDone(t *testing.T) {
+	rej := mustEnded(t, state.Rejected)
+	m := load(t, newTest(listOf([]state.Issue{{Number: 3, Title: "no", Session: rej}}, nil)))
+	m = sized(m, 80, 10)
+	out := m.render()
+	if !strings.Contains(strip(out), "Done (1)") || !strings.Contains(strip(out), "Rejected") {
+		t.Fatalf("screen:\n%s", strip(out))
+	}
+	if want := paint(toneMuted, "Rejected"); !strings.Contains(out, want) {
+		t.Errorf("Rejected is not gray: %q", out)
+	}
+}

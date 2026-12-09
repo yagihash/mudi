@@ -55,7 +55,7 @@ func (m Model) counts() string {
 
 func (m Model) messageLine() string {
 	if m.input != nil {
-		return m.inputLine()
+		return m.inputLine(m.input)
 	}
 	return lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(paint(m.msgTone, m.msg))
 }
@@ -76,6 +76,8 @@ func (m Model) enterKey() string {
 			label = "request fix"
 		case state.ActionRetry:
 			label = "retry"
+		case state.ActionOpenPlan:
+			label = "review plan"
 		}
 	}
 	if label == "" {

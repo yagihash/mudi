@@ -109,6 +109,9 @@ func outcomeCell(is state.Issue) cell {
 	case state.PRsOpened, state.Commented:
 		return cell{o.String(), toneGood}
 	}
+	if o == state.Rejected {
+		return cell{o.String(), toneMuted} // the user's own decision: nothing is left to do
+	}
 	return cell{o.String(), toneAttention} // Needs human, Unclear, Failed
 }
 

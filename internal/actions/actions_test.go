@@ -13,6 +13,7 @@ import (
 
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/launch"
+	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
 	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/workspace"
@@ -307,5 +308,71 @@ func TestOpenOnlyOpensWebURLs(t *testing.T) {
 	}
 	if len(opened) != 1 || opened[0] != "https://github.com/o/r/issues/1" {
 		t.Errorf("opened = %q", opened)
+	}
+}
+
+// stopWithPlan saves a record of issue n that stopped with a plan.
+func (e *env) stopWithPlan(a Actions, n int) {
+	e.t.Helper()
+	wt := workspace.WorktreePath(e.data, a.Queue.Repo, n)
+	if err := os.MkdirAll(session.Dir(wt), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	rec, err := session.NewWritten("sess-1", session.OutputPath(wt), result.Question{Text: "the plan", Plan: true})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if err := session.Save(wt, rec); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestRejectEndsTheSessionWithoutClaudeAndTwiceChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	a := e.actions(3)
+	e.stopWithPlan(a, 7)
+	for i := 0; i < 2; i++ {
+		if err := a.Reject(context.Background(), 7); err != nil {
+			t.Fatalf("Reject #%d: %v", i, err)
+		}
+	}
+	waitEnded(t, e, 7, state.Rejected)
+	if c := e.calls(); len(c) != 1 || c[0] != "" {
+		t.Errorf("claude ran for a reject: %q", c)
+	}
+}
+
+func TestRevisePlanAndApproveResumeTheSession(t *testing.T) {
+	e := newEnv(t)
+	e.output(done)
+	a := e.actions(3)
+	e.stopWithPlan(a, 8)
+	e.stopWithPlan(a, 9)
+
+	if err := a.RevisePlan(context.Background(), 8, "split it in two"); err != nil {
+		t.Fatal(err)
+	}
+	waitEnded(t, e, 8, state.Commented)
+	if err := a.Approve(context.Background(), 9); err != nil {
+		t.Fatal(err)
+	}
+	waitEnded(t, e, 9, state.Commented)
+	var revise, approve string
+	for _, c := range e.calls() {
+		switch {
+		case strings.Contains(c, "split it in two"):
+			revise = c
+		case strings.Contains(c, launch.ApprovalPrompt):
+			approve = c
+		}
+	}
+	if !strings.Contains(revise, "--resume sess-1 The plan is not approved yet; revise it") {
+		t.Errorf("revise call = %q", revise)
+	}
+	if !strings.Contains(approve, "--resume sess-1 "+launch.ApprovalPrompt) {
+		t.Errorf("approve call = %q", approve)
+	}
+	if err := a.Approve(context.Background(), 9); err == nil {
+		t.Error("approved a session that is not stopped with a plan")
 	}
 }

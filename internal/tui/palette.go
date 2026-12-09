@@ -19,7 +19,7 @@ const (
 	toneAttention              // needs the user: needs input, Needs human, Unclear, Failed
 	toneNeedsInput             // needs input in a session cell: attention, inverted
 	toneGood                   // merged, all sub-issues closed, PRs opened, commented
-	toneMuted                  // finished or nothing to show
+	toneMuted                  // finished, rejected, or nothing to show
 )
 
 var (

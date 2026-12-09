@@ -154,7 +154,14 @@ func answerBox(is state.Issue, w int) []string {
 	return strings.Split(lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).BorderForeground(colorYellow).
 		Foreground(colorYellow).Width(w).
-		Render("Claude is waiting for your answer. Press enter to answer."), "\n")
+		Render(waitingText(is)), "\n")
+}
+
+func waitingText(is state.Issue) string {
+	if state.PlanActions(is) {
+		return "Claude is waiting on its plan. Press enter to review it."
+	}
+	return "Claude is waiting for your answer. Press enter to answer."
 }
 
 func (m Model) tabLine() string {

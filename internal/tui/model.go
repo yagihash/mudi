@@ -104,8 +104,9 @@ type Model struct {
 	// selection moved on is dropped.
 	logOf int
 
-	input *input // the text field of the message line; nil when closed
-	busy  bool   // an operation runs; enter waits for it
+	plan  *planView // the plan screen; nil when the list is shown
+	input *input    // the text field of the message line; nil when closed
+	busy  bool      // an operation runs; enter waits for it
 
 	// Reads never overlap: loading says one is running, and a read asked for
 	// meanwhile is kept in wanted (the strongest one) and started when the
@@ -201,8 +202,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		if m.input != nil {
 			m.input = m.input.with(msg.Content)
+		} else if m.plan != nil && m.plan.input != nil {
+			m.plan = m.plan.typed(msg.Content)
 		}
 	case tea.KeyPressMsg:
+		if m.plan != nil {
+			return m.updatePlan(msg)
+		}
 		if m.input != nil {
 			return m.updateInput(msg)
 		}
@@ -250,6 +256,7 @@ func (m Model) loaded(msg loadedMsg) (Model, tea.Cmd) {
 			m.cursor = i
 		}
 	}
+	m = m.keepPlan()
 	failed := m.readFailed
 	m.readFailed = msg.err != nil
 	switch {
@@ -302,6 +309,9 @@ const chromeLines = 3
 // the key line. With a known height the list is padded to a fixed size, so the
 // key line is always on the last line.
 func (m Model) render() string {
+	if m.plan != nil {
+		return m.renderPlan()
+	}
 	leftW, rightW := m.split()
 	lines, cursorLine, headerLine := m.bodyLines(leftW)
 	h, limited := m.bodyHeight()
