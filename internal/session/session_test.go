@@ -24,6 +24,7 @@ func TestRoundTrip(t *testing.T) {
 		{state: Finished, sessionID: "s1", outputFile: out, result: result.SubIssues{Issues: []result.SubIssue{{Title: "a", Body: "b"}}}},
 		{state: Written, sessionID: "s1", outputFile: out, result: result.Done{Outcome: result.PRsOpened, Labels: []string{"x"}, Comment: "hi", PRURLs: []string{"https://example.com/1"}}},
 		{state: Failed, outputFile: out, err: "boom"},
+		{state: Rejected, sessionID: "s1", outputFile: out},
 		{state: Queued, outputFile: out, queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "go", SystemPrompt: "sp"}},
 		{state: Queued, sessionID: "s1", outputFile: out, queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "the answer", SystemPrompt: "sp", Model: "opus", Resume: true}},
 	}
@@ -55,6 +56,10 @@ func TestSaveRejectsImpossibleRecords(t *testing.T) {
 		"running with result":         {state: Running, pid: 1, outputFile: out, result: result.Question{Text: "q"}},
 		"finished no result":          {state: Finished, sessionID: "s", outputFile: out},
 		"finished no id":              {state: Finished, outputFile: out, result: result.Question{Text: "q"}},
+		"rejected with pid":           {state: Rejected, sessionID: "s", outputFile: out, pid: 1},
+		"rejected with result":        {state: Rejected, sessionID: "s", outputFile: out, result: result.Question{Text: "q", Plan: true}},
+		"rejected with error":         {state: Rejected, sessionID: "s", outputFile: out, err: "e"},
+		"rejected no session id":      {state: Rejected, outputFile: out},
 		"failed no error":             {state: Failed, outputFile: out},
 		"failed with result":          {state: Failed, outputFile: out, err: "e", result: result.Question{Text: "q"}},
 		"unknown state":               {state: "weird", outputFile: out},

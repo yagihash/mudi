@@ -42,6 +42,10 @@ const (
 	Written State = "written"
 	// Failed means the session did not produce a valid final result.
 	Failed State = "failed"
+	// Rejected means the user rejected the plan the session stopped with.
+	// mudi decides this end, not claude, so there is no result, runner or
+	// error.
+	Rejected State = "rejected"
 )
 
 // QueuedRun is what a queued session needs to be started later, and when it
@@ -124,6 +128,12 @@ func NewWritten(sessionID, outputFile string, res result.Result) (Record, error)
 // NewFailed is a session that did not produce a valid final result.
 func NewFailed(sessionID, outputFile, msg string) (Record, error) {
 	return checked(Record{state: Failed, sessionID: sessionID, outputFile: outputFile, err: msg, endedAt: time.Now().UTC()})
+}
+
+// NewRejected is a session the user ended by rejecting its plan. It has no
+// result: claude's last answer was the plan, which is not written anywhere.
+func NewRejected(sessionID, outputFile string) (Record, error) {
+	return checked(Record{state: Rejected, sessionID: sessionID, outputFile: outputFile})
 }
 
 // ForAnswer is r for a run that was started for answer number seq (1 or more)
@@ -232,6 +242,10 @@ func (r Record) validate() error {
 	case Failed:
 		if r.pid != 0 || r.result != nil || r.err == "" {
 			return errors.New("session: a failed record needs an error and no result")
+		}
+	case Rejected:
+		if r.pid != 0 || r.result != nil || r.err != "" || r.sessionID == "" {
+			return errors.New("session: a rejected record needs a session id and no pid, result or error")
 		}
 	default:
 		return fmt.Errorf("session: unknown state %q", r.state)

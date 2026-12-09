@@ -592,3 +592,34 @@ func TestReadIssueReadsTheRecordOnce(t *testing.T) {
 		t.Fatalf("ReadIssue = %v, %v", s, err)
 	}
 }
+
+func TestFromRecordReadsPlansAndRejections(t *testing.T) {
+	m := mk(t)
+	plan, err := FromRecord("wt", m(session.NewWritten("sid", "out", result.Question{Text: "the plan", Plan: true})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.PlanActions(state.Issue{Session: plan}) {
+		t.Error("a plan question is not a plan")
+	}
+	if q, _ := state.Question(plan); q != "the plan" {
+		t.Errorf("plan text = %q", q)
+	}
+	ask, err := FromRecord("wt", m(session.NewWritten("sid", "out", result.Question{Text: "which?"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.PlanActions(state.Issue{Session: ask}) {
+		t.Error("an ordinary question is a plan")
+	}
+	rej, err := FromRecord("wt", m(session.NewRejected("sid", "out")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o, ok := state.OutcomeOf(rej); !ok || o != state.Rejected {
+		t.Errorf("outcome = %v, %v", o, ok)
+	}
+	if state.SectionOf(state.Issue{Session: rej}) != state.Done {
+		t.Error("rejected is not Done")
+	}
+}
