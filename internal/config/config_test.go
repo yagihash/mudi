@@ -1,0 +1,141 @@
+package config
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParse(t *testing.T) {
+	tests := []struct {
+		name    string
+		in      string
+		wantErr string
+		check   func(*testing.T, Config)
+	}{
+		{"empty gives defaults", "", "", func(t *testing.T, c Config) {
+			if c.Query != DefaultQuery || c.MaxSessions != 3 || c.HasRepo {
+				t.Errorf("got %+v", c)
+			}
+			if _, ok := c.Model.Name(); ok {
+				t.Error("model should be unset")
+			}
+		}},
+		{"all fields", "repo = \"a/b\"\nquery = \"is:open\"\nmax_sessions = 5\nmodel = \"opus\"\n", "", func(t *testing.T, c Config) {
+			m, ok := c.Model.Name()
+			if c.Repo != (Repo{"a", "b"}) || !c.HasRepo || c.Query != "is:open" || c.MaxSessions != 5 || m != "opus" || !ok {
+				t.Errorf("got %+v", c)
+			}
+		}},
+		{"no model", "repo = \"a/b\"\n", "", func(t *testing.T, c Config) {
+			if _, ok := c.Model.Name(); ok {
+				t.Error("model should be unset")
+			}
+		}},
+		{"empty model means unset", "model = \"\"\n", "", func(t *testing.T, c Config) {
+			if _, ok := c.Model.Name(); ok {
+				t.Error("model should be unset")
+			}
+		}},
+		{"unknown key", "foo = 1\n", "foo", nil},
+		{"wrong type", "max_sessions = \"3\"\n", "max_sessions", nil},
+		{"max_sessions zero", "max_sessions = 0\n", "max_sessions", nil},
+		{"bad repo", "repo = \"nope\"\n", "repo", nil},
+		{"bad repo extra slash", "repo = \"a/b/c\"\n", "repo", nil},
+		{"invalid toml", "repo = \n", "", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := Parse([]byte(tt.in))
+			wantErr := tt.wantErr != "" || tt.name == "invalid toml"
+			if (err != nil) != wantErr {
+				t.Fatalf("err = %v", err)
+			}
+			if err != nil {
+				if !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("err %q lacks %q", err, tt.wantErr)
+				}
+				return
+			}
+			tt.check(t, c)
+		})
+	}
+}
+
+func TestLoad(t *testing.T) {
+	dir := t.TempDir()
+	c, err := Load(filepath.Join(dir, "missing.toml"))
+	if err != nil || c.MaxSessions != 3 {
+		t.Fatalf("missing file: %+v %v", c, err)
+	}
+	p := filepath.Join(dir, "c.toml")
+	os.WriteFile(p, []byte("max_sessions = 0\n"), 0o600)
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), p) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestPath(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "/x")
+	if p, _ := Path(); p != "/x/mudi/config.toml" {
+		t.Errorf("got %s", p)
+	}
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "/h")
+	if p, _ := Path(); p != "/h/.config/mudi/config.toml" {
+		t.Errorf("got %s", p)
+	}
+}
+
+func gitRepo(t *testing.T, origin string) string {
+	t.Helper()
+	dir := t.TempDir()
+	run := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	if origin != "" {
+		run("remote", "add", "origin", origin)
+	}
+	return dir
+}
+
+func TestResolveRepo(t *testing.T) {
+	cfg := Config{Repo: Repo{"cfg", "repo"}, HasRepo: true}
+	tests := []struct {
+		name   string
+		origin string
+		cfg    Config
+		want   Repo
+		err    bool
+	}{
+		{"https", "https://github.com/o/r.git", cfg, Repo{"o", "r"}, false},
+		{"https no suffix", "https://github.com/o/r", cfg, Repo{"o", "r"}, false},
+		{"scp ssh", "git@github.com:o/r.git", cfg, Repo{"o", "r"}, false},
+		{"ssh url", "ssh://git@github.com/o/r.git", cfg, Repo{"o", "r"}, false},
+		{"not github falls back", "https://gitlab.com/o/r.git", cfg, Repo{"cfg", "repo"}, false},
+		{"no origin falls back", "", cfg, Repo{"cfg", "repo"}, false},
+		{"not github no config", "https://gitlab.com/o/r.git", Defaults(), Repo{}, true},
+		{"no origin no config", "", Defaults(), Repo{}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ResolveRepo(gitRepo(t, tt.origin), tt.cfg)
+			if (err != nil) != tt.err || got != tt.want {
+				t.Errorf("got %v, %v", got, err)
+			}
+		})
+	}
+	t.Run("not a git dir falls back", func(t *testing.T) {
+		got, err := ResolveRepo(t.TempDir(), cfg)
+		if err != nil || got != (Repo{"cfg", "repo"}) {
+			t.Errorf("got %v, %v", got, err)
+		}
+	})
+}
