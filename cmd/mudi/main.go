@@ -1,4 +1,6 @@
-// Command mudi is being rebuilt; for now it only prints its version.
+// Command mudi lists the issues of a management repository and hands the ones
+// the user picks to `claude -p` sessions it runs in the background. Without
+// arguments it opens the screen; `mudi version` prints the version.
 package main
 
 import (
@@ -43,9 +45,20 @@ func runWith(args []string, stdout, stderr io.Writer, newGitHub func() (runner.P
 	if len(args) > 0 && args[0] == sessionCommand {
 		return runSession(args[1:], stderr, newGitHub)
 	}
-	fmt.Fprintln(stderr, "mudi: being rebuilt; only `mudi version` is available for now")
+	if len(args) == 0 {
+		d, err := screenDepsFor()
+		if err != nil {
+			fmt.Fprintf(stderr, "mudi: %s\n", result.Sanitize(err.Error()))
+			return 1
+		}
+		return runScreen(stderr, d)
+	}
+	fmt.Fprintln(stderr, "usage: mudi [version]")
 	return 2
 }
+
+// screenDepsFor is realScreenDeps; a test replaces it.
+var screenDepsFor = realScreenDeps
 
 func version() string {
 	if versionStamp != "" {
