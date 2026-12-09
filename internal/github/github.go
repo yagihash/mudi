@@ -19,9 +19,12 @@ import (
 
 // The list is read in one query and is not paged, so each level is capped.
 // A search that matches more than maxIssues issues shows the first
-// maxIssues; an issue with more than maxSubIssues sub-issues is an error
-// (counts over a cut-off list would be wrong); only the first
-// maxClosingPRs pull requests that would close a sub-issue are looked at.
+// maxIssues. Below that, a list is never cut silently: an issue whose
+// subIssuesSummary.total is not the number of sub-issues read (more than
+// maxSubIssues, or some not visible, which come back null), and a sub-issue
+// whose closing pull requests' totalCount is not the number read (more than
+// maxClosingPRs, or some null), are errors, because counts over a cut-off
+// list would be wrong.
 const (
 	maxIssues     = 100
 	maxSubIssues  = 50
@@ -43,6 +46,7 @@ var issueListQuery = fmt.Sprintf(`query %s($q: String!) {
           nodes {
             number title state
             closedByPullRequestsReferences(first: %d, includeClosedPrs: true) {
+              totalCount
               nodes { url state merged }
             }
           }
@@ -115,7 +119,8 @@ type subNode struct {
 	Title  *string `json:"title"`
 	State  *string `json:"state"`
 	Closes *struct {
-		Nodes []*prNode
+		TotalCount *int `json:"totalCount"`
+		Nodes      []*prNode
 	} `json:"closedByPullRequestsReferences"`
 }
 
@@ -168,6 +173,9 @@ func (n *issueNode) issue() (state.Issue, error) {
 	case n.SubIssues == nil || n.SubIssuesSummary == nil:
 		return state.Issue{}, fmt.Errorf("issue #%d: no sub-issues", num)
 	}
+	if err := checkURL(*n.URL); err != nil {
+		return state.Issue{}, fmt.Errorf("issue #%d: %w", num, err)
+	}
 	if n.SubIssuesSummary.Total > maxSubIssues {
 		return state.Issue{}, fmt.Errorf("issue #%d: %d sub-issues, more than the %d mudi reads", num, n.SubIssuesSummary.Total, maxSubIssues)
 	}
@@ -179,13 +187,16 @@ func (n *issueNode) issue() (state.Issue, error) {
 	}
 	for _, sn := range n.SubIssues.Nodes {
 		if sn == nil {
-			continue
+			continue // not visible; caught by the count check below
 		}
 		sub, err := sn.subIssue()
 		if err != nil {
 			return state.Issue{}, fmt.Errorf("issue #%d: %w", num, err)
 		}
 		is.SubIssues = append(is.SubIssues, sub)
+	}
+	if len(is.SubIssues) != n.SubIssuesSummary.Total {
+		return state.Issue{}, fmt.Errorf("issue #%d: read %d of %d sub-issues (some are not visible)", num, len(is.SubIssues), n.SubIssuesSummary.Total)
 	}
 	return is, nil
 }
@@ -200,8 +211,10 @@ func (n *subNode) subIssue() (state.SubIssue, error) {
 		return state.SubIssue{}, fmt.Errorf("sub-issue #%d: no title", num)
 	case n.State == nil:
 		return state.SubIssue{}, fmt.Errorf("sub-issue #%d: no state", num)
-	case n.Closes == nil:
+	case n.Closes == nil || n.Closes.TotalCount == nil:
 		return state.SubIssue{}, fmt.Errorf("sub-issue #%d: no closing pull requests", num)
+	case *n.Closes.TotalCount > maxClosingPRs:
+		return state.SubIssue{}, fmt.Errorf("sub-issue #%d: %d closing pull requests, more than the %d mudi reads", num, *n.Closes.TotalCount, maxClosingPRs)
 	}
 	sub := state.SubIssue{Number: num, Title: stripControl(*n.Title, false)}
 	switch *n.State {
@@ -211,10 +224,12 @@ func (n *subNode) subIssue() (state.SubIssue, error) {
 	default:
 		return state.SubIssue{}, fmt.Errorf("sub-issue #%d: unknown state %q", num, *n.State)
 	}
+	read := 0
 	for _, pn := range n.Closes.Nodes {
 		if pn == nil {
-			continue
+			continue // not visible; caught by the count check below
 		}
+		read++
 		pr, err := pn.pr()
 		if err != nil {
 			return state.SubIssue{}, fmt.Errorf("sub-issue #%d: %w", num, err)
@@ -225,6 +240,9 @@ func (n *subNode) subIssue() (state.SubIssue, error) {
 			p := pr
 			sub.ClosedBy = &p
 		}
+	}
+	if read != *n.Closes.TotalCount {
+		return state.SubIssue{}, fmt.Errorf("sub-issue #%d: read %d of %d closing pull requests (some are not visible)", num, read, *n.Closes.TotalCount)
 	}
 	return sub, nil
 }
@@ -246,6 +264,9 @@ func (n *prNode) pr() (state.PR, error) {
 	if n.State == nil || n.Merged == nil {
 		return state.PR{}, fmt.Errorf("pull request %s: no state", *n.URL)
 	}
+	if err := checkURL(*n.URL); err != nil {
+		return state.PR{}, fmt.Errorf("pull request: %w", err)
+	}
 	pr := state.PR{URL: *n.URL}
 	switch {
 	case *n.Merged || *n.State == "MERGED":
@@ -258,6 +279,17 @@ func (n *prNode) pr() (state.PR, error) {
 		return state.PR{}, fmt.Errorf("pull request %s: unknown state %q", *n.URL, *n.State)
 	}
 	return pr, nil
+}
+
+// checkURL accepts only a github.com URL without control characters.
+func checkURL(u string) error {
+	if !strings.HasPrefix(u, "https://github.com/") {
+		return fmt.Errorf("url %q is not under https://github.com/", stripControl(u, false))
+	}
+	if strings.ContainsFunc(u, unicode.IsControl) {
+		return fmt.Errorf("url %q has control characters", stripControl(u, false))
+	}
+	return nil
 }
 
 // stripControl removes control characters, which could drive the terminal.

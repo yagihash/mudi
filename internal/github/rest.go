@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/yagihash/mudi/internal/config"
@@ -89,15 +90,17 @@ func (c *Client) AddLabels(ctx context.Context, repo config.Repo, n int, labels 
 	if err := c.post(ctx, path, map[string]any{"labels": labels}, &resp); err != nil {
 		return fmt.Errorf("label issue #%d of %s: %w", n, repo, err)
 	}
-	have := map[string]bool{}
+	// Label names are case-insensitive on GitHub.
+	// Label names are case-insensitive on GitHub.
+	var have []string
 	for _, l := range resp {
 		if l.Name == nil {
 			return fmt.Errorf("label issue #%d of %s: a label in the response has no name", n, repo)
 		}
-		have[*l.Name] = true
+		have = append(have, *l.Name)
 	}
 	for _, l := range labels {
-		if !have[l] {
+		if !slices.ContainsFunc(have, func(h string) bool { return strings.EqualFold(h, l) }) {
 			return fmt.Errorf("label issue #%d of %s: %q is not on the issue after the request", n, repo, l)
 		}
 	}
@@ -106,13 +109,35 @@ func (c *Client) AddLabels(ctx context.Context, repo config.Repo, n int, labels 
 
 type commentNode struct {
 	Body *string `json:"body"`
+	User *struct {
+		Login *string `json:"login"`
+	} `json:"user"`
+}
+
+// login reads the user the token belongs to.
+func (c *Client) login(ctx context.Context) (string, error) {
+	var me struct {
+		Login *string `json:"login"`
+	}
+	if err := c.rest.DoWithContext(ctx, "GET", "user", nil, &me); err != nil {
+		return "", fmt.Errorf("read the user: %w", err)
+	}
+	if me.Login == nil || *me.Login == "" {
+		return "", fmt.Errorf("the user has no login")
+	}
+	return *me.Login, nil
 }
 
 // AddComment writes body as a comment on issue n of repo, with a hidden mark
 // made from key at its end. If a comment with the same mark is already
-// there, nothing is written. It reports whether it wrote one.
+// there, nothing is written. Only a comment by the user running mudi counts:
+// anyone else can write the mark too. It reports whether it wrote one.
 func (c *Client) AddComment(ctx context.Context, repo config.Repo, n int, key, body string) (bool, error) {
 	mark, err := marker(key)
+	if err != nil {
+		return false, fmt.Errorf("comment on issue #%d of %s: %w", n, repo, err)
+	}
+	me, err := c.login(ctx)
 	if err != nil {
 		return false, fmt.Errorf("comment on issue #%d of %s: %w", n, repo, err)
 	}
@@ -127,7 +152,7 @@ func (c *Client) AddComment(ctx context.Context, repo config.Repo, n int, key, b
 			if cn.Body == nil {
 				return fmt.Errorf("a comment has no body")
 			}
-			if strings.Contains(*cn.Body, mark) {
+			if strings.Contains(*cn.Body, mark) && cn.User != nil && cn.User.Login != nil && strings.EqualFold(*cn.User.Login, me) {
 				found = true
 			}
 		}
@@ -154,6 +179,8 @@ type issueRef struct {
 	Number  *int    `json:"number"`
 	HTMLURL *string `json:"html_url"`
 	Body    *string `json:"body"`
+	// ParentURL is set when the issue is already a sub-issue of some issue.
+	ParentURL *string `json:"parent_issue_url"`
 }
 
 // ref checks an issue of a REST response and returns its id and URL. A
@@ -172,9 +199,12 @@ func (n issueRef) ref() (id int64, url string, err error) {
 
 func (n issueRef) hasMark(mark string) bool { return n.Body != nil && strings.Contains(*n.Body, mark) }
 
+func (n issueRef) hasParent() bool { return n.ParentURL != nil && *n.ParentURL != "" }
+
 // findMarked reads the pages of a REST list of issues and returns the first
-// that carries mark.
-func (c *Client) findMarked(ctx context.Context, path, mark string) (*issueRef, error) {
+// that carries mark. With unlinked, an issue that already has a parent is
+// skipped.
+func (c *Client) findMarked(ctx context.Context, path, mark string, unlinked bool) (*issueRef, error) {
 	var found *issueRef
 	err := c.getPages(ctx, path, func(page json.RawMessage) error {
 		var nodes []issueRef
@@ -182,7 +212,7 @@ func (c *Client) findMarked(ctx context.Context, path, mark string) (*issueRef, 
 			return fmt.Errorf("bad issue list: %w", err)
 		}
 		for _, n := range nodes {
-			if found == nil && n.hasMark(mark) {
+			if found == nil && n.hasMark(mark) && !(unlinked && n.hasParent()) {
 				n := n
 				found = &n
 			}
@@ -199,8 +229,10 @@ func (c *Client) findMarked(ctx context.Context, path, mark string) (*issueRef, 
 // to the parent:
 //
 //  1. a sub-issue of parent with the mark is the answer;
-//  2. else an open issue by the token's user with the mark was created but
-//     not linked, so it is linked;
+//  2. else an open issue by the token's user with the mark that is nobody's
+//     sub-issue was created but not linked, so it is linked (one already
+//     linked to another parent is skipped, so the link cannot fail with 422
+//     again and again);
 //  3. else the issue is created, then linked.
 func (c *Client) CreateSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string) (string, error) {
 	issueURL, err := c.createSubIssue(ctx, repo, parent, key, title, body)
@@ -215,7 +247,7 @@ func (c *Client) createSubIssue(ctx context.Context, repo config.Repo, parent in
 	if err != nil {
 		return "", err
 	}
-	subs, err := c.findMarked(ctx, fmt.Sprintf("repos/%s/issues/%d/sub_issues", repo, parent), mark)
+	subs, err := c.findMarked(ctx, fmt.Sprintf("repos/%s/issues/%d/sub_issues", repo, parent), mark, false)
 	if err != nil {
 		return "", fmt.Errorf("read sub-issues: %w", err)
 	}
@@ -223,16 +255,11 @@ func (c *Client) createSubIssue(ctx context.Context, repo config.Repo, parent in
 		_, u, err := subs.ref()
 		return u, err
 	}
-	var me struct {
-		Login *string `json:"login"`
+	me, err := c.login(ctx)
+	if err != nil {
+		return "", err
 	}
-	if err := c.rest.DoWithContext(ctx, "GET", "user", nil, &me); err != nil {
-		return "", fmt.Errorf("read the user: %w", err)
-	}
-	if me.Login == nil || *me.Login == "" {
-		return "", fmt.Errorf("the user has no login")
-	}
-	orphan, err := c.findMarked(ctx, fmt.Sprintf("repos/%s/issues?state=open&creator=%s", repo, url.QueryEscape(*me.Login)), mark)
+	orphan, err := c.findMarked(ctx, fmt.Sprintf("repos/%s/issues?state=open&creator=%s", repo, url.QueryEscape(me)), mark, true)
 	if err != nil {
 		return "", fmt.Errorf("look for an unlinked issue: %w", err)
 	}

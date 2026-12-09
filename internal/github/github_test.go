@@ -34,35 +34,35 @@ func TestListIssues(t *testing.T) {
 		{"empty", nil, []state.Issue{}},
 		{
 			"no sub-issues",
-			[]githubtest.Issue{{Number: 1, Title: "t", Body: "b", URL: "u1"}},
-			[]state.Issue{{Number: 1, Title: "t", Body: "b", URL: "u1"}},
+			[]githubtest.Issue{{Number: 1, Title: "t", Body: "b", URL: "https://github.com/o/r/issues/1"}},
+			[]state.Issue{{Number: 1, Title: "t", Body: "b", URL: "https://github.com/o/r/issues/1"}},
 		},
 		{
 			"partly closed, with closing PRs open, merged and closed",
-			[]githubtest.Issue{{Number: 1, Title: "t", Body: "b", URL: "u1", SubIssues: []githubtest.SubIssue{
-				{Number: 2, Title: "a", State: githubtest.IssueClosed, ClosedBy: []githubtest.PR{{URL: "p2", State: githubtest.PRMerged, Merged: true}}},
-				{Number: 3, Title: "b", State: githubtest.IssueOpen, ClosedBy: []githubtest.PR{{URL: "p3", State: githubtest.PROpen}}},
-				{Number: 4, Title: "c", State: githubtest.IssueOpen, ClosedBy: []githubtest.PR{{URL: "p4", State: githubtest.PRClosed}}},
+			[]githubtest.Issue{{Number: 1, Title: "t", Body: "b", URL: "https://github.com/o/r/issues/1", SubIssues: []githubtest.SubIssue{
+				{Number: 2, Title: "a", State: githubtest.IssueClosed, ClosedBy: []githubtest.PR{{URL: "https://github.com/o/r/pull/2", State: githubtest.PRMerged, Merged: true}}},
+				{Number: 3, Title: "b", State: githubtest.IssueOpen, ClosedBy: []githubtest.PR{{URL: "https://github.com/o/r/pull/3", State: githubtest.PROpen}}},
+				{Number: 4, Title: "c", State: githubtest.IssueOpen, ClosedBy: []githubtest.PR{{URL: "https://github.com/o/r/pull/4", State: githubtest.PRClosed}}},
 				{Number: 5, Title: "d", State: githubtest.IssueOpen},
 			}}},
-			[]state.Issue{{Number: 1, Title: "t", Body: "b", URL: "u1", SubIssues: []state.SubIssue{
-				{Number: 2, Title: "a", Closed: true, ClosedBy: pr("p2", state.PRMerged)},
-				{Number: 3, Title: "b", ClosedBy: pr("p3", state.PROpen)},
-				{Number: 4, Title: "c", ClosedBy: pr("p4", state.PRClosed)},
+			[]state.Issue{{Number: 1, Title: "t", Body: "b", URL: "https://github.com/o/r/issues/1", SubIssues: []state.SubIssue{
+				{Number: 2, Title: "a", Closed: true, ClosedBy: pr("https://github.com/o/r/pull/2", state.PRMerged)},
+				{Number: 3, Title: "b", ClosedBy: pr("https://github.com/o/r/pull/3", state.PROpen)},
+				{Number: 4, Title: "c", ClosedBy: pr("https://github.com/o/r/pull/4", state.PRClosed)},
 				{Number: 5, Title: "d"},
 			}}},
 		},
 		{
 			"merged wins over open and closed",
-			[]githubtest.Issue{{Number: 1, Title: "t", URL: "u", SubIssues: []githubtest.SubIssue{
+			[]githubtest.Issue{{Number: 1, Title: "t", URL: "https://github.com/o/r/issues/1", SubIssues: []githubtest.SubIssue{
 				{Number: 2, Title: "a", State: githubtest.IssueOpen, ClosedBy: []githubtest.PR{
-					{URL: "closed", State: githubtest.PRClosed},
-					{URL: "open", State: githubtest.PROpen},
-					{URL: "merged", State: githubtest.PRMerged, Merged: true},
+					{URL: "https://github.com/o/r/pull/closed", State: githubtest.PRClosed},
+					{URL: "https://github.com/o/r/pull/open", State: githubtest.PROpen},
+					{URL: "https://github.com/o/r/pull/merged", State: githubtest.PRMerged, Merged: true},
 				}},
 			}}},
-			[]state.Issue{{Number: 1, Title: "t", URL: "u", SubIssues: []state.SubIssue{
-				{Number: 2, Title: "a", ClosedBy: pr("merged", state.PRMerged)},
+			[]state.Issue{{Number: 1, Title: "t", URL: "https://github.com/o/r/issues/1", SubIssues: []state.SubIssue{
+				{Number: 2, Title: "a", ClosedBy: pr("https://github.com/o/r/pull/merged", state.PRMerged)},
 			}}},
 		},
 		{
@@ -70,10 +70,10 @@ func TestListIssues(t *testing.T) {
 			// "^[" and "^G"; what it leaves (newline, tab, CR, VT) is removed
 			// here, except newline and tab in the body.
 			"control characters are removed; newline and tab stay in the body",
-			[]githubtest.Issue{{Number: 1, Title: "a\x1b[31mb\nc\rd\ve", Body: "x\x07y\nz\tw\r\v", URL: "u", SubIssues: []githubtest.SubIssue{
+			[]githubtest.Issue{{Number: 1, Title: "a\x1b[31mb\nc\rd\ve", Body: "x\x07y\nz\tw\r\v", URL: "https://github.com/o/r/issues/1", SubIssues: []githubtest.SubIssue{
 				{Number: 2, Title: "s\nt\x1b", State: githubtest.IssueOpen},
 			}}},
-			[]state.Issue{{Number: 1, Title: "a^[[31mbcde", Body: "x^Gy\nz\tw", URL: "u", SubIssues: []state.SubIssue{
+			[]state.Issue{{Number: 1, Title: "a^[[31mbcde", Body: "x^Gy\nz\tw", URL: "https://github.com/o/r/issues/1", SubIssues: []state.SubIssue{
 				{Number: 2, Title: "st^["},
 			}}},
 		},
@@ -100,7 +100,7 @@ func TestListIssues(t *testing.T) {
 
 func TestListIssuesSendsRepoAndQuery(t *testing.T) {
 	fake := githubtest.New(t, "o/r")
-	fake.SetIssues(githubtest.Issue{Number: 1, Title: "t", URL: "u"})
+	fake.SetIssues(githubtest.Issue{Number: 1, Title: "t", URL: "https://github.com/o/r/issues/1"})
 	c := client(t, fake)
 	for range 2 { // reading twice gives the same answer
 		got, err := c.ListIssues(context.Background(), repo, "is:open assignee:@me label:x")
@@ -128,26 +128,44 @@ func TestListIssuesSkipsPullRequests(t *testing.T) {
 	}
 }
 
+func TestListIssuesSearchRecordedForRawResponse(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetRaw(githubtest.OpIssueList, `{"data":{"search":{"nodes":[]}}}`)
+	if _, err := client(t, fake).ListIssues(context.Background(), repo, "is:open"); err != nil {
+		t.Fatal(err)
+	}
+	if ss := fake.Searches(); len(ss) != 1 || ss[0] != "repo:o/r is:open" {
+		t.Errorf("searches = %q", ss)
+	}
+}
+
 func TestListIssuesBrokenResponse(t *testing.T) {
 	const sub = `"subIssuesSummary":{"total":1,"completed":0},"subIssues":{"nodes":[%s]}`
 	issue := func(fields, subs string) string {
 		return `{"data":{"search":{"nodes":[{"__typename":"Issue",` + fields + `,` +
 			strings.Replace(sub, "%s", subs, 1) + `}]}}}`
 	}
-	ok := `"number":7,"title":"t","body":"b","url":"u"`
-	subOK := `"number":8,"title":"s","state":"OPEN","closedByPullRequestsReferences":{"nodes":[%s]}`
+	ok := `"number":7,"title":"t","body":"b","url":"https://github.com/o/r/issues/7"`
+	subOK := `"number":8,"title":"s","state":"OPEN","closedByPullRequestsReferences":{"totalCount":1,"nodes":[%s]}`
 	withPR := func(p string) string { return strings.Replace(subOK, "%s", p, 1) }
 	tests := []struct {
 		name, body, want string
 	}{
-		{"unknown pr state", issue(ok, "{"+withPR(`{"url":"p","state":"DRAFT","merged":false}`)+"}"), `pull request p: unknown state "DRAFT"`},
-		{"pr without state", issue(ok, "{"+withPR(`{"url":"p"}`)+"}"), "pull request p: no state"},
-		{"unknown sub-issue state", issue(ok, `{"number":8,"title":"s","state":"X","closedByPullRequestsReferences":{"nodes":[]}}`), `sub-issue #8: unknown state "X"`},
-		{"issue without title", issue(`"number":7,"body":"b","url":"u"`, ""), "issue #7: no title"},
+		{"unknown pr state", issue(ok, "{"+withPR(`{"url":"https://github.com/o/r/pull/9","state":"DRAFT","merged":false}`)+"}"), `pull request https://github.com/o/r/pull/9: unknown state "DRAFT"`},
+		{"pr without state", issue(ok, "{"+withPR(`{"url":"https://github.com/o/r/pull/9"}`)+"}"), "pull request https://github.com/o/r/pull/9: no state"},
+		{"unknown sub-issue state", issue(ok, `{"number":8,"title":"s","state":"X","closedByPullRequestsReferences":{"totalCount":0,"nodes":[]}}`), `sub-issue #8: unknown state "X"`},
+		{"issue without title", issue(`"number":7,"body":"b","url":"https://github.com/o/r/issues/7"`, ""), "issue #7: no title"},
 		{"issue without url", issue(`"number":7,"title":"t","body":"b"`, ""), "issue #7: no url"},
-		{"issue without number", issue(`"title":"t","body":"b","url":"u"`, ""), "an issue has no number"},
+		{"issue without number", issue(`"title":"t","body":"b","url":"https://github.com/o/r/issues/7"`, ""), "an issue has no number"},
 		{"sub-issue without number", issue(ok, `{"title":"s"}`), "a sub-issue has no number"},
 		{"too many sub-issues", `{"data":{"search":{"nodes":[{"__typename":"Issue",` + ok + `,"subIssuesSummary":{"total":51,"completed":0},"subIssues":{"nodes":[]}}]}}}`, "issue #7: 51 sub-issues"},
+		{"issue url not on github.com", issue(`"number":7,"title":"t","body":"b","url":"https://evil.example/x"`, ""), "is not under https://github.com/"},
+		{"issue url with a control character", issue(`"number":7,"title":"t","body":"b","url":"https://github.com/o/r/issues/7\u000b"`, ""), "has control characters"},
+		{"pr url not on github.com", issue(ok, "{"+withPR(`{"url":"javascript:1","state":"OPEN","merged":false}`)+"}"), "is not under https://github.com/"},
+		{"hidden sub-issue", issue(ok, "null"), "read 0 of 1 sub-issues"},
+		{"more sub-issues than read", `{"data":{"search":{"nodes":[{"__typename":"Issue",` + ok + `,"subIssuesSummary":{"total":2,"completed":0},"subIssues":{"nodes":[{` + strings.Replace(withPR(""), `"totalCount":1`, `"totalCount":0`, 1) + `}]}}]}}}`, "read 1 of 2 sub-issues"},
+		{"more closing PRs than read", issue(ok, "{"+strings.Replace(withPR(`{"url":"https://github.com/o/r/pull/9","state":"OPEN","merged":false}`), `"totalCount":1`, `"totalCount":11`, 1)+"}"), "11 closing pull requests, more than the 10"},
+		{"hidden closing PR", issue(ok, "{"+withPR("null")+"}"), "read 0 of 1 closing pull requests"},
 		{"unknown node type", `{"data":{"search":{"nodes":[{"__typename":"Discussion"}]}}}`, `unexpected type "Discussion"`},
 	}
 	for _, tt := range tests {
