@@ -223,6 +223,9 @@ func TestResumeWithoutSessionIsNotQueued(t *testing.T) {
 	if e.kind(1) != state.KindNotStarted {
 		t.Errorf("kind = %v", e.kind(1))
 	}
+	// Let the running session of issue 2 end, so its runner is not still
+	// writing into the directory when the test's cleanup removes it.
+	e.finish(2)
 }
 
 func TestBeginOnARunningIssueIsNotQueued(t *testing.T) {
