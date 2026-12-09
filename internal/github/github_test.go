@@ -152,6 +152,7 @@ func TestListIssuesBrokenResponse(t *testing.T) {
 		name, body, want string
 	}{
 		{"unknown pr state", issue(ok, "{"+withPR(`{"url":"https://github.com/o/r/pull/9","state":"DRAFT","merged":false}`)+"}"), `pull request https://github.com/o/r/pull/9: unknown state "DRAFT"`},
+		{"pr without state and a control character in the url", issue(ok, "{"+withPR(`{"url":"https://github.com/o/r/pull/9\u000b"}`)+"}"), "has control characters"},
 		{"pr without state", issue(ok, "{"+withPR(`{"url":"https://github.com/o/r/pull/9"}`)+"}"), "pull request https://github.com/o/r/pull/9: no state"},
 		{"unknown sub-issue state", issue(ok, `{"number":8,"title":"s","state":"X","closedByPullRequestsReferences":{"totalCount":0,"nodes":[]}}`), `sub-issue #8: unknown state "X"`},
 		{"issue without title", issue(`"number":7,"body":"b","url":"https://github.com/o/r/issues/7"`, ""), "issue #7: no title"},
@@ -174,7 +175,7 @@ func TestListIssuesBrokenResponse(t *testing.T) {
 			fake.SetRaw(githubtest.OpIssueList, tt.body)
 			_, err := client(t, fake).ListIssues(context.Background(), repo, "")
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("err = %v, want it to contain %q", err, tt.want)
+				t.Errorf("err = %q, want it to contain %q", err, tt.want)
 			}
 		})
 	}

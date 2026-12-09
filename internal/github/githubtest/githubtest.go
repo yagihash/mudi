@@ -23,7 +23,10 @@ import (
 )
 
 // Operation names the fake answers.
-const OpIssueList = "MudiIssueList"
+const (
+	OpIssueList   = "MudiIssueList"
+	OpIssueParent = "MudiIssueParent"
+)
 
 // Pull request states, as GitHub names them.
 const (
@@ -209,6 +212,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case OpIssueList:
 		q, _ := req.Variables["q"].(string)
 		s.writeJSON(w, s.issueList(q))
+	case OpIssueParent:
+		n, _ := req.Variables["number"].(float64)
+		s.writeJSON(w, s.issueParent(int(n)))
 	default:
 		s.fail(w, http.StatusBadRequest, "githubtest: unknown operation %q", m[1])
 	}
@@ -294,6 +300,18 @@ func (s *Server) issueList(q string) any {
 		}
 	}
 	return map[string]any{"search": map[string]any{"issueCount": len(nodes), "nodes": nodes}}
+}
+
+// issueParent answers the parent of issue n: null when it has none. The REST
+// list of the fake does not tell the parent, as the real one does not always.
+func (s *Server) issueParent(n int) any {
+	issue := map[string]any{"parent": nil}
+	for p, kids := range s.links {
+		if slices.Contains(kids, n) {
+			issue["parent"] = map[string]int{"number": p}
+		}
+	}
+	return map[string]any{"repository": map[string]any{"issue": issue}}
 }
 
 func hasToken(q, tok string) bool {
@@ -570,9 +588,7 @@ type issueJSON struct {
 	Title   string `json:"title"`
 	Body    string `json:"body"`
 	State   string `json:"state"`
-	// ParentURL is the parent_issue_url of a linked issue, else absent.
-	ParentURL string `json:"parent_issue_url,omitempty"`
-	User      struct {
+	User    struct {
 		Login string `json:"login"`
 	} `json:"user"`
 }
@@ -580,11 +596,6 @@ type issueJSON struct {
 func (s *Server) issueJSON(host string, c createdIssue) issueJSON {
 	j := issueJSON{ID: issueID(c.Number), Number: c.Number, HTMLURL: s.issueURL(host, c.Number), Title: c.Title, Body: c.Body, State: "open"}
 	j.User.Login = Login
-	for p, kids := range s.links {
-		if slices.Contains(kids, c.Number) {
-			j.ParentURL = s.issueURL(host, p)
-		}
-	}
 	return j
 }
 

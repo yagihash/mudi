@@ -196,7 +196,11 @@ func blockEntry(b content) (Entry, bool) {
 		default:
 			return Entry{}, false
 		}
-		return Entry{Kind: kind, Text: oneLine(text)}, true
+		// A tool_use with no path or command has nothing to show.
+		if text = oneLine(text); text == "" {
+			return Entry{}, false
+		}
+		return Entry{Kind: kind, Text: text}, true
 	}
 	return Entry{}, false
 }
@@ -217,6 +221,10 @@ func resultEntry(res result.Result) Entry {
 			text += ": " + c
 		}
 		return Entry{Kind: Done, Text: oneLine(text)}
+	default:
+		// result.Result is sealed, and ParseStreamLine returns only the types
+		// above. A new type must get its line here; a test that parses it
+		// fails on this panic.
+		panic(fmt.Sprintf("sessionlog: no log line for result type %T", res))
 	}
-	return Entry{Kind: End, Text: "unknown result"}
 }
