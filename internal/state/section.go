@@ -70,6 +70,9 @@ const (
 	// ActionRetry runs a failed session again: resume it when it has a
 	// session id, otherwise start over.
 	ActionRetry
+	// ActionOpenPlan opens the plan screen of a session that stopped with a
+	// plan; the plan is answered there, not on the list.
+	ActionOpenPlan
 )
 
 // EnterAction decides what enter does on an issue.
@@ -80,6 +83,9 @@ func EnterAction(i Issue) Action {
 	case InReview:
 		return ActionRequestFix
 	case InProgress:
+		if PlanActions(i) {
+			return ActionOpenPlan
+		}
 		if i.session().Kind() == KindNeedsInput {
 			return ActionAnswer
 		}

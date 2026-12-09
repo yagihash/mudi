@@ -36,6 +36,18 @@ func (f *fakeActions) Retry(_ context.Context, n int) error {
 	f.calls = append(f.calls, fmt.Sprintf("Retry(%d)", n))
 	return f.err
 }
+func (f *fakeActions) Approve(_ context.Context, n int) error {
+	f.calls = append(f.calls, fmt.Sprintf("Approve(%d)", n))
+	return f.err
+}
+func (f *fakeActions) Reject(_ context.Context, n int) error {
+	f.calls = append(f.calls, fmt.Sprintf("Reject(%d)", n))
+	return f.err
+}
+func (f *fakeActions) RevisePlan(_ context.Context, n int, text string) error {
+	f.calls = append(f.calls, fmt.Sprintf("RevisePlan(%d,%q)", n, text))
+	return f.err
+}
 func (f *fakeActions) Open(url string) error {
 	f.calls = append(f.calls, fmt.Sprintf("Open(%s)", url))
 	return f.err

@@ -13,8 +13,13 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/github/githubtest"
+	"github.com/yagihash/mudi/internal/launch"
+	"github.com/yagihash/mudi/internal/result"
+	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/workspace"
 )
 
 func TestNoArgsOpensTheScreen(t *testing.T) {
@@ -202,5 +207,89 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 	}
 	if n := len(fake.Searches()); n != 2 {
 		t.Errorf("GitHub was searched %d times, want 2 (reads reuse it; the sweep of the Done issue needed one fresh read)", n)
+	}
+}
+
+// planScreen opens the real screen on a fake GitHub with issue 1 of o/r, whose
+// session stopped with a plan, and a fake claude that prints claudeOut. It runs
+// steps on the screen and returns the data dir, the fake GitHub and the calls
+// of claude.
+func planScreen(t *testing.T, claudeOut string, steps func(p *pump, d screenDeps)) (screenDeps, *githubtest.Server, string) {
+	t.Helper()
+	exe := filepath.Join(t.TempDir(), "mudi")
+	if out, err := exec.Command("go", "build", "-o", exe, "github.com/yagihash/mudi/cmd/mudi").CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls")
+	script := "#!/bin/sh\n{ printf 'call'; printf ' %s' \"$@\" | tr '\\n' ' '; echo; } >> '" + calls + "'\ncat '" + filepath.Join(bin, "out") + "'\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "out"), []byte(claudeOut+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GH_HOST", "127.0.0.1:1")
+	t.Setenv("GH_TOKEN", "x")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
+
+	d, fake := fakeDeps(t, "repo = \"o/r\"\nmax_sessions = 2\n")
+	d.Exe = exe
+	wt := workspace.WorktreePath(d.DataDir, config.Repo{Owner: "o", Name: "r"}, 1)
+	if err := os.MkdirAll(session.Dir(wt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := session.NewWritten("s1", session.OutputPath(wt), result.Question{Text: "# Plan\n\n1. change repo a\n2. change repo b", Plan: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(wt, rec); err != nil {
+		t.Fatal(err)
+	}
+	d.Show = func(m tea.Model) error {
+		p := &pump{t: t, m: m, pending: []tea.Cmd{m.Init()}}
+		t.Logf("list:\n%s", p.until("In progress (1)", "needs input", "enter review plan"))
+		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
+		t.Logf("plan screen:\n%s", p.until("Plan", "change repo b", "a approve  x reject  enter request changes  esc back"))
+		steps(p, d)
+		return nil
+	}
+	var errOut bytes.Buffer
+	if code := runScreen(&errOut, d); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	b, _ := os.ReadFile(calls)
+	return d, fake, string(b)
+}
+
+func TestScreenRejectsAPlanEndToEnd(t *testing.T) {
+	d, fake, calls := planScreen(t, `{}`, func(p *pump, d screenDeps) {
+		p.send(tea.KeyPressMsg{Code: 'x', Text: "x"})
+		t.Logf("rejected:\n%s", p.until("Rejected the plan for #1.", "In progress (1)"))
+		p.send(tea.KeyPressMsg{Code: 'r', Text: "r"})
+		t.Logf("reloaded:\n%s", p.until("Done (1)", "Rejected"))
+	})
+	if calls != "" {
+		t.Errorf("claude ran for a reject:\n%s", calls)
+	}
+	if _, err := os.Stat(filepath.Join(d.DataDir, "worktrees", "o", "r", "issue-1")); err == nil {
+		t.Error("the worktree of the rejected issue is still there")
+	}
+	if c, l := fake.Comments(1), fake.Labels(1); len(c) != 0 || len(l) != 0 {
+		t.Errorf("GitHub was written to: comments %q, labels %q", c, l)
+	}
+}
+
+func TestScreenApprovesAPlanEndToEnd(t *testing.T) {
+	_, _, calls := planScreen(t, `{"type":"result","subtype":"success","is_error":false,"session_id":"s1","structured_output":{"status":"done","outcome":"commented"}}`,
+		func(p *pump, d screenDeps) {
+			p.send(tea.KeyPressMsg{Code: 'a', Text: "a"})
+			t.Logf("approved:\n%s", p.until("Approved the plan for #1."))
+			p.send(tea.KeyPressMsg{Code: 'r', Text: "r"})
+			t.Logf("reloaded:\n%s", p.until("Done (1)", "commented"))
+		})
+	if !strings.Contains(calls, "--resume s1 "+launch.ApprovalPrompt) {
+		t.Errorf("claude calls:\n%s", calls)
 	}
 }

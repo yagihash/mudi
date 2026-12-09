@@ -28,6 +28,14 @@ type Actions interface {
 	RequestFix(ctx context.Context, number int, text string) error
 	// Retry runs a failed session again.
 	Retry(ctx context.Context, number int) error
+	// Approve resumes the session of an issue stopped with a plan, with the
+	// plan approved.
+	Approve(ctx context.Context, number int) error
+	// Reject ends the plan of an issue without running claude.
+	Reject(ctx context.Context, number int) error
+	// RevisePlan resumes the session of an issue stopped with a plan, asking
+	// for the plan to change as text says.
+	RevisePlan(ctx context.Context, number int, text string) error
 	// Open shows url in the browser.
 	Open(url string) error
 }
@@ -52,8 +60,11 @@ type input struct {
 }
 
 func (in *input) prompt() string {
-	if in.action == state.ActionAnswer {
+	switch in.action {
+	case state.ActionAnswer:
 		return fmt.Sprintf("Answer #%d: ", in.number)
+	case state.ActionOpenPlan:
+		return fmt.Sprintf("Request changes to the plan for #%d: ", in.number)
 	}
 	return fmt.Sprintf("Request fix for #%d: ", in.number)
 }
@@ -69,6 +80,8 @@ func (m Model) enter() (Model, tea.Cmd) {
 	switch a := state.EnterAction(is); a {
 	case state.ActionAnswer, state.ActionRequestFix:
 		m.input = &input{number: n, action: a}
+	case state.ActionOpenPlan:
+		m.plan = &planView{number: n}
 	case state.ActionStart:
 		return m.act("starting…", func() (string, error) {
 			queued, err := acts.Start(context.Background(), n)
@@ -181,8 +194,7 @@ func (m Model) send() (Model, tea.Cmd) {
 
 // inputLine draws the input on the message line. When the text is wider than
 // the line, its end is shown, where the user types.
-func (m Model) inputLine() string {
-	in := m.input
+func (m Model) inputLine(in *input) string {
 	w := m.rowWidth()
 	prompt := in.prompt()
 	text := string(in.text)

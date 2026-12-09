@@ -49,7 +49,7 @@ func TestSectionAndEnterAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	add("plan", pl, InProgress, ActionAnswer)
+	add("plan", pl, InProgress, ActionOpenPlan)
 	cases = append(cases, c{
 		name:    "ended PRs opened",
 		session: endedSession(t, PRsOpened),

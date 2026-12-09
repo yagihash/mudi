@@ -1,5 +1,5 @@
 // Package actions is the real implementation of what the screen can ask for
-// besides reading: starting a session, answering it, asking for a fix, running
+// besides reading: starting a session, answering it, approving, rejecting or revising its plan, asking for a fix, running
 // a failed one again, and opening an issue in the browser. It only turns each
 // request into a launch.Queue or launch.Retry call.
 package actions
@@ -67,6 +67,23 @@ func (a Actions) Answer(_ context.Context, number int, text string) error {
 // It is the user's words like an answer, so the Session log shows it as one.
 func (a Actions) RequestFix(ctx context.Context, number int, text string) error {
 	return a.Answer(ctx, number, text)
+}
+
+// Approve resumes the plan of number with the fixed approval sentence.
+func (a Actions) Approve(_ context.Context, number int) error {
+	_, err := a.Queue.Approve(number, a.options("", session.ModeAnswer))
+	return err
+}
+
+// Reject ends the plan of number without running claude.
+func (a Actions) Reject(_ context.Context, number int) error {
+	return a.Queue.Reject(number)
+}
+
+// RevisePlan resumes the plan of number, asking for it to change as text says.
+func (a Actions) RevisePlan(_ context.Context, number int, text string) error {
+	_, err := a.Queue.Revise(number, a.options("", session.ModeAnswer), text)
+	return err
 }
 
 // Retry runs the failed session of number again. A session that failed while
