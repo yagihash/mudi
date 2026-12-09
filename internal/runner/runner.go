@@ -89,22 +89,25 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 	if hasPrev && prev.Busy() {
 		return session.Record{}, ErrAlreadyRunning
 	}
-	if hasPrev && prev.State == session.Finished {
-		prev.PID, prev.Error = os.Getpid(), ""
-		if err := session.Save(o.Worktree, prev); err != nil {
+	if hasPrev && prev.State() == session.Finished {
+		owned, err := session.NewFinished(os.Getpid(), prev.SessionID(), prev.OutputFile(), prev.Result())
+		if err != nil {
 			return session.Record{}, err
 		}
-		return o.deliver(ctx, prev)
+		if err := session.Save(o.Worktree, owned); err != nil {
+			return session.Record{}, err
+		}
+		return o.deliver(ctx, owned)
 	}
 	sessionID := ""
 	if o.Resume {
-		if !hasPrev || prev.SessionID == "" {
+		if !hasPrev || prev.SessionID() == "" {
 			return session.Record{}, errors.New("runner: nothing to resume: the worktree has no recorded session id")
 		}
-		sessionID = prev.SessionID
+		sessionID = prev.SessionID()
 	}
 	rec, err := o.runClaude(ctx, o.Prompt, o.Resume, sessionID)
-	if err != nil || rec.State != session.Finished {
+	if err != nil || rec.State() != session.Finished {
 		return rec, err
 	}
 	return o.deliver(ctx, rec)
@@ -123,26 +126,36 @@ const maxSubIssueRounds = 5
 // up. Every write is safe to repeat, so the retry does not double anything.
 func (o Options) deliver(ctx context.Context, rec session.Record) (session.Record, error) {
 	for round := 0; ; round++ {
-		sub, isSub := rec.Result.(result.SubIssues)
+		sub, isSub := rec.Result().(result.SubIssues)
 		if !isSub {
 			break
 		}
 		next, err := o.resumeWithSubIssues(ctx, rec, sub, round)
 		if err != nil {
-			rec.PID, rec.Error = 0, err.Error()
-			return rec, session.Save(o.Worktree, rec)
+			return o.writeFailed(rec, err)
 		}
-		if next.State != session.Finished {
+		if next.State() != session.Finished {
 			return next, nil // claude failed; the record says so
 		}
 		rec = next
 	}
 	if err := o.write(ctx, rec); err != nil {
-		rec.PID, rec.Error = 0, err.Error()
-		return rec, session.Save(o.Worktree, rec)
+		return o.writeFailed(rec, err)
 	}
-	written := session.Record{State: session.Written, SessionID: rec.SessionID, OutputFile: rec.OutputFile, Result: rec.Result}
+	written, err := session.NewWritten(rec.SessionID(), rec.OutputFile(), rec.Result())
+	if err != nil {
+		return session.Record{}, err
+	}
 	return written, session.Save(o.Worktree, written)
+}
+
+// writeFailed records that the result of rec was not written, and why.
+func (o Options) writeFailed(rec session.Record, cause error) (session.Record, error) {
+	failed, err := session.NewWriteFailed(rec.SessionID(), rec.OutputFile(), rec.Result(), cause.Error())
+	if err != nil {
+		return session.Record{}, err
+	}
+	return failed, session.Save(o.Worktree, failed)
 }
 
 // resumeWithSubIssues creates the sub-issues of the result as sub-issues of
@@ -158,14 +171,14 @@ func (o Options) resumeWithSubIssues(ctx context.Context, rec session.Record, su
 	}
 	urls := make([]string, 0, len(sub.Issues))
 	for i, s := range sub.Issues {
-		key := markKey("sub", rec.SessionID, strconv.Itoa(i), s.Title, s.Body)
+		key := markKey("sub", rec.SessionID(), strconv.Itoa(i), s.Title, s.Body)
 		u, err := o.GitHub.CreateSubIssue(ctx, o.Repo, o.Issue, key, s.Title, s.Body)
 		if err != nil {
 			return session.Record{}, err
 		}
 		urls = append(urls, u)
 	}
-	next, err := o.runClaude(ctx, subIssuesPrompt(urls), true, rec.SessionID)
+	next, err := o.runClaude(ctx, subIssuesPrompt(urls), true, rec.SessionID())
 	if err != nil {
 		return session.Record{}, err
 	}
@@ -191,8 +204,8 @@ func subIssuesPrompt(urls []string) string {
 
 // write does the GitHub writes of a result. A question has none.
 func (o Options) write(ctx context.Context, rec session.Record) error {
-	if d, ok := rec.Result.(result.Done); ok {
-		return o.writeDone(ctx, rec.SessionID, d)
+	if d, ok := rec.Result().(result.Done); ok {
+		return o.writeDone(ctx, rec.SessionID(), d)
 	}
 	return nil
 }
@@ -235,12 +248,18 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 		return session.Record{}, fmt.Errorf("runner: %w", err)
 	}
 	outPath := session.OutputPath(o.Worktree)
-	rec := session.Record{State: session.Running, PID: os.Getpid(), SessionID: sessionID, OutputFile: outPath}
+	rec, err := session.NewRunning(os.Getpid(), sessionID, outPath)
+	if err != nil {
+		return session.Record{}, err
+	}
 	if err := session.Save(o.Worktree, rec); err != nil {
 		return session.Record{}, err
 	}
 	fail := func(msg string) (session.Record, error) {
-		failed := session.Record{State: session.Failed, SessionID: rec.SessionID, OutputFile: outPath, Error: msg}
+		failed, err := session.NewFailed(rec.SessionID(), outPath, msg)
+		if err != nil {
+			return session.Record{}, err
+		}
 		return failed, session.Save(o.Worktree, failed)
 	}
 
@@ -282,18 +301,22 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 				SessionID string `json:"session_id"`
 			}
 			if json.Unmarshal(trimmed, &head) == nil {
-				if head.SessionID != "" && head.SessionID != rec.SessionID {
+				if head.SessionID != "" && head.SessionID != rec.SessionID() {
 					if err := checkSessionID(head.SessionID); err != nil {
 						_ = cmd.Process.Kill()
 						_ = cmd.Wait()
 						return fail("claude printed an unusable session_id: " + err.Error())
 					}
-					rec.SessionID = head.SessionID
-					if err := session.Save(o.Worktree, rec); err != nil {
+					next, err := session.NewRunning(os.Getpid(), head.SessionID, outPath)
+					if err == nil {
+						err = session.Save(o.Worktree, next)
+					}
+					if err != nil {
 						_ = cmd.Process.Kill()
 						_ = cmd.Wait()
 						return session.Record{}, err
 					}
+					rec = next
 				}
 				if head.Type == "result" {
 					lastResult = append(lastResult[:0], trimmed...)
@@ -323,10 +346,13 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	if err != nil {
 		return fail(err.Error())
 	}
-	if rec.SessionID == "" {
+	if rec.SessionID() == "" {
 		return fail("claude printed no session_id")
 	}
-	done := session.Record{State: session.Finished, PID: os.Getpid(), SessionID: rec.SessionID, OutputFile: outPath, Result: res}
+	done, err := session.NewFinished(os.Getpid(), rec.SessionID(), outPath, res)
+	if err != nil {
+		return session.Record{}, err
+	}
 	return done, session.Save(o.Worktree, done)
 }
 

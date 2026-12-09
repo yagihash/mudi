@@ -162,11 +162,13 @@ func TestQueuedAreStartedOldestFirstAndQueueingTwiceKeepsTheFirstTime(t *testing
 	e.begin(q, 9, "go", false) // queued first
 	e.begin(q, 7, "go", false)
 	rec, _, _ := session.Load(e.wt(9))
-	first := rec.Queued.At
+	qr0, _ := rec.Queued()
+	first := qr0.At
 	e.begin(q, 9, "other prompt", false) // again: still one entry, same time
 	rec, _, _ = session.Load(e.wt(9))
-	if rec.State != session.Queued || !rec.Queued.At.Equal(first) || rec.Queued.Prompt != "go" {
-		t.Errorf("record after queueing twice = %+v", rec.Queued)
+	qr, _ := rec.Queued()
+	if rec.State() != session.Queued || !qr.At.Equal(first) || qr.Prompt != "go" {
+		t.Errorf("record after queueing twice = %+v", qr)
 	}
 
 	e.finish(5)
@@ -189,7 +191,7 @@ func TestQueuedResumeKeepsTheAnswerAndSessionID(t *testing.T) {
 	e := newQueueEnv(t, done)
 	q := e.queue(1)
 	// Issue 1 asked a question in an earlier session.
-	rec := session.Record{State: session.Finished, SessionID: "sess-1", OutputFile: session.OutputPath(e.wt(1)), Result: mustResult(t, question)}
+	rec := mk(t)(session.NewWriteFailed("sess-1", session.OutputPath(e.wt(1)), mustResult(t, question), "not written"))
 	if err := session.Save(e.wt(1), rec); err != nil {
 		t.Fatal(err)
 	}

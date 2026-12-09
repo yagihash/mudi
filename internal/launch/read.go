@@ -36,7 +36,7 @@ func Read(worktree string) (state.Session, error) {
 	if !ok {
 		return state.NotStarted(), nil
 	}
-	switch rec.State {
+	switch rec.State() {
 	case session.Queued:
 		return state.Queued(), nil
 	case session.Running, session.Finished:
@@ -47,7 +47,7 @@ func Read(worktree string) (state.Session, error) {
 	case session.Failed:
 		return state.Ended(state.Failed)
 	case session.Written:
-		switch r := rec.Result.(type) {
+		switch r := rec.Result().(type) {
 		case result.Question:
 			return state.NeedsInput(r.Text)
 		case result.Done:

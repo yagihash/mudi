@@ -49,10 +49,10 @@ func TestUnusableSessionIDFails(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rec.State != session.Failed || rec.SessionID != "" || rec.Result != nil || !strings.Contains(rec.Error, "session_id") {
+			if rec.State() != session.Failed || rec.SessionID() != "" || rec.Result() != nil || !strings.Contains(rec.Error(), "session_id") {
 				t.Errorf("record = %+v, want failed without a session id", rec)
 			}
-			if loaded, _, _ := session.Load(wt); loaded.SessionID != "" || loaded.State != session.Failed {
+			if loaded, _, _ := session.Load(wt); loaded.SessionID() != "" || loaded.State() != session.Failed {
 				t.Errorf("loaded = %+v", loaded)
 			}
 		})
@@ -71,12 +71,12 @@ func TestStderrIsCleanedInError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(rec.Error, "bad[31mtxt\nline\ttab") {
-		t.Errorf("error = %q", rec.Error)
+	if !strings.Contains(rec.Error(), "bad[31mtxt\nline\ttab") {
+		t.Errorf("error = %q", rec.Error())
 	}
-	for _, r := range rec.Error {
+	for _, r := range rec.Error() {
 		if r != '\n' && r != '\t' && (unicode.IsControl(r) || r == 0x202e) {
-			t.Errorf("error keeps %U: %q", r, rec.Error)
+			t.Errorf("error keeps %U: %q", r, rec.Error())
 		}
 	}
 }
