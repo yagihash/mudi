@@ -1,0 +1,257 @@
+package board_test
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yagihash/mudi/internal/board"
+	"github.com/yagihash/mudi/internal/done"
+	"github.com/yagihash/mudi/internal/github"
+	"github.com/yagihash/mudi/internal/github/githubtest"
+	"github.com/yagihash/mudi/internal/result"
+	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/workspace"
+)
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, errb.String())
+	}
+	return out.String()
+}
+
+func bareRemote(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, src, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(src, "README"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, src, "add", ".")
+	git(t, src, "commit", "-q", "-m", "init")
+	bare := filepath.Join(root, "remote.git")
+	git(t, root, "clone", "-q", "--bare", src, bare)
+	return bare
+}
+
+// worktreeWith makes a real worktree of issue n holding record r.
+func worktreeWith(t *testing.T, data, clone string, n int, r session.Record, err error) string {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, err := workspace.EnsureWorktree(context.Background(), clone, data, repo, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(wt, r); err != nil {
+		t.Fatal(err)
+	}
+	return wt
+}
+
+func registered(t *testing.T, clone, wt string) bool {
+	t.Helper()
+	real, _ := filepath.EvalSymlinks(wt)
+	for _, l := range strings.Split(git(t, clone, "worktree", "list", "--porcelain"), "\n") {
+		p, ok := strings.CutPrefix(l, "worktree ")
+		if !ok {
+			continue
+		}
+		if rp, _ := filepath.EvalSymlinks(p); p == wt || (rp != "" && rp == real) {
+			return true
+		}
+	}
+	return false
+}
+
+func exists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func TestSweep(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	clone, err := workspace.EnsureClone(ctx, data, repo, bareRemote(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prs := result.Done{Outcome: result.PRsOpened}
+
+	type c struct {
+		name   string
+		subs   []githubtest.SubIssue
+		rec    func() (session.Record, error)
+		remove bool
+	}
+	cases := []c{
+		{name: "commented", remove: true, rec: func() (session.Record, error) {
+			return session.NewWritten("sid", "out", result.Done{Outcome: result.Commented})
+		}},
+		{name: "prs closed", remove: true, subs: []githubtest.SubIssue{closedSub(100)}, rec: func() (session.Record, error) {
+			return session.NewWritten("sid", "out", prs)
+		}},
+		{name: "in review", subs: []githubtest.SubIssue{closedSub(100), openSub(101)}, rec: func() (session.Record, error) {
+			return session.NewWritten("sid", "out", prs)
+		}},
+		{name: "needs input", rec: func() (session.Record, error) {
+			return session.NewWritten("sid", "out", result.Question{Text: "which?"})
+		}},
+		{name: "running", rec: func() (session.Record, error) { return session.NewRunning(os.Getpid(), "sid", "out") }},
+		{name: "failed", rec: func() (session.Record, error) { return session.NewFailed("sid", "out", "boom") }},
+	}
+	fake := githubtest.New(t, repo.String())
+	var in []githubtest.Issue
+	wts := map[int]string{}
+	for i, tc := range cases {
+		n := i + 1
+		in = append(in, githubtest.Issue{Number: n, Title: tc.name, URL: "https://github.com/o/r/issues/1", SubIssues: tc.subs})
+		r, err := tc.rec()
+		wts[n] = worktreeWith(t, data, clone, n, r, err)
+	}
+	fake.SetIssues(in...)
+	cl, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := func() []state.Issue {
+		t.Helper()
+		got, err := board.List(ctx, cl, data, repo, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	check := func(label string) {
+		t.Helper()
+		for i, tc := range cases {
+			n := i + 1
+			if has := exists(wts[n]); has == tc.remove {
+				t.Errorf("%s: %s: worktree exists = %v", label, tc.name, has)
+			}
+			if has := registered(t, clone, wts[n]); has == tc.remove {
+				t.Errorf("%s: %s: registered = %v", label, tc.name, has)
+			}
+		}
+	}
+
+	if err := board.Sweep(ctx, data, repo, list()); err != nil {
+		t.Fatal(err)
+	}
+	check("first")
+	after := list()
+	if s := state.SectionOf(after[0]); s != state.Done {
+		t.Errorf("commented: section %v, want Done", s)
+	}
+	if s := state.SectionOf(after[1]); s != state.Done {
+		t.Errorf("prs closed: section %v, want Done", s)
+	}
+	if s := state.SectionOf(after[2]); s != state.InReview {
+		t.Errorf("in review: section %v", s)
+	}
+
+	// Again: the same state.
+	if err := board.Sweep(ctx, data, repo, after); err != nil {
+		t.Fatal(err)
+	}
+	check("second")
+	if s := state.SectionOf(list()[0]); s != state.Done {
+		t.Errorf("section after second sweep = %v", s)
+	}
+}
+
+func TestSweepSettlesAfterCrashBetweenRecordAndRemoval(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	clone, err := workspace.EnsureClone(ctx, data, repo, bareRemote(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := session.NewWritten("sid", "out", result.Done{Outcome: result.Commented})
+	wt := worktreeWith(t, data, clone, 1, r, err)
+	// The record was written, the worktree was not removed yet.
+	rec, _ := done.New("sid", state.Commented, time.Now())
+	if err := done.Save(data, repo, 1, rec); err != nil {
+		t.Fatal(err)
+	}
+	fake := githubtest.New(t, repo.String())
+	fake.SetIssues(githubtest.Issue{Number: 1, Title: "t", URL: "https://github.com/o/r/issues/1"})
+	cl, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := board.List(ctx, cl, data, repo, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := board.Sweep(ctx, data, repo, got); err != nil {
+		t.Fatal(err)
+	}
+	if exists(wt) || registered(t, clone, wt) {
+		t.Fatal("worktree is still there")
+	}
+	if _, ok, err := done.Load(data, repo, 1); err != nil || !ok {
+		t.Fatalf("done record: %v %v", ok, err)
+	}
+	got, _ = board.List(ctx, cl, data, repo, "")
+	if s := state.SectionOf(got[0]); s != state.Done {
+		t.Fatalf("section = %v", s)
+	}
+}
+
+func TestSweepKeepsGoingAfterAFailureAndNamesIt(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	clone, err := workspace.EnsureClone(ctx, data, repo, bareRemote(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := session.NewWritten("sid", "out", result.Done{Outcome: result.Commented})
+	wt1 := worktreeWith(t, data, clone, 1, r, err)
+	r, err = session.NewWritten("sid", "out", result.Done{Outcome: result.Commented})
+	wt2 := worktreeWith(t, data, clone, 2, r, err)
+	// Issue 1 is Done in the list, but its record now says a session runs.
+	is := []state.Issue{{Number: 1}, {Number: 2}}
+	for i := range is {
+		s, _ := state.Ended(state.Commented)
+		is[i].Session = s
+	}
+	rr, err := session.NewRunning(os.Getpid(), "sid", "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(wt1, rr); err != nil {
+		t.Fatal(err)
+	}
+	err = board.Sweep(ctx, data, repo, is)
+	if err == nil || !strings.Contains(err.Error(), "#1") {
+		t.Fatalf("err = %v, want one naming #1", err)
+	}
+	if !exists(wt1) {
+		t.Error("running worktree was removed")
+	}
+	if exists(wt2) {
+		t.Error("the other worktree was not swept")
+	}
+	if _, ok, _ := done.Load(data, repo, 1); ok {
+		t.Error("a Done record was written for a running session")
+	}
+}
