@@ -202,13 +202,28 @@ func subIssuesPrompt(urls []string) string {
 	return sb.String()
 }
 
-// write does the GitHub writes of a result. A question has none.
+// write does the GitHub writes of a result. An ordinary question has none; a
+// plan is written as a comment, so the issue shows what was proposed.
 func (o Options) write(ctx context.Context, rec session.Record) error {
-	if d, ok := rec.Result().(result.Done); ok {
-		return o.writeDone(ctx, rec.SessionID(), d)
+	switch r := rec.Result().(type) {
+	case result.Done:
+		return o.writeDone(ctx, rec.SessionID(), r)
+	case result.Question:
+		if r.Plan {
+			if o.GitHub == nil {
+				return errors.New("no GitHub client")
+			}
+			_, err := o.GitHub.AddComment(ctx, o.Repo, o.Issue, planKey(rec.SessionID(), r.Text), r.Text)
+			return err
+		}
 	}
 	return nil
 }
+
+// planKey is the key of a plan's comment: the same plan of the same session
+// is written once, and another plan of that session is another comment. The
+// user's answer to a plan is not written to GitHub.
+func planKey(sessionID, plan string) string { return markKey("plan", sessionID, plan) }
 
 // writeDone adds the labels claude returned and writes its comment. The
 // comment's mark depends on the session and the text, so doing it again
