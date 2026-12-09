@@ -1,0 +1,119 @@
+package launch
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/yagihash/mudi/internal/session"
+)
+
+// testRoot is the private temp root of this test binary: every worktree a test
+// makes is under it, so every runner a test starts can be found from it.
+var testRoot string
+
+// TestMain puts all temp dirs under one root, and after the tests checks that
+// no runner (or the fake claude it started) is left running under it. A leftover
+// is stopped and fails the run.
+func TestMain(m *testing.M) {
+	root, err := os.MkdirTemp("", "mudi-launch-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if root, err = filepath.EvalSymlinks(root); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	testRoot = root
+	os.Setenv("TMPDIR", root)
+	code := m.Run()
+	if left := append(reapRunners(root), leaked...); len(left) > 0 {
+		fmt.Fprintf(os.Stderr, "launch tests left runners running (process groups %v); stopped them\n", left)
+		code = 1
+	}
+	os.RemoveAll(root)
+	os.Exit(code)
+}
+
+// runnerGroups lists the process groups of the runners recorded under root that
+// are still alive. A runner is a session leader, so its pid is its group id.
+func runnerGroups(root string) []int {
+	var out []int
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() != "session.json" || filepath.Base(filepath.Dir(p)) != ".mudi" {
+			return nil
+		}
+		wt := filepath.Dir(filepath.Dir(p))
+		if rec, ok, _ := session.Load(wt); ok && rec.PID() > 0 && syscall.Kill(-rec.PID(), 0) == nil {
+			out = append(out, rec.PID())
+		}
+		return nil
+	})
+	return out
+}
+
+var (
+	leakMu sync.Mutex
+	leaked []int
+)
+
+// reapRunners stops every runner group under root: SIGTERM, a short wait, then
+// SIGKILL, then waits until they are gone. It returns the groups it had to stop.
+func reapRunners(root string) []int {
+	groups := runnerGroups(root)
+	for _, g := range groups {
+		syscall.Kill(-g, syscall.SIGTERM)
+	}
+	wait := func(d time.Duration) bool {
+		end := time.Now().Add(d)
+		for time.Now().Before(end) {
+			alive := false
+			for _, g := range groups {
+				if syscall.Kill(-g, 0) == nil {
+					alive = true
+				}
+			}
+			if !alive {
+				return true
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return false
+	}
+	if !wait(500 * time.Millisecond) {
+		for _, g := range groups {
+			syscall.Kill(-g, syscall.SIGKILL)
+		}
+		wait(5 * time.Second)
+	}
+	return groups
+}
+
+// stopRunners registers the cleanup that stops the runners a test started, even
+// when it fails or ends early. A runner still alive a moment after the test
+// body ended is a leak: it is stopped, and TestMain fails the run.
+func stopRunners(t *testing.T) {
+	t.Helper()
+	// The test's temp dir is removed by one cleanup, registered by the first
+	// t.TempDir call. Make that call now so this cleanup, registered after it,
+	// runs first: the records that name the runners are still there.
+	t.TempDir()
+	t.Cleanup(func() {
+		end := time.Now().Add(2 * time.Second)
+		for len(runnerGroups(testRoot)) > 0 && time.Now().Before(end) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if g := reapRunners(testRoot); len(g) > 0 {
+			leakMu.Lock()
+			leaked = append(leaked, g...)
+			leakMu.Unlock()
+			t.Errorf("runners left running at the end of the test (process groups %v); stopped them", g)
+		}
+	})
+}
