@@ -1,0 +1,115 @@
+package state
+
+import "testing"
+
+func sessions(t *testing.T, o Outcome) Session {
+	t.Helper()
+	s, err := Ended(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestSectionAndEnterAction(t *testing.T) {
+	ni, err := NeedsInput("which repo?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	subs := map[string][]SubIssue{
+		"none":      nil,
+		"someOpen":  {{Number: 1, Closed: true}, {Number: 2}},
+		"allClosed": {{Number: 1, Closed: true}, {Number: 2, Closed: true}},
+	}
+	type c struct {
+		name    string
+		session Session
+		section map[string]Section // by sub-issue case
+		action  map[string]Action
+	}
+	all := func(s Section, a Action) (map[string]Section, map[string]Action) {
+		return map[string]Section{"none": s, "someOpen": s, "allClosed": s},
+			map[string]Action{"none": a, "someOpen": a, "allClosed": a}
+	}
+	var cases []c
+	add := func(name string, s Session, sec Section, act Action) {
+		a, b := all(sec, act)
+		cases = append(cases, c{name, s, a, b})
+	}
+	add("not started", NotStarted(), NotStartedSection, ActionStart)
+	add("running", Running(), InProgress, ActionNone)
+	add("queued", Queued(), InProgress, ActionNone)
+	add("needs input", ni, InProgress, ActionAnswer)
+	for _, o := range []Outcome{Commented, NeedsHuman, Unclear} {
+		add("ended "+o.String(), sessions(t, o), Done, ActionNone)
+	}
+	cases = append(cases, c{
+		name:    "ended PRs opened",
+		session: sessions(t, PRsOpened),
+		section: map[string]Section{"none": Done, "someOpen": InReview, "allClosed": Done},
+		action:  map[string]Action{"none": ActionNone, "someOpen": ActionRequestFix, "allClosed": ActionNone},
+	})
+
+	for _, tc := range cases {
+		for k, ss := range subs {
+			i := Issue{Number: 1, SubIssues: ss, Session: tc.session}
+			if got := SectionOf(i); got != tc.section[k] {
+				t.Errorf("%s/%s: section = %v, want %v", tc.name, k, got, tc.section[k])
+			}
+			if got := EnterAction(i); got != tc.action[k] {
+				t.Errorf("%s/%s: action = %v, want %v", tc.name, k, got, tc.action[k])
+			}
+		}
+	}
+}
+
+func TestNilSessionIsNotStarted(t *testing.T) {
+	if got := SectionOf(Issue{}); got != NotStartedSection {
+		t.Errorf("section = %v", got)
+	}
+}
+
+func TestConstructorsRejectMissingValues(t *testing.T) {
+	if _, err := NeedsInput(""); err == nil {
+		t.Error("NeedsInput accepted an empty question")
+	}
+	if _, err := Ended(0); err == nil {
+		t.Error("Ended accepted an unknown outcome")
+	}
+}
+
+func TestAccessors(t *testing.T) {
+	ni, _ := NeedsInput("q?")
+	if q, ok := Question(ni); !ok || q != "q?" {
+		t.Errorf("Question = %q, %v", q, ok)
+	}
+	if _, ok := Question(Running()); ok {
+		t.Error("running has a question")
+	}
+	if o, ok := OutcomeOf(sessions(t, Unclear)); !ok || o != Unclear {
+		t.Errorf("OutcomeOf = %v, %v", o, ok)
+	}
+	if _, ok := OutcomeOf(Running()); ok {
+		t.Error("running has an outcome")
+	}
+}
+
+func TestSectionOrderAndCounts(t *testing.T) {
+	want := []string{"In review", "Not started", "In progress", "Done"}
+	for n, s := range Sections {
+		if s.String() != want[n] {
+			t.Errorf("Sections[%d] = %v", n, s)
+		}
+	}
+	i := Issue{SubIssues: []SubIssue{
+		{Closed: true, ClosedBy: &PR{State: PRMerged}},
+		{ClosedBy: &PR{State: PROpen}},
+		{},
+	}}
+	if c, n := i.SubCounts(); c != 1 || n != 3 {
+		t.Errorf("SubCounts = %d/%d", c, n)
+	}
+	if m, n := i.PRCounts(); m != 1 || n != 2 {
+		t.Errorf("PRCounts = %d/%d", m, n)
+	}
+}
