@@ -202,7 +202,7 @@ func TestNonzeroExitMentionsStderr(t *testing.T) {
 func TestRunningRecordBlocksSecondRun(t *testing.T) {
 	wt := worktree(t)
 	argsFile, _ := fakeClaude(t, []string{resultQuestion}, 0)
-	running := session.Record{State: session.Running, SessionID: "sess-1", OutputFile: session.OutputPath(wt)}
+	running := session.Record{State: session.Running, PID: os.Getpid(), SessionID: "sess-1", OutputFile: session.OutputPath(wt)}
 	if err := session.Save(wt, running); err != nil {
 		t.Fatal(err)
 	}

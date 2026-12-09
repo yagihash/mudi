@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/yagihash/mudi/internal/result"
 )
@@ -33,6 +34,9 @@ const (
 // Record is what mudi remembers about the session of one worktree.
 type Record struct {
 	State State
+	// PID is the runner process that owns a Running session; set exactly
+	// when State is Running.
+	PID int
 	// SessionID is claude's session id, used to resume. It may be empty
 	// while Running (claude has not printed one yet) or when Failed.
 	SessionID string
@@ -55,6 +59,7 @@ func OutputPath(worktree string) string { return filepath.Join(Dir(worktree), "o
 
 type stored struct {
 	State      State           `json:"state"`
+	PID        int             `json:"pid,omitempty"`
 	SessionID  string          `json:"session_id,omitempty"`
 	OutputFile string          `json:"output_file"`
 	Result     json.RawMessage `json:"result,omitempty"`
@@ -64,15 +69,15 @@ type stored struct {
 func (r Record) validate() error {
 	switch r.State {
 	case Running:
-		if r.Result != nil || r.Error != "" {
-			return errors.New("session: a running record has no result or error")
+		if r.Result != nil || r.Error != "" || r.PID <= 0 {
+			return errors.New("session: a running record has a pid and no result or error")
 		}
 	case Finished:
-		if r.Result == nil || r.Error != "" || r.SessionID == "" {
+		if r.PID != 0 || r.Result == nil || r.Error != "" || r.SessionID == "" {
 			return errors.New("session: a finished record needs a result and a session id, and no error")
 		}
 	case Failed:
-		if r.Result != nil || r.Error == "" {
+		if r.PID != 0 || r.Result != nil || r.Error == "" {
 			return errors.New("session: a failed record needs an error and no result")
 		}
 	default:
@@ -90,7 +95,7 @@ func Save(worktree string, r Record) error {
 	if err := r.validate(); err != nil {
 		return err
 	}
-	s := stored{State: r.State, SessionID: r.SessionID, OutputFile: r.OutputFile, Error: r.Error}
+	s := stored{State: r.State, PID: r.PID, SessionID: r.SessionID, OutputFile: r.OutputFile, Error: r.Error}
 	if r.Result != nil {
 		b, err := encodeResult(r.Result)
 		if err != nil {
@@ -137,7 +142,7 @@ func Load(worktree string) (r Record, ok bool, err error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return Record{}, false, fmt.Errorf("session: corrupt record %s: %w", Path(worktree), err)
 	}
-	r = Record{State: s.State, SessionID: s.SessionID, OutputFile: s.OutputFile, Error: s.Error}
+	r = Record{State: s.State, PID: s.PID, SessionID: s.SessionID, OutputFile: s.OutputFile, Error: s.Error}
 	if len(s.Result) > 0 {
 		res, err := result.Parse(s.Result)
 		if err != nil {
@@ -192,4 +197,15 @@ func nonNil(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// Alive reports whether a process with this pid exists. A pid that was
+// recycled by an unrelated process counts as alive; the window is small and
+// the cost is a session shown as running until that process ends.
+func Alive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }

@@ -14,8 +14,8 @@ func TestRoundTrip(t *testing.T) {
 	wt := t.TempDir()
 	out := OutputPath(wt)
 	cases := []Record{
-		{State: Running, OutputFile: out},
-		{State: Running, SessionID: "s1", OutputFile: out},
+		{State: Running, PID: 42, OutputFile: out},
+		{State: Running, PID: 42, SessionID: "s1", OutputFile: out},
 		{State: Finished, SessionID: "s1", OutputFile: out, Result: result.Question{Text: "which one?"}},
 		{State: Finished, SessionID: "s1", OutputFile: out, Result: result.SubIssues{Issues: []result.SubIssue{{Title: "a", Body: "b"}}}},
 		{State: Finished, SessionID: "s1", OutputFile: out, Result: result.Done{Outcome: result.PRsOpened, Labels: []string{"x"}, Comment: "hi", PRURLs: []string{"https://example.com/1"}}},
@@ -46,13 +46,15 @@ func TestSaveRejectsImpossibleRecords(t *testing.T) {
 	wt := t.TempDir()
 	out := OutputPath(wt)
 	for name, r := range map[string]Record{
-		"running with result": {State: Running, OutputFile: out, Result: result.Question{Text: "q"}},
+		"running with result": {State: Running, PID: 1, OutputFile: out, Result: result.Question{Text: "q"}},
 		"finished no result":  {State: Finished, SessionID: "s", OutputFile: out},
 		"finished no id":      {State: Finished, OutputFile: out, Result: result.Question{Text: "q"}},
 		"failed no error":     {State: Failed, OutputFile: out},
 		"failed with result":  {State: Failed, OutputFile: out, Error: "e", Result: result.Question{Text: "q"}},
 		"unknown state":       {State: "weird", OutputFile: out},
-		"no output file":      {State: Running},
+		"no output file":      {State: Running, PID: 1},
+		"running no pid":      {State: Running, OutputFile: out},
+		"finished with pid":   {State: Finished, PID: 1, SessionID: "s", OutputFile: out, Result: result.Question{Text: "q"}},
 	} {
 		if err := Save(wt, r); err == nil {
 			t.Errorf("%s: Save succeeded", name)
@@ -66,7 +68,7 @@ func TestSaveRejectsImpossibleRecords(t *testing.T) {
 func TestSaveLeavesNoTempFilesAndReplacesAtomically(t *testing.T) {
 	wt := t.TempDir()
 	for _, id := range []string{"a", "b"} {
-		if err := Save(wt, Record{State: Running, SessionID: id, OutputFile: OutputPath(wt)}); err != nil {
+		if err := Save(wt, Record{State: Running, PID: 42, SessionID: id, OutputFile: OutputPath(wt)}); err != nil {
 			t.Fatal(err)
 		}
 	}

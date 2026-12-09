@@ -43,6 +43,7 @@ func TestSectionAndEnterAction(t *testing.T) {
 	for _, o := range []Outcome{Commented, NeedsHuman, Unclear} {
 		add("ended "+o.String(), sessions(t, o), Done, ActionNone)
 	}
+	add("ended Failed", sessions(t, Failed), InProgress, ActionRetry)
 	cases = append(cases, c{
 		name:    "ended PRs opened",
 		session: sessions(t, PRsOpened),

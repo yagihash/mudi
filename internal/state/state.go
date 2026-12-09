@@ -13,9 +13,12 @@ const (
 	Commented
 	NeedsHuman
 	Unclear
+	// Failed is a session that crashed or whose claude failed. It is not
+	// written to GitHub.
+	Failed
 )
 
-func (o Outcome) valid() bool { return o >= PRsOpened && o <= Unclear }
+func (o Outcome) valid() bool { return o >= PRsOpened && o <= Failed }
 
 func (o Outcome) String() string {
 	switch o {
@@ -27,6 +30,8 @@ func (o Outcome) String() string {
 		return "Needs human"
 	case Unclear:
 		return "Unclear"
+	case Failed:
+		return "Failed"
 	}
 	return fmt.Sprintf("Outcome(%d)", int(o))
 }
