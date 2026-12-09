@@ -49,7 +49,7 @@ func runWith(args []string, stdout, stderr io.Writer, newGitHub func() (runner.P
 	if len(args) == 0 {
 		d, err := screenDepsFor()
 		if err != nil {
-			fmt.Fprintf(stderr, "mudi: %s\n", result.Sanitize(err.Error()))
+			fmt.Fprintf(stderr, "mudi: %s\n", textsafe.Line(err.Error()))
 			return 1
 		}
 		return runScreen(stderr, d)
