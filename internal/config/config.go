@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/BurntSushi/toml"
 )
@@ -32,10 +33,16 @@ func (r Repo) String() string { return r.Owner + "/" + r.Name }
 
 var repoPart = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
+// validRepoPart rejects "." and "..", which the character set allows but
+// which would turn a path built from the repo into a path outside its parent.
+func validRepoPart(s string) bool {
+	return s != "." && s != ".." && repoPart.MatchString(s)
+}
+
 // ParseRepo parses "owner/name".
 func ParseRepo(s string) (Repo, error) {
 	owner, name, ok := strings.Cut(s, "/")
-	if !ok || !repoPart.MatchString(owner) || !repoPart.MatchString(name) {
+	if !ok || !validRepoPart(owner) || !validRepoPart(name) {
 		return Repo{}, fmt.Errorf("%q is not in the form owner/name", s)
 	}
 	return Repo{Owner: owner, Name: name}, nil
@@ -124,6 +131,9 @@ func Parse(data []byte) (Config, error) {
 		c.Repo, c.HasRepo = repo, true
 	}
 	if r.Query != nil {
+		if err := checkText(*r.Query); err != nil {
+			return Config{}, fmt.Errorf("query: %w", err)
+		}
 		c.Query = *r.Query
 	}
 	if r.MaxSessions != nil {
@@ -132,10 +142,34 @@ func Parse(data []byte) (Config, error) {
 		}
 		c.MaxSessions = *r.MaxSessions
 	}
+	if r.Model != nil {
+		if err := checkText(*r.Model); err != nil {
+			return Config{}, fmt.Errorf("model: %w", err)
+		}
+	}
 	if r.Model != nil && *r.Model != "" {
 		c.Model = Model{name: *r.Model, set: true}
 	}
 	return c, nil
+}
+
+// checkText rejects free text that could not be shown safely on a terminal or
+// in a prompt: control characters other than newline and tab, and Unicode
+// bidirectional formatting characters (U+202A–U+202E, U+2066–U+2069), which
+// can make text read differently from how it is stored. It rejects rather
+// than strips, so a stray byte in config.toml is reported instead of
+// silently changing the value.
+func checkText(s string) error {
+	for _, r := range s {
+		if r == '\n' || r == '\t' {
+			continue
+		}
+		if unicode.IsControl(r) || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) ||
+			r == 0x200E || r == 0x200F || r == 0x061C {
+			return fmt.Errorf("contains control or direction-changing character %U", r)
+		}
+	}
+	return nil
 }
 
 // ResolveRepo decides the target repository: the GitHub repository whose
