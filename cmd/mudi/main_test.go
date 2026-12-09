@@ -129,3 +129,41 @@ func TestSessionSubcommandRejectsABadRepo(t *testing.T) {
 		t.Errorf("exit = %d, want 2", code)
 	}
 }
+
+func TestSessionFailureIsPrintedWithoutControlCharacters(t *testing.T) {
+	bin := t.TempDir()
+	// claude fails, and its stderr (which ends up in the record's error)
+	// holds an escape sequence and a direction-changing character.
+	script := "#!/bin/sh\nprintf 'bad\\033[31mred\\342\\200\\256x\\nline2\\n' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	wt := t.TempDir()
+	var out, errOut bytes.Buffer
+	args := []string{"__session", "-worktree", wt, "-repo", "o/r", "-issue", "7", "-prompt", "go", "-system-prompt", "sp"}
+	if code := runWith(args, &out, &errOut, noGitHub); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	got := errOut.String()
+	for _, r := range got {
+		if r != '\n' && r != '\t' && result.IsUnsafeRune(r) {
+			t.Errorf("stderr holds %U: %q", r, got)
+		}
+	}
+	if !strings.Contains(got, "session failed: ") || !strings.Contains(got, "red") {
+		t.Errorf("stderr = %q", got)
+	}
+	// The record keeps the text as claude printed it; only the output is cleaned.
+	if rec, _, _ := session.Load(wt); !strings.Contains(rec.Error(), "bad") {
+		t.Errorf("record error = %q", rec.Error())
+	}
+}
+
+func TestAnswerNeedsResume(t *testing.T) {
+	var out, errOut bytes.Buffer
+	args := []string{"__session", "-worktree", t.TempDir(), "-repo", "o/r", "-issue", "7", "-prompt", "go", "-answer"}
+	if code := runWith(args, &out, &errOut, noGitHub); code != 2 {
+		t.Errorf("exit = %d, want 2", code)
+	}
+}

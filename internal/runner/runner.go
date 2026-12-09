@@ -58,6 +58,9 @@ type Options struct {
 	SystemPrompt string
 	// Resume continues the session in the worktree's record.
 	Resume bool
+	// Answer says Prompt is the user's answer to the session's question, not
+	// an instruction; it is recorded for the Session log. It needs Resume.
+	Answer bool
 	// Model is passed with --model when non-empty.
 	Model string
 }
@@ -84,6 +87,9 @@ func Args(o Options, prompt string, resume bool, sessionID string) []string {
 // A Finished record whose runner is gone is a result that was not written:
 // Run then writes it without running claude, whatever o asks.
 func Run(ctx context.Context, o Options) (session.Record, error) {
+	if o.Answer && !o.Resume {
+		return session.Record{}, errors.New("runner: an answer continues a recorded session")
+	}
 	prev, hasPrev, err := session.Load(o.Worktree)
 	if err != nil {
 		return session.Record{}, err
@@ -108,9 +114,11 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 		}
 		sessionID = prev.SessionID()
 	}
-	answer := ""
-	if o.Resume && !o.isRetriedAnswer(prev, hasPrev) {
-		answer = o.Prompt
+	var answer answerRun
+	if o.Answer {
+		if answer, err = o.answerRun(prev, hasPrev); err != nil {
+			return session.Record{}, err
+		}
 	}
 	rec, err := o.runClaude(ctx, o.Prompt, o.Resume, sessionID, answer)
 	if err != nil || rec.State() != session.Finished {
@@ -119,18 +127,40 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 	return o.deliver(ctx, rec)
 }
 
-// isRetriedAnswer reports whether o.Prompt, the user's answer, is the answer
-// already recorded by a run that did not get to its end: the record says that
-// run failed or stopped midway (a Running record whose runner is gone), and the
-// last recorded answer is this same text. The log then keeps one "you" line. A
-// run that ended with a result is a new round, so the same words are a new
-// answer.
-func (o Options) isRetriedAnswer(prev session.Record, hasPrev bool) bool {
-	if !hasPrev || (prev.State() != session.Failed && prev.State() != session.Running) {
-		return false
-	}
+// answerRun is the user's answer a run is started for: its number in the
+// answers file and its text. The zero value is a run that is not for an
+// answer (an instruction, or the automatic continuation after sub-issues).
+type answerRun struct {
+	seq  int
+	text string
+}
+
+// answerRun numbers o.Prompt, the user's answer. It gets the number of the
+// answer a run that did not get to its end was started for (the record says
+// that run failed or stopped midway: a Running record whose runner is gone)
+// when that answer is recorded with these same words: the log then keeps one
+// "you" line. Otherwise it is the next number, so the same words after a run
+// that ended with a result (a new round), or after a run that died before it
+// recorded its answer, are an answer of their own.
+func (o Options) answerRun(prev session.Record, hasPrev bool) (answerRun, error) {
 	answers, err := session.LoadAnswers(o.Worktree)
-	return err == nil && len(answers) > 0 && answers[len(answers)-1].Text == o.Prompt
+	if err != nil {
+		return answerRun{}, err
+	}
+	next := 1
+	for _, a := range answers {
+		if a.Seq >= next {
+			next = a.Seq + 1
+		}
+	}
+	if hasPrev && prev.AnswerSeq() > 0 {
+		for _, a := range answers {
+			if a.Seq == prev.AnswerSeq() && a.Text == o.Prompt {
+				return answerRun{seq: a.Seq, text: o.Prompt}, nil
+			}
+		}
+	}
+	return answerRun{seq: next, text: o.Prompt}, nil
 }
 
 // maxSubIssueRounds bounds how many times one run creates sub-issues and
@@ -198,7 +228,7 @@ func (o Options) resumeWithSubIssues(ctx context.Context, rec session.Record, su
 		}
 		urls = append(urls, u)
 	}
-	next, err := o.runClaude(ctx, subIssuesPrompt(urls), true, rec.SessionID(), "")
+	next, err := o.runClaude(ctx, subIssuesPrompt(urls), true, rec.SessionID(), answerRun{})
 	if err != nil {
 		return session.Record{}, err
 	}
@@ -278,18 +308,27 @@ func markKey(kind string, parts ...string) string {
 // set, and records the outcome. It returns a Failed record when claude fails,
 // and a Finished record owned by this process when it ends with a result.
 //
-// answer is the user's answer to record for the Session log ("" when prompt is
-// not one, as with the automatic continuation after sub-issues). It is written
-// after the Running record is saved, so a run that died before that leaves no
-// answer and its retry writes it once. A start that is not a resume begins a new
+// answer is the user's answer to record for the Session log (the zero value
+// when prompt is not one, as with the automatic continuation after
+// sub-issues). Its number is saved in the records of this run, and the answer
+// is written after the Running record is saved, so a run that died before that
+// leaves no answer, and a run for an answer already written does not write it
+// again. A start that is not a resume begins a new
 // session, so the answers and times of the old one are dropped with its output.
-func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sessionID, answer string) (session.Record, error) {
+func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sessionID string, answer answerRun) (session.Record, error) {
 	claude, err := exec.LookPath("claude")
 	if err != nil {
 		return session.Record{}, fmt.Errorf("runner: %w", err)
 	}
 	outPath := session.OutputPath(o.Worktree)
-	rec, err := session.NewRunning(os.Getpid(), sessionID, outPath)
+	running := func(id string) (session.Record, error) {
+		r, err := session.NewRunning(os.Getpid(), id, outPath)
+		if err != nil || answer.seq == 0 {
+			return r, err
+		}
+		return r.ForAnswer(answer.seq)
+	}
+	rec, err := running(sessionID)
 	if err != nil {
 		return session.Record{}, err
 	}
@@ -298,6 +337,9 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	}
 	fail := func(msg string) (session.Record, error) {
 		failed, err := session.NewFailed(rec.SessionID(), outPath, msg)
+		if err == nil && answer.seq > 0 {
+			failed, err = failed.ForAnswer(answer.seq)
+		}
 		if err != nil {
 			return session.Record{}, err
 		}
@@ -328,8 +370,8 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	if err != nil {
 		return fail("output file: " + err.Error())
 	}
-	if answer != "" {
-		if err := session.AppendAnswer(o.Worktree, session.Answer{At: time.Now().UTC(), Text: answer}); err != nil {
+	if answer.seq > 0 {
+		if err := session.AppendAnswer(o.Worktree, session.Answer{Seq: answer.seq, At: time.Now().UTC(), Text: answer.text}); err != nil {
 			return fail("record answer: " + err.Error())
 		}
 	}
@@ -372,7 +414,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 						_ = cmd.Wait()
 						return fail("claude printed an unusable session_id: " + err.Error())
 					}
-					next, err := session.NewRunning(os.Getpid(), head.SessionID, outPath)
+					next, err := running(head.SessionID)
 					if err == nil {
 						err = session.Save(o.Worktree, next)
 					}

@@ -13,6 +13,7 @@ import (
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/launch"
+	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/runner"
 )
 
@@ -73,7 +74,12 @@ func runSession(args []string, stderr io.Writer, newGitHub func() (runner.Publis
 	fs.StringVar(&o.SystemPrompt, "system-prompt", "", "text for --append-system-prompt")
 	fs.StringVar(&o.Model, "model", "", "model; omitted when empty")
 	fs.BoolVar(&o.Resume, "resume", false, "continue the recorded session")
+	fs.BoolVar(&o.Answer, "answer", false, "the prompt is the user's answer (with -resume)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		return 2
+	}
+	if o.Answer && !o.Resume {
+		fmt.Fprintf(stderr, "mudi: %s: -answer needs -resume\n", sessionCommand)
 		return 2
 	}
 	if o.Worktree == "" || o.Prompt == "" || repo == "" || o.Issue <= 0 {
@@ -86,19 +92,19 @@ func runSession(args []string, stderr io.Writer, newGitHub func() (runner.Publis
 		return 2
 	}
 	if o.GitHub, err = newGitHub(); err != nil {
-		fmt.Fprintf(stderr, "mudi: %v\n", err)
+		fmt.Fprintf(stderr, "mudi: %s\n", result.Sanitize(err.Error()))
 		return 1
 	}
 	rec, err := runner.Run(context.Background(), o)
 	if err != nil {
-		fmt.Fprintf(stderr, "mudi: %v\n", err)
+		fmt.Fprintf(stderr, "mudi: %s\n", result.Sanitize(err.Error()))
 		if errors.Is(err, runner.ErrAlreadyRunning) {
 			return 3
 		}
 		return 1
 	}
 	if rec.Error() != "" {
-		fmt.Fprintf(stderr, "mudi: session failed: %s\n", rec.Error())
+		fmt.Fprintf(stderr, "mudi: session failed: %s\n", result.Sanitize(rec.Error()))
 		return 1
 	}
 	return 0

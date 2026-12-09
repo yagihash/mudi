@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"sort"
-	"time"
 
 	"github.com/yagihash/mudi/internal/session"
 )
@@ -17,7 +16,7 @@ import (
 // continuation after sub-issues is not an answer and is not recorded), a
 // queued record (wait, at the time it was queued), and a failure (end). The
 // failure is the record's own error, shown once, at the time the record was
-// last written: a failed result line in the output is not shown by FromStream,
+// ended (EndedAt): a failed result line in the output is not shown by FromStream,
 // so the same failure does not appear twice.
 //
 // A missing output file is an empty log. Lines are ordered by time; lines with
@@ -58,18 +57,9 @@ func Load(worktree string) ([]Entry, error) {
 			if rec.State() == session.Finished {
 				text = "Writing the result failed: " + oneLine(msg)
 			}
-			out = append(out, Entry{At: recordTime(worktree), Kind: End, Text: text})
+			out = append(out, Entry{At: rec.EndedAt(), Kind: End, Text: text})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
 	return out, nil
-}
-
-// recordTime is when the session record was last written, which is when a
-// failure was recorded; the zero time when it can not be told.
-func recordTime(worktree string) time.Time {
-	if fi, err := os.Stat(session.Path(worktree)); err == nil {
-		return fi.ModTime().UTC()
-	}
-	return time.Time{}
 }

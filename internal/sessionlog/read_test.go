@@ -87,7 +87,7 @@ func TestRunnerLogShowsAskYouDoneOnceEach(t *testing.T) {
 	}
 
 	// The answer's run fails, then is tried again with the same answer.
-	o.Resume, o.Prompt = true, "the\nmudi repo\x1b"
+	o.Resume, o.Answer, o.Prompt = true, true, "the\nmudi repo\x1b"
 	fakeClaude(t, 1, initLine)
 	if rec, err := runner.Run(context.Background(), o); err != nil || rec.State() != session.Failed {
 		t.Fatalf("want a failed record: %v %v", rec.State(), err)
@@ -120,7 +120,7 @@ func TestRunnerLogShowsAskYouDoneOnceEach(t *testing.T) {
 		}
 	}
 	// A fresh start drops the old answers.
-	o.Resume, o.Prompt = false, "again"
+	o.Resume, o.Answer, o.Prompt = false, false, "again"
 	fakeClaude(t, 0, initLine, askLine)
 	if _, err := runner.Run(context.Background(), o); err != nil {
 		t.Fatal(err)
@@ -179,3 +179,26 @@ func TestQueuedIsWait(t *testing.T) {
 }
 
 func refTime() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) }
+
+func TestEndIsAtTheTimeTheFailureWasRecorded(t *testing.T) {
+	wt := gitDir(t)
+	rec, err := session.NewFailed("", session.OutputPath(wt), "boom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(wt, rec); err != nil {
+		t.Fatal(err)
+	}
+	// Touching the file later (a copy, a backup) does not move the time.
+	later := time.Now().Add(48 * time.Hour)
+	if err := os.Chtimes(session.Path(wt), later, later); err != nil {
+		t.Fatal(err)
+	}
+	got, err := sessionlog.Load(wt)
+	if err != nil || len(got) != 1 || got[0].Kind != sessionlog.End {
+		t.Fatalf("log = %v, %v", got, err)
+	}
+	if !got[0].At.Equal(rec.EndedAt()) {
+		t.Errorf("end at %v, want %v", got[0].At, rec.EndedAt())
+	}
+}

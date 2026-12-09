@@ -455,3 +455,140 @@ func mk(t *testing.T) func(session.Record, error) session.Record {
 		return r
 	}
 }
+
+func TestStartRefusesAQueuedSessionAndFillStartsIt(t *testing.T) {
+	wt := worktree(t)
+	release(t, fakeClaude(t, done))
+	rec := mk(t)(session.NewQueued("", session.OutputPath(wt), session.QueuedRun{At: time.Now(), Prompt: "go", SystemPrompt: "sp"}))
+	if err := session.Save(wt, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := Start(opts(t, wt, false)); !errors.Is(err, ErrQueued) {
+		t.Fatalf("Start over a queued record: err = %v, want ErrQueued", err)
+	}
+	if err := Retry(opts(t, wt, false)); !errors.Is(err, ErrQueued) {
+		t.Fatalf("Retry over a queued record: err = %v, want ErrQueued", err)
+	}
+	if got, _, _ := session.Load(wt); got.State() != session.Queued {
+		t.Errorf("the queued record was changed: %v", got.State())
+	}
+	// The queue itself starts it.
+	if err := start(opts(t, wt, false), true); err != nil {
+		t.Fatalf("the queue's own start: %v", err)
+	}
+	waitRecord(t, wt, session.Written)
+}
+
+// An earlier run left an error in the record. A runner that dies before it
+// touches the record must not be taken for one that recorded its failure.
+func TestRunnerDyingBeforeTheRecordIsAStartFailureNotTheOldError(t *testing.T) {
+	wt := worktree(t)
+	fakeClaude(t, done)
+	if err := session.Save(wt, mk(t)(session.NewFailed("", session.OutputPath(wt), "old failure"))); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(t.TempDir(), "dies")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o := opts(t, wt, false)
+	o.Exe = exe
+	err := Start(o)
+	if err == nil || !strings.Contains(err.Error(), "before recording itself") {
+		t.Fatalf("err = %v, want a start failure", err)
+	}
+	if got, _, _ := session.Load(wt); got.Error() != "old failure" {
+		t.Errorf("record = %+v, want the old one untouched", got)
+	}
+}
+
+// A runner that fails and records the failure is not a start failure, even
+// when the failure reads the same as the one before.
+func TestRunnerRecordingTheSameFailureAgainIsNotAStartFailure(t *testing.T) {
+	wt := worktree(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for range 2 {
+		if err := Start(opts(t, wt, false)); err != nil {
+			t.Fatal(err)
+		}
+		waitKind(t, wt, state.KindEnded)
+	}
+}
+
+func TestRetryInstructionIsNotAnAnswerButAnAnswerIs(t *testing.T) {
+	wt := worktree(t)
+	release(t, fakeClaude(t, done))
+	if err := session.Save(wt, mk(t)(session.NewFailed("sess-1", session.OutputPath(wt), "died after the session id"))); err != nil {
+		t.Fatal(err)
+	}
+	// The first instruction run again: nothing the user said.
+	o := opts(t, wt, false)
+	o.Prompt = "the first instruction"
+	if err := Retry(o); err != nil {
+		t.Fatal(err)
+	}
+	waitRecord(t, wt, session.Written)
+	if as, _ := session.LoadAnswers(wt); len(as) != 0 {
+		t.Fatalf("answers = %v, want none", as)
+	}
+
+	// An answer, run again after it failed: one line.
+	if err := session.Save(wt, mk(t)(session.NewFailed("sess-1", session.OutputPath(wt), "boom"))); err != nil {
+		t.Fatal(err)
+	}
+	o.Prompt, o.Answer = "my answer", true
+	for range 2 {
+		if err := Retry(o); err != nil {
+			t.Fatal(err)
+		}
+		waitRecord(t, wt, session.Written)
+		if err := session.Save(wt, mk(t)(mk(t)(session.NewFailed("sess-1", session.OutputPath(wt), "boom")).ForAnswer(1))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if as, _ := session.LoadAnswers(wt); len(as) != 1 || as[0].Text != "my answer" {
+		t.Errorf("answers = %v, want one", as)
+	}
+
+	// An answer has nothing to continue without a session id.
+	wt2 := worktree(t)
+	o2 := opts(t, wt2, false)
+	o2.Answer = true
+	if err := Retry(o2); err == nil {
+		t.Error("an answer with no recorded session was started")
+	}
+}
+
+// waitRecord polls until the record of the worktree is in state st.
+func waitRecord(t *testing.T, wt string, st session.State) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if rec, ok, err := session.Load(wt); err != nil {
+			t.Fatal(err)
+		} else if ok && rec.State() == st {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("record never reached %s", st)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestReadIssueReadsTheRecordOnce(t *testing.T) {
+	data := t.TempDir()
+	repo := config.Repo{Owner: "o", Name: "r"}
+	wt := workspace.WorktreePath(data, repo, 3)
+	if err := session.Save(wt, mk(t)(session.NewFailed("", session.OutputPath(wt), "boom"))); err != nil {
+		t.Fatal(err)
+	}
+	s, err := ReadIssue(data, repo, 3)
+	if err != nil || s.Kind() != state.KindEnded {
+		t.Fatalf("ReadIssue = %v, %v", s, err)
+	}
+}
