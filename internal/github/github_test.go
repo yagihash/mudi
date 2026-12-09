@@ -16,7 +16,7 @@ var repo = config.Repo{Owner: "o", Name: "r"}
 
 func client(t *testing.T, fake *githubtest.Server) *github.Client {
 	t.Helper()
-	c, err := github.NewClient(github.Options{Host: "github.test", AuthToken: "x", Transport: fake.Transport()})
+	c, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
 	if err != nil {
 		t.Fatal(err)
 	}

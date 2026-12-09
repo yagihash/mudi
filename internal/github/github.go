@@ -1,5 +1,6 @@
 // Package github reads the issue list of the management repository from
-// GitHub's GraphQL API, and turns it into state types. Every value is checked
+// GitHub's GraphQL API, and turns it into state types. It also writes to the
+// repository through REST, in ways that are safe to repeat. Every value is checked
 // here, once; the rest of mudi trusts the types.
 package github
 
@@ -59,9 +60,10 @@ type Options struct {
 	Transport http.RoundTripper
 }
 
-// Client reads from GitHub.
+// Client reads from and writes to GitHub.
 type Client struct {
-	gql *api.GraphQLClient
+	gql  *api.GraphQLClient
+	rest *api.RESTClient
 }
 
 // NewClient makes a Client.
@@ -76,7 +78,15 @@ func NewClient(opts Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{gql: gql}, nil
+	rest, err := api.NewRESTClient(api.ClientOptions{
+		Host:      opts.Host,
+		AuthToken: opts.AuthToken,
+		Transport: opts.Transport,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Client{gql: gql, rest: rest}, nil
 }
 
 type response struct {
