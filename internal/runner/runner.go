@@ -17,7 +17,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/result"
@@ -107,10 +109,33 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 	return o.deliver(ctx, rec)
 }
 
+// maxSubIssueRounds bounds how many times one run creates sub-issues and
+// resumes claude, so a session that keeps proposing them does not go on
+// forever. A retry counts again from zero.
+const maxSubIssueRounds = 5
+
 // deliver writes the result of a Finished record, owned by this process, to
-// GitHub and records that it is written. A write that fails is recorded on the
-// Finished record (no runner, with the reason), which is what a retry picks up.
+// GitHub and records that it is written. When the result is sub_issues, it
+// creates them, resumes the same session with their URLs, and goes on with
+// the result of that, in this same process. A write that fails is recorded on
+// the Finished record (no runner, with the reason), which is what a retry picks
+// up. Every write is safe to repeat, so the retry does not double anything.
 func (o Options) deliver(ctx context.Context, rec session.Record) (session.Record, error) {
+	for round := 0; ; round++ {
+		sub, isSub := rec.Result.(result.SubIssues)
+		if !isSub {
+			break
+		}
+		next, err := o.resumeWithSubIssues(ctx, rec, sub, round)
+		if err != nil {
+			rec.PID, rec.Error = 0, err.Error()
+			return rec, session.Save(o.Worktree, rec)
+		}
+		if next.State != session.Finished {
+			return next, nil // claude failed; the record says so
+		}
+		rec = next
+	}
 	if err := o.write(ctx, rec); err != nil {
 		rec.PID, rec.Error = 0, err.Error()
 		return rec, session.Save(o.Worktree, rec)
@@ -119,13 +144,54 @@ func (o Options) deliver(ctx context.Context, rec session.Record) (session.Recor
 	return written, session.Save(o.Worktree, written)
 }
 
+// resumeWithSubIssues creates the sub-issues of the result as sub-issues of
+// the issue, and resumes the session with their URLs. The key of each is made
+// from the session id, its place and its text, so a repeat finds the one made
+// before.
+func (o Options) resumeWithSubIssues(ctx context.Context, rec session.Record, sub result.SubIssues, round int) (session.Record, error) {
+	if round >= maxSubIssueRounds {
+		return session.Record{}, fmt.Errorf("claude proposed sub-issues %d times in a row", maxSubIssueRounds+1)
+	}
+	if o.GitHub == nil {
+		return session.Record{}, errors.New("no GitHub client")
+	}
+	urls := make([]string, 0, len(sub.Issues))
+	for i, s := range sub.Issues {
+		key := markKey("sub", rec.SessionID, strconv.Itoa(i), s.Title, s.Body)
+		u, err := o.GitHub.CreateSubIssue(ctx, o.Repo, o.Issue, key, s.Title, s.Body)
+		if err != nil {
+			return session.Record{}, err
+		}
+		urls = append(urls, u)
+	}
+	next, err := o.runClaude(ctx, subIssuesPrompt(urls), true, rec.SessionID)
+	if err != nil {
+		return session.Record{}, err
+	}
+	return next, nil
+}
+
+// subIssuesPrompt tells claude where its sub-issues are. The URLs come from
+// GitHub; control characters are dropped so one can not add lines.
+func subIssuesPrompt(urls []string) string {
+	var sb strings.Builder
+	sb.WriteString("The sub-issues you proposed were created, in the order you proposed them:\n")
+	for _, u := range urls {
+		sb.WriteString("- " + strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, u) + "\n")
+	}
+	sb.WriteString("Continue with the issue.")
+	return sb.String()
+}
+
 // write does the GitHub writes of a result. A question has none.
 func (o Options) write(ctx context.Context, rec session.Record) error {
-	switch r := rec.Result.(type) {
-	case result.Done:
-		return o.writeDone(ctx, rec.SessionID, r)
-	case result.SubIssues:
-		return errors.New("sub-issues are not created yet")
+	if d, ok := rec.Result.(result.Done); ok {
+		return o.writeDone(ctx, rec.SessionID, d)
 	}
 	return nil
 }

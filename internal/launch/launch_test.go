@@ -158,7 +158,7 @@ func TestAnswerAndResumeEnds(t *testing.T) {
 	}
 }
 
-func TestSubIssuesNotYetCreatedReadAsFailed(t *testing.T) {
+func TestSubIssuesThatCannotBeCreatedReadAsFailed(t *testing.T) {
 	wt := worktree(t)
 	gate := fakeClaude(t, subs)
 	if err := Start(opts(t, wt, false)); err != nil {

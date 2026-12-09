@@ -193,3 +193,141 @@ func TestFinishedRecordOfALiveRunnerBlocksARun(t *testing.T) {
 		t.Error("claude ran")
 	}
 }
+
+func subsLine(session string, titles ...string) string {
+	var items []string
+	for _, t := range titles {
+		items = append(items, `{"title":"`+t+`","body":"body of `+t+`"}`)
+	}
+	return `{"type":"result","subtype":"success","is_error":false,"session_id":"` + session + `","structured_output":{"status":"sub_issues","sub_issues":[` + strings.Join(items, ",") + `]}}`
+}
+
+func TestSubIssuesAreCreatedThenTheSessionIsResumed(t *testing.T) {
+	wt := worktree(t)
+	dir := fakeClaudeSeq(t,
+		initLine+"\n"+subsLine("sess-1", "first", "second"),
+		doneLine(`"mudi-done"`, "all done"))
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 7})
+	o := Options{Worktree: wt, Prompt: "p", SystemPrompt: "s", Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake)}
+
+	rec, err := Run(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State != session.Written || rec.Error != "" {
+		t.Fatalf("record = %+v", rec)
+	}
+	created := fake.Created()
+	if len(created) != 2 || created[0].Title != "first" || created[1].Title != "second" {
+		t.Fatalf("created = %+v", created)
+	}
+	for _, c := range created {
+		if fake.Parent(c.Number) != 7 {
+			t.Errorf("issue #%d is a sub-issue of #%d, want #7", c.Number, fake.Parent(c.Number))
+		}
+	}
+	args := readArgs(t, filepath.Join(dir, "args-2.txt"))
+	if i := indexOf(args, "--resume"); i < 0 || args[i+1] != "sess-1" {
+		t.Fatalf("second call args = %q, want --resume sess-1", args)
+	}
+	prompt := strings.Join(args[indexOf(args, "--resume")+2:], "\n")
+	for _, c := range created {
+		if !strings.Contains(prompt, "/issues/"+strconv.Itoa(c.Number)) {
+			t.Errorf("prompt %q lacks the url of #%d", prompt, c.Number)
+		}
+	}
+	if got := strings.Join(fake.Labels(7), ","); got != "mudi-done" {
+		t.Errorf("labels = %q", got)
+	}
+	if c := fake.Comments(7); len(c) != 1 {
+		t.Errorf("comments = %q", c)
+	}
+	out, _ := os.ReadFile(session.OutputPath(wt))
+	if got := strings.Count(string(out), `"type":"result"`); got != 2 {
+		t.Errorf("output has %d result lines, want 2", got)
+	}
+}
+
+func TestSubIssueFailureIsRetriedWithoutDoublingAnything(t *testing.T) {
+	wt := worktree(t)
+	dir := fakeClaudeSeq(t,
+		initLine+"\n"+subsLine("sess-1", "first", "second"),
+		doneLine("", "all done"))
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 7})
+	o := Options{Worktree: wt, Prompt: "p", SystemPrompt: "s", Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake)}
+
+	// Linking the first sub-issue fails after it was created.
+	fake.FailNext("POST", "/issues/7/sub_issues", 500)
+	rec, err := Run(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State != session.Finished || rec.Error == "" || rec.PID != 0 {
+		t.Fatalf("record = %+v, want finished with an error", rec)
+	}
+	if claudeCalls(dir) != 1 {
+		t.Fatalf("claude ran %d times", claudeCalls(dir))
+	}
+
+	o.Resume = true
+	rec, err = Run(context.Background(), o)
+	if err != nil || rec.State != session.Written {
+		t.Fatalf("retry: %+v, %v", rec, err)
+	}
+	if claudeCalls(dir) != 2 {
+		t.Errorf("claude ran %d times, want 2 (the resume only)", claudeCalls(dir))
+	}
+	created := fake.Created()
+	if len(created) != 2 {
+		t.Fatalf("%d issues created, want 2", len(created))
+	}
+	for _, c := range created {
+		if fake.Parent(c.Number) != 7 {
+			t.Errorf("issue #%d is not linked to #7", c.Number)
+		}
+	}
+	if c := fake.Comments(7); len(c) != 1 {
+		t.Errorf("comments = %q", c)
+	}
+}
+
+func TestSubIssuesProposedForeverStops(t *testing.T) {
+	wt := worktree(t)
+	var seq []string
+	for range maxSubIssueRounds + 2 {
+		seq = append(seq, subsLine("sess-1", "again"))
+	}
+	dir := fakeClaudeSeq(t, seq...)
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 7})
+	rec, err := Run(context.Background(), Options{Worktree: wt, Prompt: "p", SystemPrompt: "s", Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State != session.Finished || rec.Error == "" {
+		t.Errorf("record = %+v, want a stopped, unwritten result", rec)
+	}
+	if got := claudeCalls(dir); got != maxSubIssueRounds+1 {
+		t.Errorf("claude ran %d times, want %d", got, maxSubIssueRounds+1)
+	}
+	// The same proposal each time is one sub-issue.
+	if n := len(fake.Created()); n != 1 {
+		t.Errorf("%d issues created, want 1", n)
+	}
+}
+
+func TestClaudeFailingAfterSubIssuesIsAFailedRecord(t *testing.T) {
+	wt := worktree(t)
+	fakeClaudeSeq(t, initLine+"\n"+subsLine("sess-1", "first"), initLine) // second call: no result
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 7})
+	rec, err := Run(context.Background(), Options{Worktree: wt, Prompt: "p", SystemPrompt: "s", Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State != session.Failed || rec.SessionID != "sess-1" {
+		t.Errorf("record = %+v, want failed with the session id kept", rec)
+	}
+}
