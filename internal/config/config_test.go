@@ -71,7 +71,9 @@ func TestLoad(t *testing.T) {
 		t.Fatalf("missing file: %+v %v", c, err)
 	}
 	p := filepath.Join(dir, "c.toml")
-	os.WriteFile(p, []byte("max_sessions = 0\n"), 0o600)
+	if err := os.WriteFile(p, []byte("max_sessions = 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), p) {
 		t.Errorf("err = %v", err)
 	}

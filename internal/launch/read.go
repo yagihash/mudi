@@ -3,16 +3,17 @@ package launch
 import (
 	"fmt"
 
+	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
 	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/workspace"
 )
 
-// ReadIssue reads the session state of issue n of owner/repo: issue number →
+// ReadIssue reads the session state of issue n of repo: issue number →
 // worktree → record. An issue without a worktree is NotStarted.
-func ReadIssue(dataDir, owner, repo string, n int) (state.Session, error) {
-	return Read(workspace.WorktreePath(dataDir, owner, repo, n))
+func ReadIssue(dataDir string, repo config.Repo, n int) (state.Session, error) {
+	return Read(workspace.WorktreePath(dataDir, repo, n))
 }
 
 // Read turns the record of a worktree into a state.Session. It is the only
