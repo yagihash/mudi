@@ -3,8 +3,9 @@
 //
 // The record is the only state shared between the runner process and whoever
 // reads it back, so its shape rules out impossible combinations: a running
-// session has no outcome, a queued one has no runner, a finished one has a validated result, and a failed
-// one says why.
+// session has no outcome, a queued one has no runner, a finished one has a validated result that is not
+// yet written to GitHub, a written one has a result that is, and a failed one
+// says why.
 package session
 
 import (
@@ -30,8 +31,15 @@ const (
 	Queued State = "queued"
 	// Running means a runner started claude and has not recorded the end yet.
 	Running State = "running"
-	// Finished means claude ended with a valid final result.
+	// Finished means claude ended with a valid final result that is not yet
+	// written to GitHub. The runner that is writing it has its pid in the
+	// record; a failed write leaves the pid at 0 and says why in Error. Either
+	// way the record is Finished until the write is done, so a retry can write
+	// again without running claude.
 	Finished State = "finished"
+	// Written means the result is written to GitHub (a question has nothing
+	// to write). Nothing is left for the runner to do.
+	Written State = "written"
 	// Failed means the session did not produce a valid final result.
 	Failed State = "failed"
 )
@@ -51,8 +59,8 @@ type QueuedRun struct {
 // Record is what mudi remembers about the session of one worktree.
 type Record struct {
 	State State
-	// PID is the runner process that owns a Running session; set exactly
-	// when State is Running.
+	// PID is the runner process that owns the record: set when State is
+	// Running, and when it is Finished while a runner writes the result.
 	PID int
 	// SessionID is claude's session id, used to resume. It may be empty
 	// while Running (claude has not printed one yet) or when Failed.
@@ -61,9 +69,11 @@ type Record struct {
 	OutputFile string
 	// Queued is set exactly when State is Queued.
 	Queued *QueuedRun
-	// Result is the validated final answer; set exactly when State is Finished.
+	// Result is the validated final answer; set exactly when State is
+	// Finished or Written.
 	Result result.Result
-	// Error says why the session failed; set exactly when State is Failed.
+	// Error says why the session failed (Failed), or why writing the result
+	// failed (Finished with no runner).
 	Error string
 }
 
@@ -109,8 +119,12 @@ func (r Record) validate() error {
 			return errors.New("session: a running record has a pid and no result or error")
 		}
 	case Finished:
-		if r.PID != 0 || r.Result == nil || r.Error != "" || r.SessionID == "" {
-			return errors.New("session: a finished record needs a result and a session id, and no error")
+		if r.Result == nil || r.SessionID == "" || r.PID < 0 || (r.PID > 0 && r.Error != "") {
+			return errors.New("session: a finished record needs a result and a session id, and has an error only when no runner works on it")
+		}
+	case Written:
+		if _, sub := r.Result.(result.SubIssues); r.PID != 0 || r.Result == nil || sub || r.Error != "" || r.SessionID == "" {
+			return errors.New("session: a written record needs a session id and a result other than sub_issues, and no pid or error")
 		}
 	case Failed:
 		if r.PID != 0 || r.Result != nil || r.Error == "" {
@@ -239,6 +253,13 @@ func nonNil(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// Busy reports whether a live runner works on the record: it runs claude, or
+// writes the result of a finished session. It is the one place that tells a
+// record that is being worked on from one whose runner died.
+func (r Record) Busy() bool {
+	return (r.State == Running || r.State == Finished) && Alive(r.PID)
 }
 
 // Alive reports whether a process with this pid exists. A pid that was

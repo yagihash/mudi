@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
@@ -81,8 +82,14 @@ func worktree(t *testing.T) string {
 	return d
 }
 
+// opts sets up a runner that handles issue 7 of o/r. The runner process can
+// not reach the in-process fake GitHub, so it is pointed at a host nothing
+// listens on: a write fails, a session with nothing to write does not mind.
 func opts(t *testing.T, wt string, resume bool) Options {
-	return Options{Options: runner.Options{Worktree: wt, Prompt: "go", SystemPrompt: "sp", Resume: resume}, Exe: mudi(t)}
+	t.Setenv("GH_HOST", "127.0.0.1:1")
+	t.Setenv("GH_TOKEN", "x")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
+	return Options{Options: runner.Options{Worktree: wt, Repo: config.Repo{Owner: "o", Name: "r"}, Issue: 7, Prompt: "go", SystemPrompt: "sp", Resume: resume}, Exe: mudi(t)}
 }
 
 // waitKind polls until the worktree reads back as kind.
@@ -151,7 +158,7 @@ func TestAnswerAndResumeEnds(t *testing.T) {
 	}
 }
 
-func TestSubIssuesReadAsRunning(t *testing.T) {
+func TestSubIssuesThatCannotBeCreatedReadAsFailed(t *testing.T) {
 	wt := worktree(t)
 	gate := fakeClaude(t, subs)
 	if err := Start(opts(t, wt, false)); err != nil {
@@ -161,7 +168,7 @@ func TestSubIssuesReadAsRunning(t *testing.T) {
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		rec, _, _ := session.Load(wt)
-		if rec.State == session.Finished {
+		if rec.State == session.Finished && rec.Error != "" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -169,8 +176,8 @@ func TestSubIssuesReadAsRunning(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if s, err := Read(wt); err != nil || s.Kind() != state.KindRunning {
-		t.Errorf("Read = %v, %v; want running", s, err)
+	if s, err := Read(wt); err != nil || s.Kind() != state.KindEnded {
+		t.Errorf("Read = %v, %v; want ended (failed)", s, err)
 	}
 }
 
@@ -229,7 +236,7 @@ func TestNoRecordAndNoWorktreeAreNotStarted(t *testing.T) {
 		t.Errorf("no worktree: %v, %v", s, err)
 	}
 	wt := workspace.WorktreePath(data, "o", "r", 7)
-	rec := session.Record{State: session.Finished, SessionID: "s", OutputFile: session.OutputPath(wt),
+	rec := session.Record{State: session.Written, SessionID: "s", OutputFile: session.OutputPath(wt),
 		Result: mustResult(t, done)}
 	if err := session.Save(wt, rec); err != nil {
 		t.Fatal(err)
@@ -359,6 +366,67 @@ func TestRetryResumesWhenThereIsASessionAndStartsOverOtherwise(t *testing.T) {
 	if b, _ := os.ReadFile(argsFile); strings.Contains(string(b), "--resume") {
 		t.Errorf("claude args = %q, want a fresh start", b)
 	}
+}
+
+func TestUnwrittenResultOfADeadRunnerReadsAsFailedAndRetryOnlyWrites(t *testing.T) {
+	// claude must not run: it records its arguments if it does.
+	dir := t.TempDir()
+	argsFile := filepath.Join(dir, "args")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + argsFile + "'\nprintf '%s\\n' '" + done + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// A result with nothing to write, whose runner died: retry settles it.
+	wt := worktree(t)
+	rec := session.Record{State: session.Finished, PID: deadPid(t), SessionID: "sess-1", OutputFile: session.OutputPath(wt), Result: mustResult(t, done)}
+	if err := session.Save(wt, rec); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := state.OutcomeOf(waitKind(t, wt, state.KindEnded)); o != state.Failed {
+		t.Fatalf("outcome = %v, want Failed for an unwritten result", o)
+	}
+	if err := Retry(opts(t, wt, false)); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := state.OutcomeOf(waitKind(t, wt, state.KindEnded)); o != state.PRsOpened {
+		t.Errorf("outcome = %v, want the result as written", o)
+	}
+
+	// A result with a comment, and a GitHub that does not answer: retry
+	// leaves it unwritten and says why.
+	wt2 := worktree(t)
+	commented := mustResult(t, strings.Replace(done, `"outcome":"prs_opened"`, `"outcome":"prs_opened","comment":"hi"`, 1))
+	rec = session.Record{State: session.Finished, SessionID: "sess-1", OutputFile: session.OutputPath(wt2), Result: commented, Error: "earlier"}
+	if err := session.Save(wt2, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := Retry(opts(t, wt2, false)); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := state.OutcomeOf(waitKind(t, wt2, state.KindEnded)); o != state.Failed {
+		t.Errorf("outcome = %v", o)
+	}
+	got, _, _ := session.Load(wt2)
+	if got.State != session.Finished || got.Error == "" || got.Error == "earlier" || got.PID != 0 {
+		t.Errorf("record = %+v, want finished with the new reason", got)
+	}
+	if _, err := os.Stat(argsFile); err == nil {
+		t.Error("claude ran")
+	}
+}
+
+func deadPid(t *testing.T) int {
+	t.Helper()
+	p := exec.Command("true")
+	if err := p.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if session.Alive(p.Process.Pid) {
+		t.Skip("pid reused")
+	}
+	return p.Process.Pid
 }
 
 func TestQueuedRecordReadsBackAsQueued(t *testing.T) {

@@ -1,20 +1,27 @@
 // Package runner runs one `claude -p` session in a worktree in the foreground:
-// it keeps claude's stream-json output in a file and records the session id
-// and the final result in the worktree's session record.
+// it keeps claude's stream-json output in a file, records the session id and
+// the final result in the worktree's session record, and then writes the
+// result to the management repository's issue. The writing is done here, in
+// the runner process, so it goes on when mudi's screen is closed.
 package runner
 
 import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
+	"unicode"
 
+	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
 )
@@ -24,8 +31,22 @@ import (
 // is stale and is taken over); no second claude is started.
 var ErrAlreadyRunning = errors.New("runner: a session is already running in this worktree")
 
+// Publisher is what the runner writes to the management repository.
+// *github.Client is the implementation; every write is safe to repeat.
+type Publisher interface {
+	AddLabels(ctx context.Context, repo config.Repo, n int, labels []string) error
+	AddComment(ctx context.Context, repo config.Repo, n int, key, body string) (bool, error)
+	CreateSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string) (string, error)
+}
+
 // Options describes one run.
 type Options struct {
+	// Repo and Issue name the management repository and the issue the
+	// session handles; its result is written there.
+	Repo  config.Repo
+	Issue int
+	// GitHub writes the result. It may be nil when nothing is written.
+	GitHub Publisher
 	// Worktree is the directory claude runs in and whose record is updated.
 	Worktree string
 	// Prompt is the instruction passed to claude.
@@ -40,28 +61,39 @@ type Options struct {
 
 // Args returns the arguments passed to claude. sessionID is only used when
 // resume is set.
-func Args(o Options, sessionID string) []string {
+func Args(o Options, prompt string, resume bool, sessionID string) []string {
 	args := []string{"-p", "--verbose", "--output-format", "stream-json", "--permission-mode", "auto"}
 	if o.Model != "" {
 		args = append(args, "--model", o.Model)
 	}
 	args = append(args, "--json-schema", result.Schema(), "--append-system-prompt", o.SystemPrompt)
-	if o.Resume {
+	if resume {
 		args = append(args, "--resume", sessionID)
 	}
-	return append(args, o.Prompt)
+	return append(args, prompt)
 }
 
-// Run runs claude once and returns the record it left. A claude that fails is
-// not an error here: it is reported as a Failed record. Errors are for what
+// Run runs a session and returns the record it left. A claude that fails is
+// not an error here: it is reported as a Failed record, and a result that
+// could not be written as a Finished record with an Error. Errors are for what
 // stopped the run from being tried or recorded at all.
+//
+// A Finished record whose runner is gone is a result that was not written:
+// Run then writes it without running claude, whatever o asks.
 func Run(ctx context.Context, o Options) (session.Record, error) {
 	prev, hasPrev, err := session.Load(o.Worktree)
 	if err != nil {
 		return session.Record{}, err
 	}
-	if hasPrev && prev.State == session.Running && session.Alive(prev.PID) {
+	if hasPrev && prev.Busy() {
 		return session.Record{}, ErrAlreadyRunning
+	}
+	if hasPrev && prev.State == session.Finished {
+		prev.PID, prev.Error = os.Getpid(), ""
+		if err := session.Save(o.Worktree, prev); err != nil {
+			return session.Record{}, err
+		}
+		return o.deliver(ctx, prev)
 	}
 	sessionID := ""
 	if o.Resume {
@@ -70,11 +102,137 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 		}
 		sessionID = prev.SessionID
 	}
+	rec, err := o.runClaude(ctx, o.Prompt, o.Resume, sessionID)
+	if err != nil || rec.State != session.Finished {
+		return rec, err
+	}
+	return o.deliver(ctx, rec)
+}
+
+// maxSubIssueRounds bounds how many times one run creates sub-issues and
+// resumes claude, so a session that keeps proposing them does not go on
+// forever. A retry counts again from zero.
+const maxSubIssueRounds = 5
+
+// deliver writes the result of a Finished record, owned by this process, to
+// GitHub and records that it is written. When the result is sub_issues, it
+// creates them, resumes the same session with their URLs, and goes on with
+// the result of that, in this same process. A write that fails is recorded on
+// the Finished record (no runner, with the reason), which is what a retry picks
+// up. Every write is safe to repeat, so the retry does not double anything.
+func (o Options) deliver(ctx context.Context, rec session.Record) (session.Record, error) {
+	for round := 0; ; round++ {
+		sub, isSub := rec.Result.(result.SubIssues)
+		if !isSub {
+			break
+		}
+		next, err := o.resumeWithSubIssues(ctx, rec, sub, round)
+		if err != nil {
+			rec.PID, rec.Error = 0, err.Error()
+			return rec, session.Save(o.Worktree, rec)
+		}
+		if next.State != session.Finished {
+			return next, nil // claude failed; the record says so
+		}
+		rec = next
+	}
+	if err := o.write(ctx, rec); err != nil {
+		rec.PID, rec.Error = 0, err.Error()
+		return rec, session.Save(o.Worktree, rec)
+	}
+	written := session.Record{State: session.Written, SessionID: rec.SessionID, OutputFile: rec.OutputFile, Result: rec.Result}
+	return written, session.Save(o.Worktree, written)
+}
+
+// resumeWithSubIssues creates the sub-issues of the result as sub-issues of
+// the issue, and resumes the session with their URLs. The key of each is made
+// from the session id, its place and its text, so a repeat finds the one made
+// before.
+func (o Options) resumeWithSubIssues(ctx context.Context, rec session.Record, sub result.SubIssues, round int) (session.Record, error) {
+	if round >= maxSubIssueRounds {
+		return session.Record{}, fmt.Errorf("claude proposed sub-issues %d times in a row", maxSubIssueRounds+1)
+	}
+	if o.GitHub == nil {
+		return session.Record{}, errors.New("no GitHub client")
+	}
+	urls := make([]string, 0, len(sub.Issues))
+	for i, s := range sub.Issues {
+		key := markKey("sub", rec.SessionID, strconv.Itoa(i), s.Title, s.Body)
+		u, err := o.GitHub.CreateSubIssue(ctx, o.Repo, o.Issue, key, s.Title, s.Body)
+		if err != nil {
+			return session.Record{}, err
+		}
+		urls = append(urls, u)
+	}
+	next, err := o.runClaude(ctx, subIssuesPrompt(urls), true, rec.SessionID)
+	if err != nil {
+		return session.Record{}, err
+	}
+	return next, nil
+}
+
+// subIssuesPrompt tells claude where its sub-issues are. The URLs come from
+// GitHub; control characters are dropped so one can not add lines.
+func subIssuesPrompt(urls []string) string {
+	var sb strings.Builder
+	sb.WriteString("The sub-issues you proposed were created, in the order you proposed them:\n")
+	for _, u := range urls {
+		sb.WriteString("- " + strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, u) + "\n")
+	}
+	sb.WriteString("Continue with the issue.")
+	return sb.String()
+}
+
+// write does the GitHub writes of a result. A question has none.
+func (o Options) write(ctx context.Context, rec session.Record) error {
+	if d, ok := rec.Result.(result.Done); ok {
+		return o.writeDone(ctx, rec.SessionID, d)
+	}
+	return nil
+}
+
+// writeDone adds the labels claude returned and writes its comment. The
+// comment's mark depends on the session and the text, so doing it again
+// writes nothing new, and a later done of the same session (after a rework)
+// with another comment is written.
+func (o Options) writeDone(ctx context.Context, sessionID string, d result.Done) error {
+	if o.GitHub == nil {
+		return errors.New("no GitHub client")
+	}
+	if err := o.GitHub.AddLabels(ctx, o.Repo, o.Issue, d.Labels); err != nil {
+		return err
+	}
+	if strings.TrimSpace(d.Comment) == "" {
+		return nil
+	}
+	_, err := o.GitHub.AddComment(ctx, o.Repo, o.Issue, markKey("done", sessionID, d.Comment), d.Comment)
+	return err
+}
+
+// markKey makes the key of a hidden mark from the session id and the parts of
+// what is written, so the same write has the same key and a different one a
+// different key. It is a hash because the parts are free text.
+func markKey(kind string, parts ...string) string {
+	h := sha256.New()
+	for _, p := range parts {
+		fmt.Fprintf(h, "%d:%s\n", len(p), p)
+	}
+	return kind + ":" + hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// runClaude runs claude once with prompt, resuming sessionID when resume is
+// set, and records the outcome. It returns a Failed record when claude fails,
+// and a Finished record owned by this process when it ends with a result.
+func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sessionID string) (session.Record, error) {
 	claude, err := exec.LookPath("claude")
 	if err != nil {
 		return session.Record{}, fmt.Errorf("runner: %w", err)
 	}
-
 	outPath := session.OutputPath(o.Worktree)
 	rec := session.Record{State: session.Running, PID: os.Getpid(), SessionID: sessionID, OutputFile: outPath}
 	if err := session.Save(o.Worktree, rec); err != nil {
@@ -86,7 +244,7 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 	}
 
 	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
-	if o.Resume {
+	if resume {
 		flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
 	}
 	out, err := os.OpenFile(outPath, flags, 0o644)
@@ -95,7 +253,7 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 	}
 	defer out.Close()
 
-	cmd := exec.CommandContext(ctx, claude, Args(o, sessionID)...)
+	cmd := exec.CommandContext(ctx, claude, Args(o, prompt, resume, sessionID)...)
 	cmd.Dir = o.Worktree
 	stderr := &tail{max: 2048}
 	cmd.Stderr = stderr
@@ -162,7 +320,7 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 	if rec.SessionID == "" {
 		return fail("claude printed no session_id")
 	}
-	done := session.Record{State: session.Finished, SessionID: rec.SessionID, OutputFile: outPath, Result: res}
+	done := session.Record{State: session.Finished, PID: os.Getpid(), SessionID: rec.SessionID, OutputFile: outPath, Result: res}
 	return done, session.Save(o.Worktree, done)
 }
 
