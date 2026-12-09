@@ -1,0 +1,232 @@
+package launch
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yagihash/mudi/internal/runner"
+	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/workspace"
+)
+
+// queueEnv is a data dir plus a fake claude that logs each invocation (its
+// arguments, then its worktree as the last line) and, per issue, waits for a gate file before it
+// prints the result line.
+type queueEnv struct {
+	t     *testing.T
+	data  string
+	dir   string
+	clock time.Time
+}
+
+func newQueueEnv(t *testing.T, line string) *queueEnv {
+	t.Helper()
+	data, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\n" +
+		"{ printf 'arg %s\\n' \"$@\"; printf 'call %s\\n' \"$(basename \"$PWD\")\"; } >> '" + filepath.Join(dir, "calls") + "'\n" +
+		"while [ ! -e '" + dir + "/gate-'\"$(basename \"$PWD\")\" ]; do sleep 0.02; done\n" +
+		"printf '%s\\n' '" + line + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return &queueEnv{t: t, data: data, dir: dir, clock: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)}
+}
+
+func (e *queueEnv) queue(max int) Queue {
+	return Queue{DataDir: e.data, Owner: "o", Repo: "r", Max: max, Exe: mudi(e.t), Now: func() time.Time {
+		e.clock = e.clock.Add(time.Second)
+		return e.clock
+	}}
+}
+
+func (e *queueEnv) begin(q Queue, n int, prompt string, resume bool) bool {
+	e.t.Helper()
+	queued, err := q.Begin(n, Options{Options: runner.Options{Prompt: prompt, SystemPrompt: "sp", Resume: resume}})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return queued
+}
+
+func (e *queueEnv) wt(n int) string { return workspace.WorktreePath(e.data, "o", "r", n) }
+
+func (e *queueEnv) kind(n int) state.Kind {
+	e.t.Helper()
+	s, err := ReadIssue(e.data, "o", "r", n)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return s.Kind()
+}
+
+// finish lets issue n's claude end and waits until it reads as ended.
+func (e *queueEnv) finish(n int) {
+	e.t.Helper()
+	release(e.t, filepath.Join(e.dir, "gate-"+filepath.Base(e.wt(n))))
+	waitKind(e.t, e.wt(n), state.KindEnded)
+}
+
+// calls returns the worktree names claude was started in, in order.
+func (e *queueEnv) calls() []string {
+	var out []string
+	b, _ := os.ReadFile(filepath.Join(e.dir, "calls"))
+	for _, l := range strings.Split(string(b), "\n") {
+		if w, ok := strings.CutPrefix(l, "call "); ok {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// waitCalls waits until claude has been started n times, and returns the
+// worktree names. (Start returns once the runner recorded itself, slightly
+// before it invokes claude.)
+func (e *queueEnv) waitCalls(n int) []string {
+	e.t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for len(e.calls()) < n {
+		if time.Now().After(deadline) {
+			e.t.Fatalf("claude started %v, want %d times", e.calls(), n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return e.calls()
+}
+
+func (e *queueEnv) callLog() string {
+	b, _ := os.ReadFile(filepath.Join(e.dir, "calls"))
+	return string(b)
+}
+
+func equal(a, b []string) bool { return strings.Join(a, ",") == strings.Join(b, ",") }
+
+func TestBeyondTheLimitIsQueuedAndFilledWhenASlotFrees(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(2)
+	for n := 1; n <= 3; n++ {
+		if queued := e.begin(q, n, "go", false); queued != (n == 3) {
+			t.Errorf("issue %d: queued = %v", n, queued)
+		}
+	}
+	if e.kind(1) != state.KindRunning || e.kind(2) != state.KindRunning || e.kind(3) != state.KindQueued {
+		t.Fatalf("kinds = %v %v %v", e.kind(1), e.kind(2), e.kind(3))
+	}
+	if c := e.waitCalls(2); len(c) != 2 {
+		t.Errorf("claude started %v, want 2 times", c)
+	}
+	// Reading the records again (mudi reopened) still says queued.
+	if e.kind(3) != state.KindQueued {
+		t.Errorf("issue 3 not queued after re-read")
+	}
+
+	// No free slot: nothing starts.
+	if started, err := q.Fill(); err != nil || len(started) != 0 {
+		t.Errorf("Fill with no slot = %v, %v", started, err)
+	}
+	e.finish(1)
+	started, err := q.Fill()
+	if err != nil || len(started) != 1 || started[0] != e.wt(3) {
+		t.Fatalf("Fill = %v, %v", started, err)
+	}
+	if e.kind(3) != state.KindRunning && e.kind(3) != state.KindEnded {
+		t.Errorf("issue 3 = %v", e.kind(3))
+	}
+	// A second Fill starts nothing twice.
+	if started, err := q.Fill(); err != nil || len(started) != 0 {
+		t.Errorf("second Fill = %v, %v", started, err)
+	}
+	if c := e.waitCalls(3); len(c) != 3 {
+		t.Errorf("claude started %v, want 3 times", c)
+	}
+}
+
+func TestQueuedAreStartedOldestFirstAndQueueingTwiceKeepsTheFirstTime(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(1)
+	e.begin(q, 5, "go", false)
+	e.begin(q, 9, "go", false) // queued first
+	e.begin(q, 7, "go", false)
+	rec, _, _ := session.Load(e.wt(9))
+	first := rec.Queued.At
+	e.begin(q, 9, "other prompt", false) // again: still one entry, same time
+	rec, _, _ = session.Load(e.wt(9))
+	if rec.State != session.Queued || !rec.Queued.At.Equal(first) || rec.Queued.Prompt != "go" {
+		t.Errorf("record after queueing twice = %+v", rec.Queued)
+	}
+
+	e.finish(5)
+	if started, err := q.Fill(); err != nil || len(started) != 1 || started[0] != e.wt(9) {
+		t.Fatalf("Fill = %v, %v; want issue 9", started, err)
+	}
+	if e.kind(7) != state.KindQueued {
+		t.Errorf("issue 7 = %v, want queued", e.kind(7))
+	}
+	e.finish(9)
+	if started, _ := q.Fill(); len(started) != 1 || started[0] != e.wt(7) {
+		t.Errorf("Fill = %v; want issue 7", started)
+	}
+	if c := e.waitCalls(3); !equal(c, []string{"issue-5", "issue-9", "issue-7"}) {
+		t.Errorf("calls = %v", c)
+	}
+}
+
+func TestQueuedResumeKeepsTheAnswerAndSessionID(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(1)
+	// Issue 1 asked a question in an earlier session.
+	rec := session.Record{State: session.Finished, SessionID: "sess-1", OutputFile: session.OutputPath(e.wt(1)), Result: mustResult(t, question)}
+	if err := session.Save(e.wt(1), rec); err != nil {
+		t.Fatal(err)
+	}
+	e.begin(q, 2, "go", false) // takes the only slot
+	if !e.begin(q, 1, "use option B", true) {
+		t.Fatal("resume was not queued")
+	}
+	if e.kind(1) != state.KindQueued {
+		t.Fatalf("kind = %v", e.kind(1))
+	}
+	e.finish(2)
+	if started, err := q.Fill(); err != nil || len(started) != 1 {
+		t.Fatalf("Fill = %v, %v", started, err)
+	}
+	waitKind(t, e.wt(1), state.KindRunning)
+	e.waitCalls(2)
+	if log := e.callLog(); !strings.Contains(log, "arg --resume\narg sess-1\narg use option B\n") {
+		t.Errorf("claude args = %q, want --resume sess-1 and the answer", log)
+	}
+}
+
+func TestResumeWithoutSessionIsNotQueued(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(1)
+	e.begin(q, 2, "go", false)
+	if _, err := q.Begin(1, Options{Options: runner.Options{Prompt: "a", SystemPrompt: "sp", Resume: true}}); err == nil {
+		t.Error("queued a resume that has nothing to resume")
+	}
+	if e.kind(1) != state.KindNotStarted {
+		t.Errorf("kind = %v", e.kind(1))
+	}
+}
+
+func TestBeginOnARunningIssueIsNotQueued(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(1)
+	e.begin(q, 1, "go", false)
+	e.waitCalls(1)
+	_, err := q.Begin(1, Options{Options: runner.Options{Prompt: "go", SystemPrompt: "sp"}})
+	if err == nil || !strings.Contains(err.Error(), "already running") {
+		t.Errorf("err = %v", err)
+	}
+	if e.kind(1) != state.KindRunning || len(e.calls()) != 1 {
+		t.Errorf("kind = %v, calls = %v", e.kind(1), e.calls())
+	}
+}

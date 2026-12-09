@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -231,5 +232,26 @@ func TestExcludeKeepsExistingContent(t *testing.T) {
 	b, _ := os.ReadFile(file)
 	if string(b) != "custom\nrepos/\n.mudi/\n" {
 		t.Errorf("got %q", b)
+	}
+}
+
+func TestIssueWorktreesListsIssueDirsInNumberOrder(t *testing.T) {
+	data := t.TempDir()
+	if got, err := IssueWorktrees(data, "o", "r"); err != nil || len(got) != 0 {
+		t.Fatalf("none: %v, %v", got, err)
+	}
+	for _, n := range []int{10, 2, 7} {
+		if err := os.MkdirAll(WorktreePath(data, "o", "r", n), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Things that are not issue worktrees are skipped.
+	base := filepath.Dir(WorktreePath(data, "o", "r", 1))
+	_ = os.MkdirAll(filepath.Join(base, "issue-x"), 0o755)
+	_ = os.WriteFile(filepath.Join(base, "issue-3"), nil, 0o644)
+	got, err := IssueWorktrees(data, "o", "r")
+	want := []string{WorktreePath(data, "o", "r", 2), WorktreePath(data, "o", "r", 7), WorktreePath(data, "o", "r", 10)}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, %v; want %v", got, err, want)
 	}
 }

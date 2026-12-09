@@ -1,0 +1,155 @@
+package launch
+
+import (
+	"errors"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/workspace"
+)
+
+// mu serializes counting and starting inside this process. Exclusion between
+// separate mudi processes is not attempted: mudi is a personal tool and one
+// instance is opened at a time, so the limit is only exact for one process.
+var mu sync.Mutex
+
+// Queue starts the sessions of the issues of one management repository,
+// keeping at most Max `claude -p` sessions running at once; the rest wait
+// as queued records and are started oldest first when a slot frees up.
+type Queue struct {
+	DataDir string
+	Owner   string
+	Repo    string
+	// Max is the most sessions running at once (config.MaxSessions).
+	Max int
+	// Exe is the runner program; empty means mudi's own executable (tests
+	// set it).
+	Exe string
+	// Now is the clock; nil means time.Now.
+	Now func() time.Time
+}
+
+func (q Queue) now() time.Time {
+	if q.Now != nil {
+		return q.Now()
+	}
+	return time.Now()
+}
+
+// Begin starts (or resumes, when o.Resume is set; o.Prompt is then the user's
+// answer) the session of issue n. When Max sessions already run it records
+// the request as queued instead and returns queued = true. Queueing an issue
+// that is already queued changes nothing (its time stays the first one), and
+// a session that is already running returns runner.ErrAlreadyRunning.
+// o.Worktree is ignored: it is the issue's worktree.
+func (q Queue) Begin(n int, o Options) (queued bool, err error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	o.Worktree = workspace.WorktreePath(q.DataDir, q.Owner, q.Repo, n)
+	o.Exe = q.Exe
+	prev, hasPrev, err := session.Load(o.Worktree)
+	if err != nil {
+		return false, err
+	}
+	if hasPrev && prev.State == session.Queued {
+		return true, nil
+	}
+	running, err := q.running()
+	if err != nil {
+		return false, err
+	}
+	if running < q.Max || (hasPrev && live(prev)) {
+		// A live session of this issue is not queued: Start reports it.
+		return false, Start(o)
+	}
+	rec := session.Record{
+		State:      session.Queued,
+		OutputFile: session.OutputPath(o.Worktree),
+		Queued: &session.QueuedRun{
+			At: q.now(), Prompt: o.Prompt, SystemPrompt: o.SystemPrompt, Model: o.Model, Resume: o.Resume,
+		},
+	}
+	if hasPrev {
+		rec.SessionID = prev.SessionID
+	}
+	if o.Resume && rec.SessionID == "" {
+		return false, errors.New("launch: nothing to resume: the worktree has no recorded session id")
+	}
+	return true, session.Save(o.Worktree, rec)
+}
+
+// Fill starts queued sessions, oldest first, as many as there are free slots,
+// and returns the issue worktrees it started. A queued session that fails to
+// start stays queued and is tried again by the next call; the others are
+// still started. Calling it again starts nothing twice: a started session is
+// no longer queued.
+func (q Queue) Fill() (started []string, err error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	wts, err := workspace.IssueWorktrees(q.DataDir, q.Owner, q.Repo)
+	if err != nil {
+		return nil, err
+	}
+	running := 0
+	type waiting struct {
+		wt  string
+		rec session.Record
+	}
+	var queue []waiting
+	for _, wt := range wts {
+		rec, ok, err := session.Load(wt)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case !ok:
+		case rec.State == session.Queued:
+			queue = append(queue, waiting{wt, rec})
+		case live(rec):
+			running++
+		}
+	}
+	sort.SliceStable(queue, func(i, j int) bool { return queue[i].rec.Queued.At.Before(queue[j].rec.Queued.At) })
+
+	var errs []error
+	for _, w := range queue {
+		if running >= q.Max {
+			break
+		}
+		r := w.rec.Queued
+		o := Options{Exe: q.Exe}
+		o.Worktree, o.Prompt, o.SystemPrompt, o.Model, o.Resume = w.wt, r.Prompt, r.SystemPrompt, r.Model, r.Resume
+		if err := Start(o); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		running++
+		started = append(started, w.wt)
+	}
+	return started, errors.Join(errs...)
+}
+
+// running counts the live runners of the repository's issues.
+func (q Queue) running() (int, error) {
+	wts, err := workspace.IssueWorktrees(q.DataDir, q.Owner, q.Repo)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, wt := range wts {
+		rec, ok, err := session.Load(wt)
+		if err != nil {
+			return 0, err
+		}
+		if ok && live(rec) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func live(r session.Record) bool { return r.State == session.Running && session.Alive(r.PID) }

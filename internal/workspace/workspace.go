@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -201,4 +202,35 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 		return "", fmt.Errorf("workspace: git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.String(), nil
+}
+
+// IssueWorktrees returns the worktree paths of the issues of owner/repo that
+// have one under dataDir, in issue-number order. Missing directory means none.
+func IssueWorktrees(dataDir, owner, repo string) ([]string, error) {
+	dir := filepath.Dir(WorktreePath(dataDir, owner, repo, 0))
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("workspace: %w", err)
+	}
+	type item struct {
+		n    int
+		path string
+	}
+	var items []item
+	for _, e := range entries {
+		var n int
+		if _, err := fmt.Sscanf(e.Name(), "issue-%d", &n); err != nil || !e.IsDir() || e.Name() != fmt.Sprintf("issue-%d", n) {
+			continue
+		}
+		items = append(items, item{n, filepath.Join(dir, e.Name())})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].n < items[j].n })
+	paths := make([]string, len(items))
+	for i, it := range items {
+		paths[i] = it.path
+	}
+	return paths, nil
 }
