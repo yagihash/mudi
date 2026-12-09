@@ -1,0 +1,48 @@
+{
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["question", "sub_issues", "done"]
+    },
+    "question": {
+      "type": "string",
+      "description": "status=question: the question or plan to show the user."
+    },
+    "sub_issues": {
+      "type": "array",
+      "minItems": 1,
+      "description": "status=sub_issues: the sub-issues to create.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string"},
+          "body": {"type": "string"}
+        },
+        "required": ["title", "body"],
+        "additionalProperties": false
+      }
+    },
+    "outcome": {
+      "type": "string",
+      "enum": ["prs_opened", "commented", "needs_human", "unclear"],
+      "description": "status=done: how the work ended."
+    },
+    "labels": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "status=done: labels to apply to the issue."
+    },
+    "comment": {
+      "type": "string",
+      "description": "status=done: comment to post on the issue; may be empty."
+    },
+    "pr_urls": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "status=done: URLs of the pull requests opened."
+    }
+  },
+  "required": ["status"],
+  "additionalProperties": false
+}
