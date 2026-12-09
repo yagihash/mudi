@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/github"
+	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
 )
@@ -84,7 +87,7 @@ func TestStartRecordsQuestion(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	want := session.Record{State: session.Finished, SessionID: "sess-1", OutputFile: session.OutputPath(wt), Result: result.Question{Text: "which?"}}
+	want := session.Record{State: session.Written, SessionID: "sess-1", OutputFile: session.OutputPath(wt), Result: result.Question{Text: "which?"}}
 	if !reflect.DeepEqual(loaded, want) || !reflect.DeepEqual(rec, want) {
 		t.Errorf("record = %+v / %+v, want %+v", loaded, rec, want)
 	}
@@ -124,7 +127,9 @@ func TestResumeUsesRecordedSessionID(t *testing.T) {
 		t.Fatal(err)
 	}
 	argsFile, _ := fakeClaude(t, []string{initLine, resultDone}, 0)
-	rec, err := Run(context.Background(), Options{Worktree: wt, Prompt: "my answer", SystemPrompt: "s", Resume: true})
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 7})
+	rec, err := Run(context.Background(), Options{Worktree: wt, Prompt: "my answer", SystemPrompt: "s", Resume: true, Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,4 +234,15 @@ func TestMissingClaudeLeavesRecordAlone(t *testing.T) {
 	if _, ok, _ := session.Load(wt); ok {
 		t.Error("a record was written")
 	}
+}
+
+var testRepo = config.Repo{Owner: "o", Name: "r"}
+
+func ghClient(t *testing.T, fake *githubtest.Server) *github.Client {
+	t.Helper()
+	c, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

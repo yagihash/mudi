@@ -10,9 +10,10 @@ import (
 	"os"
 	"runtime/debug"
 
+	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/runner"
-	"github.com/yagihash/mudi/internal/session"
 )
 
 // versionStamp is set at build time by a release (-ldflags "-X main.versionStamp=1.2.3").
@@ -23,6 +24,14 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	return runWith(args, stdout, stderr, func() (runner.Publisher, error) {
+		return github.NewClient(github.Options{})
+	})
+}
+
+// runWith is run with the way to reach GitHub given, so a test can point the
+// runner at a fake.
+func runWith(args []string, stdout, stderr io.Writer, newGitHub func() (runner.Publisher, error)) int {
 	if len(args) == 1 {
 		switch args[0] {
 		case "version", "-version", "--version":
@@ -31,7 +40,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(args) > 0 && args[0] == sessionCommand {
-		return runSession(args[1:], stderr)
+		return runSession(args[1:], stderr, newGitHub)
 	}
 	fmt.Fprintln(stderr, "mudi: being rebuilt; only `mudi version` is available for now")
 	return 2
@@ -52,11 +61,14 @@ func version() string {
 // typed and is left out of the usage.
 const sessionCommand = launch.SessionCommand
 
-func runSession(args []string, stderr io.Writer) int {
+func runSession(args []string, stderr io.Writer, newGitHub func() (runner.Publisher, error)) int {
 	fs := flag.NewFlagSet(sessionCommand, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var o runner.Options
 	fs.StringVar(&o.Worktree, "worktree", "", "worktree to run in")
+	var repo string
+	fs.StringVar(&repo, "repo", "", "management repository, owner/name")
+	fs.IntVar(&o.Issue, "issue", 0, "issue number in the management repository")
 	fs.StringVar(&o.Prompt, "prompt", "", "instruction for claude")
 	fs.StringVar(&o.SystemPrompt, "system-prompt", "", "text for --append-system-prompt")
 	fs.StringVar(&o.Model, "model", "", "model; omitted when empty")
@@ -64,9 +76,18 @@ func runSession(args []string, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return 2
 	}
-	if o.Worktree == "" || o.Prompt == "" {
-		fmt.Fprintf(stderr, "mudi: %s needs -worktree and -prompt\n", sessionCommand)
+	if o.Worktree == "" || o.Prompt == "" || repo == "" || o.Issue <= 0 {
+		fmt.Fprintf(stderr, "mudi: %s needs -worktree, -prompt, -repo and -issue\n", sessionCommand)
 		return 2
+	}
+	var err error
+	if o.Repo, err = config.ParseRepo(repo); err != nil {
+		fmt.Fprintf(stderr, "mudi: %v\n", err)
+		return 2
+	}
+	if o.GitHub, err = newGitHub(); err != nil {
+		fmt.Fprintf(stderr, "mudi: %v\n", err)
+		return 1
 	}
 	rec, err := runner.Run(context.Background(), o)
 	if err != nil {
@@ -76,7 +97,7 @@ func runSession(args []string, stderr io.Writer) int {
 		}
 		return 1
 	}
-	if rec.State == session.Failed {
+	if rec.Error != "" {
 		fmt.Fprintf(stderr, "mudi: session failed: %s\n", rec.Error)
 		return 1
 	}
