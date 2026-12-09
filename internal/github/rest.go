@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -45,7 +46,11 @@ func (c *Client) post(ctx context.Context, path string, in, out any) error {
 // getPages reads every page of a REST list and calls each with the raw JSON
 // array of a page.
 func (c *Client) getPages(ctx context.Context, path string, each func(page json.RawMessage) error) error {
-	next := fmt.Sprintf("%s?per_page=%d", path, perPage)
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	next := fmt.Sprintf("%s%sper_page=%d", path, sep, perPage)
 	for i := 0; next != ""; i++ {
 		if i >= maxPages {
 			return fmt.Errorf("more than %d pages", maxPages)
@@ -142,4 +147,109 @@ func (c *Client) AddComment(ctx context.Context, repo config.Repo, n int, key, b
 		return false, fmt.Errorf("comment on issue #%d of %s: the response has no body", n, repo)
 	}
 	return true, nil
+}
+
+type issueRef struct {
+	ID      *int64  `json:"id"`
+	Number  *int    `json:"number"`
+	HTMLURL *string `json:"html_url"`
+	Body    *string `json:"body"`
+}
+
+// ref checks an issue of a REST response and returns its id and URL. A
+// missing body is allowed: GitHub sends null for an empty one.
+func (n issueRef) ref() (id int64, url string, err error) {
+	switch {
+	case n.ID == nil || *n.ID <= 0:
+		return 0, "", fmt.Errorf("an issue has no id")
+	case n.Number == nil || *n.Number <= 0:
+		return 0, "", fmt.Errorf("an issue has no number")
+	case n.HTMLURL == nil || *n.HTMLURL == "":
+		return 0, "", fmt.Errorf("issue #%d has no url", *n.Number)
+	}
+	return *n.ID, *n.HTMLURL, nil
+}
+
+func (n issueRef) hasMark(mark string) bool { return n.Body != nil && strings.Contains(*n.Body, mark) }
+
+// findMarked reads the pages of a REST list of issues and returns the first
+// that carries mark.
+func (c *Client) findMarked(ctx context.Context, path, mark string) (*issueRef, error) {
+	var found *issueRef
+	err := c.getPages(ctx, path, func(page json.RawMessage) error {
+		var nodes []issueRef
+		if err := json.Unmarshal(page, &nodes); err != nil {
+			return fmt.Errorf("bad issue list: %w", err)
+		}
+		for _, n := range nodes {
+			if found == nil && n.hasMark(mark) {
+				n := n
+				found = &n
+			}
+		}
+		return nil
+	})
+	return found, err
+}
+
+// CreateSubIssue makes sure that issue parent of repo has a sub-issue with
+// the hidden mark made from key, and returns its URL. The mark is put at the
+// end of body. The issue is made only when none carries the mark, so a
+// repeat, even after a failure between the steps, ends with one issue linked
+// to the parent:
+//
+//  1. a sub-issue of parent with the mark is the answer;
+//  2. else an open issue by the token's user with the mark was created but
+//     not linked, so it is linked;
+//  3. else the issue is created, then linked.
+func (c *Client) CreateSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string) (string, error) {
+	issueURL, err := c.createSubIssue(ctx, repo, parent, key, title, body)
+	if err != nil {
+		return "", fmt.Errorf("sub-issue of issue #%d of %s: %w", parent, repo, err)
+	}
+	return issueURL, nil
+}
+
+func (c *Client) createSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string) (string, error) {
+	mark, err := marker(key)
+	if err != nil {
+		return "", err
+	}
+	subs, err := c.findMarked(ctx, fmt.Sprintf("repos/%s/issues/%d/sub_issues", repo, parent), mark)
+	if err != nil {
+		return "", fmt.Errorf("read sub-issues: %w", err)
+	}
+	if subs != nil {
+		_, u, err := subs.ref()
+		return u, err
+	}
+	var me struct {
+		Login *string `json:"login"`
+	}
+	if err := c.rest.DoWithContext(ctx, "GET", "user", nil, &me); err != nil {
+		return "", fmt.Errorf("read the user: %w", err)
+	}
+	if me.Login == nil || *me.Login == "" {
+		return "", fmt.Errorf("the user has no login")
+	}
+	orphan, err := c.findMarked(ctx, fmt.Sprintf("repos/%s/issues?state=open&creator=%s", repo, url.QueryEscape(*me.Login)), mark)
+	if err != nil {
+		return "", fmt.Errorf("look for an unlinked issue: %w", err)
+	}
+	if orphan == nil {
+		var made issueRef
+		in := map[string]string{"title": title, "body": strings.TrimRight(body, "\n") + "\n\n" + mark}
+		if err := c.post(ctx, fmt.Sprintf("repos/%s/issues", repo), in, &made); err != nil {
+			return "", fmt.Errorf("create the issue: %w", err)
+		}
+		orphan = &made
+	}
+	id, issueURL, err := orphan.ref()
+	if err != nil {
+		return "", err
+	}
+	if err := c.post(ctx, fmt.Sprintf("repos/%s/issues/%d/sub_issues", repo, parent), map[string]int64{"sub_issue_id": id}, nil); err != nil {
+		return "", fmt.Errorf("link %s: %w", issueURL, err)
+	}
+	return issueURL, nil
 }
