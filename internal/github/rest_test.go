@@ -123,7 +123,7 @@ func TestAddCommentBrokenResponses(t *testing.T) {
 
 func TestCreateSubIssueTwiceIsOne(t *testing.T) {
 	fake := githubtest.New(t, "o/r")
-	fake.SetIssues(githubtest.Issue{Number: 1, Title: "p", URL: "u1"})
+	fake.SetIssues(githubtest.Issue{Number: 1, Title: "p", URL: "https://github.com/o/r/issues/1"})
 	c := client(t, fake)
 	var urls []string
 	for range 2 {
@@ -154,7 +154,7 @@ func TestCreateSubIssueTwiceIsOne(t *testing.T) {
 
 func TestCreateSubIssueRetryAfterLinkFails(t *testing.T) {
 	fake := githubtest.New(t, "o/r")
-	fake.SetIssues(githubtest.Issue{Number: 1, Title: "p", URL: "u1"})
+	fake.SetIssues(githubtest.Issue{Number: 1, Title: "p", URL: "https://github.com/o/r/issues/1"})
 	c := client(t, fake)
 	fake.FailNext("POST", "/issues/1/sub_issues", 500)
 	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "s1", "child", "x"); err == nil {
@@ -175,7 +175,7 @@ func TestCreateSubIssueRetryAfterLinkFails(t *testing.T) {
 
 func TestCreateSubIssueShowsInIssueList(t *testing.T) {
 	fake := githubtest.New(t, "o/r")
-	fake.SetIssues(githubtest.Issue{Number: 1, Title: "p", Body: "b", URL: "u1"})
+	fake.SetIssues(githubtest.Issue{Number: 1, Title: "p", Body: "b", URL: "https://github.com/o/r/issues/1"})
 	c := client(t, fake)
 	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "s1", "child", "x"); err != nil {
 		t.Fatal(err)
@@ -223,5 +223,75 @@ func TestCreateSubIssueFindsMarkOnLaterPage(t *testing.T) {
 	}
 	if n := len(fake.Created()); n != 131 {
 		t.Errorf("%d issues, want 131", n)
+	}
+}
+
+func TestAddLabelsIgnoresCase(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1})
+	c := client(t, fake)
+	for _, names := range [][]string{{"Plan"}, {"plan"}, {"PLAN", "Mudi"}} {
+		if err := c.AddLabels(context.Background(), repo, 1, names); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := fake.Labels(1), []string{"Mudi", "Plan"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("labels = %q, want %q", got, want)
+	}
+}
+
+func TestAddCommentIgnoresMarkFromOthers(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1})
+	fake.SetCommentsBy(1, "someone-else", "fake\n\n<!-- mudi:s1 -->")
+	c := client(t, fake)
+	for i, wantWrote := range []bool{true, false} {
+		wrote, err := c.AddComment(context.Background(), repo, 1, "s1", "hello")
+		if err != nil || wrote != wantWrote {
+			t.Fatalf("call %d: wrote = %v, err = %v", i, wrote, err)
+		}
+	}
+	if n := len(fake.Comments(1)); n != 2 {
+		t.Errorf("%d comments, want 2 (theirs and one of ours)", n)
+	}
+}
+
+func TestCreateSubIssueSkipsIssueLinkedElsewhere(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1}, githubtest.Issue{Number: 2})
+	c := client(t, fake)
+	ctx := context.Background()
+	// Created, but not linked to parent 1 ...
+	fake.FailNext("POST", "/issues/1/sub_issues", 500)
+	if _, err := c.CreateSubIssue(ctx, repo, 1, "k", "t", "b"); err == nil {
+		t.Fatal("want the injected failure")
+	}
+	// ... and then linked to parent 2 by someone else.
+	stray := fake.Created()[0].Number
+	fake.SetParent(2, stray)
+	var urls []string
+	for range 2 {
+		u, err := c.CreateSubIssue(ctx, repo, 1, "k", "t", "b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		urls = append(urls, u)
+	}
+	created := fake.Created()
+	if len(created) != 2 || urls[0] != urls[1] {
+		t.Fatalf("created = %+v, urls = %q", created, urls)
+	}
+	if fake.Parent(stray) != 2 || fake.Parent(created[1].Number) != 1 {
+		t.Errorf("parents: stray %d, new %d", fake.Parent(stray), fake.Parent(created[1].Number))
+	}
+}
+
+func TestFailNextCodeReachesTheCaller(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1})
+	fake.FailNext("POST", "/issues/1/labels", 422)
+	err := client(t, fake).AddLabels(context.Background(), repo, 1, []string{"x"})
+	if err == nil || !strings.Contains(err.Error(), "422") {
+		t.Errorf("err = %v, want status 422", err)
 	}
 }

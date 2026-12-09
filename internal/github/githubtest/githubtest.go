@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,7 +74,7 @@ type Server struct {
 	searches []string
 	raw      map[string]string
 	labels   map[int]map[string]bool
-	comments map[int][]string
+	comments map[int][]comment
 	rawREST  map[string]string
 	created  []createdIssue
 	links    map[int][]int // parent number -> numbers of created issues
@@ -83,6 +84,8 @@ type Server struct {
 // Login is the user the fake's token belongs to, and the author of every
 // issue created through it.
 const Login = "mudi-user"
+
+type comment struct{ Author, Body string }
 
 type createdIssue struct {
 	Number int
@@ -101,7 +104,7 @@ func issueID(n int) int { return 1_000_000 + n }
 
 // New starts a fake GitHub that holds the issues of repo ("owner/name").
 func New(t testing.TB, repo string) *Server {
-	s := &Server{t: t, repo: repo, raw: map[string]string{}, labels: map[int]map[string]bool{}, comments: map[int][]string{}, rawREST: map[string]string{}, links: map[int][]int{}}
+	s := &Server{t: t, repo: repo, raw: map[string]string{}, labels: map[int]map[string]bool{}, comments: map[int][]comment{}, rawREST: map[string]string{}, links: map[int][]int{}}
 	// REST routes name the host, as the real API does. GraphQL stays on the
 	// catch-all, which does not care about the host.
 	mux := http.NewServeMux()
@@ -115,8 +118,8 @@ func New(t testing.TB, repo string) *Server {
 	mux.HandleFunc("GET api.github.com/repos/{owner}/{repo}/issues/{n}/sub_issues", s.restListSubIssues)
 	mux.HandleFunc("POST api.github.com/repos/{owner}/{repo}/issues/{n}/sub_issues", s.restLinkSubIssue)
 	s.srv = httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.failed(r) {
-			s.restError(w, http.StatusInternalServerError, "injected failure")
+		if code, ok := s.failed(r); ok {
+			s.restError(w, code, "injected failure")
 			return
 		}
 		if body, ok := s.rawBody(r); ok {
@@ -192,6 +195,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if m[1] == OpIssueList {
+		// Recorded even when the answer is a raw one.
+		q, _ := req.Variables["q"].(string)
+		s.searches = append(s.searches, q)
+	}
 	if body, ok := s.raw[m[1]]; ok {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, body)
@@ -200,7 +208,6 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	switch m[1] {
 	case OpIssueList:
 		q, _ := req.Variables["q"].(string)
-		s.searches = append(s.searches, q)
 		s.writeJSON(w, s.issueList(q))
 	default:
 		s.fail(w, http.StatusBadRequest, "githubtest: unknown operation %q", m[1])
@@ -233,7 +240,8 @@ type (
 		Title                          string `json:"title"`
 		State                          string `json:"state"`
 		ClosedByPullRequestsReferences struct {
-			Nodes []prNode `json:"nodes"`
+			TotalCount int      `json:"totalCount"`
+			Nodes      []prNode `json:"nodes"`
 		} `json:"closedByPullRequestsReferences"`
 	}
 	issueNode struct {
@@ -264,6 +272,7 @@ func (s *Server) issueList(q string) any {
 			for _, sub := range is.SubIssues {
 				sn := subNode{Number: sub.Number, Title: sub.Title, State: sub.State}
 				sn.ClosedByPullRequestsReferences.Nodes = []prNode{}
+				sn.ClosedByPullRequestsReferences.TotalCount = len(sub.ClosedBy)
 				for _, pr := range sub.ClosedBy {
 					sn.ClosedByPullRequestsReferences.Nodes = append(sn.ClosedByPullRequestsReferences.Nodes,
 						prNode{URL: pr.URL, State: pr.State, Merged: pr.Merged})
@@ -312,15 +321,33 @@ func (s *Server) Labels(n int) []string {
 func (s *Server) Comments(n int) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]string{}, s.comments[n]...)
+	out := []string{}
+	for _, c := range s.comments[n] {
+		out = append(out, c.Body)
+	}
+	return out
 }
 
-// SetComments replaces the comments on issue n. A test uses it to seed more
-// comments than fit on one page.
-func (s *Server) SetComments(n int, bodies ...string) {
+// SetComments replaces the comments on issue n with comments by Login. A test
+// uses it to seed more comments than fit on one page.
+func (s *Server) SetComments(n int, bodies ...string) { s.SetCommentsBy(n, Login, bodies...) }
+
+// SetCommentsBy replaces the comments on issue n with comments by author.
+func (s *Server) SetCommentsBy(n int, author string, bodies ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.comments[n] = append([]string(nil), bodies...)
+	s.comments[n] = nil
+	for _, b := range bodies {
+		s.comments[n] = append(s.comments[n], comment{author, b})
+	}
+}
+
+// SetParent makes issue n, an issue created through the REST API, a
+// sub-issue of parent, as if another tool had linked it.
+func (s *Server) SetParent(parent, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.links[parent] = append(s.links[parent], n)
 }
 
 // restIssue checks the route's repository and issue number, and answers 404
@@ -382,16 +409,16 @@ func (s *Server) rawBody(r *http.Request) (string, bool) {
 	return "", false
 }
 
-func (s *Server) failed(r *http.Request) bool {
+func (s *Server) failed(r *http.Request) (int, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i, f := range s.fails {
 		if f.method == r.Method && strings.HasSuffix(r.URL.Path, f.suffix) {
 			s.fails = append(s.fails[:i], s.fails[i+1:]...)
-			return true
+			return f.code, true
 		}
 	}
-	return false
+	return 0, false
 }
 
 // Created returns the number, title and body of every issue created through
@@ -454,7 +481,16 @@ func (s *Server) restAddLabels(w http.ResponseWriter, r *http.Request) {
 		s.labels[n] = map[string]bool{}
 	}
 	for _, l := range in.Labels {
-		s.labels[n][l] = true
+		// Label names are case-insensitive; the first spelling is kept.
+		exists := false
+		for have := range s.labels[n] {
+			if strings.EqualFold(have, l) {
+				exists = true
+			}
+		}
+		if !exists {
+			s.labels[n][l] = true
+		}
 	}
 	// Like GitHub, answer with every label now on the issue.
 	all := []labelJSON{}
@@ -468,6 +504,15 @@ func (s *Server) restAddLabels(w http.ResponseWriter, r *http.Request) {
 type commentJSON struct {
 	ID   int    `json:"id"`
 	Body string `json:"body"`
+	User struct {
+		Login string `json:"login"`
+	} `json:"user"`
+}
+
+func newCommentJSON(id int, c comment) commentJSON {
+	j := commentJSON{ID: id, Body: c.Body}
+	j.User.Login = c.Author
+	return j
 }
 
 func (s *Server) restListComments(w http.ResponseWriter, r *http.Request) {
@@ -488,7 +533,7 @@ func (s *Server) restListComments(w http.ResponseWriter, r *http.Request) {
 	hi := min(lo+perPage, len(all))
 	out := []commentJSON{}
 	for i, b := range all[lo:hi] {
-		out = append(out, commentJSON{ID: lo + i + 1, Body: b})
+		out = append(out, newCommentJSON(lo+i+1, b))
 	}
 	if hi < len(all) {
 		next := fmt.Sprintf("https://%s%s?per_page=%d&page=%d", r.Host, r.URL.Path, perPage, page+1)
@@ -510,8 +555,8 @@ func (s *Server) restAddComment(w http.ResponseWriter, r *http.Request) {
 		s.restError(w, http.StatusUnprocessableEntity, "bad body")
 		return
 	}
-	s.comments[n] = append(s.comments[n], in.Body)
-	s.restJSON(w, http.StatusCreated, commentJSON{ID: len(s.comments[n]), Body: in.Body})
+	s.comments[n] = append(s.comments[n], comment{Login, in.Body})
+	s.restJSON(w, http.StatusCreated, newCommentJSON(len(s.comments[n]), s.comments[n][len(s.comments[n])-1]))
 }
 
 func (s *Server) issueURL(host string, n int) string {
@@ -525,7 +570,9 @@ type issueJSON struct {
 	Title   string `json:"title"`
 	Body    string `json:"body"`
 	State   string `json:"state"`
-	User    struct {
+	// ParentURL is the parent_issue_url of a linked issue, else absent.
+	ParentURL string `json:"parent_issue_url,omitempty"`
+	User      struct {
 		Login string `json:"login"`
 	} `json:"user"`
 }
@@ -533,6 +580,11 @@ type issueJSON struct {
 func (s *Server) issueJSON(host string, c createdIssue) issueJSON {
 	j := issueJSON{ID: issueID(c.Number), Number: c.Number, HTMLURL: s.issueURL(host, c.Number), Title: c.Title, Body: c.Body, State: "open"}
 	j.User.Login = Login
+	for p, kids := range s.links {
+		if slices.Contains(kids, c.Number) {
+			j.ParentURL = s.issueURL(host, p)
+		}
+	}
 	return j
 }
 

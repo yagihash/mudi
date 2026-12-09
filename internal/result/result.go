@@ -23,8 +23,14 @@ func Schema() string { return schema }
 // Result is the sealed sum of the possible final answers.
 type Result interface{ isResult() }
 
-// Question asks the user something (or presents a plan).
-type Question struct{ Text string }
+// Question asks the user something. When Plan is set it is the plan of a fix
+// that spans several repositories (the investigation and what to change),
+// which mudi also records on the management issue; any other question stays
+// inside mudi. Plan is the one place that tells the two apart.
+type Question struct {
+	Text string
+	Plan bool
+}
 
 // SubIssue is a proposed sub-issue.
 type SubIssue struct{ Title, Body string }
@@ -62,6 +68,7 @@ type rawSubIssue struct {
 type raw struct {
 	Status    string        `json:"status"`
 	Question  *string       `json:"question"`
+	Plan      *bool         `json:"plan"`
 	SubIssues []rawSubIssue `json:"sub_issues"`
 	Outcome   *string       `json:"outcome"`
 	Labels    []string      `json:"labels"`
@@ -92,7 +99,7 @@ func Parse(structuredOutput []byte) (Result, error) {
 		if strings.TrimSpace(q) == "" {
 			return nil, errors.New("result: question is empty")
 		}
-		return Question{Text: q}, nil
+		return Question{Text: q, Plan: r.Plan != nil && *r.Plan}, nil
 	case "sub_issues":
 		if len(r.SubIssues) == 0 {
 			return nil, errors.New("result: status sub_issues requires at least one sub-issue")
@@ -145,7 +152,7 @@ func deref(p *string) string {
 // asks for. An unknown or missing status is left to Parse.
 func (r raw) rejectForeign() error {
 	own := map[string][]string{
-		"question":   {"question"},
+		"question":   {"question", "plan"},
 		"sub_issues": {"sub_issues"},
 		"done":       {"outcome", "labels", "comment", "pr_urls"},
 	}
@@ -155,6 +162,7 @@ func (r raw) rejectForeign() error {
 	}
 	present := map[string]bool{
 		"question":   r.Question != nil,
+		"plan":       r.Plan != nil,
 		"sub_issues": r.SubIssues != nil,
 		"outcome":    r.Outcome != nil,
 		"labels":     r.Labels != nil,

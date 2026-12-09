@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yagihash/mudi/internal/result"
 )
@@ -17,11 +18,14 @@ func TestRoundTrip(t *testing.T) {
 		{State: Running, PID: 42, OutputFile: out},
 		{State: Running, PID: 42, SessionID: "s1", OutputFile: out},
 		{State: Written, SessionID: "s1", OutputFile: out, Result: result.Question{Text: "which one?"}},
+		{State: Written, SessionID: "s1", OutputFile: out, Result: result.Question{Text: "the plan", Plan: true}},
 		{State: Finished, PID: 42, SessionID: "s1", OutputFile: out, Result: result.Question{Text: "which one?"}},
 		{State: Finished, SessionID: "s1", OutputFile: out, Error: "write failed", Result: result.Question{Text: "q"}},
 		{State: Finished, SessionID: "s1", OutputFile: out, Result: result.SubIssues{Issues: []result.SubIssue{{Title: "a", Body: "b"}}}},
 		{State: Written, SessionID: "s1", OutputFile: out, Result: result.Done{Outcome: result.PRsOpened, Labels: []string{"x"}, Comment: "hi", PRURLs: []string{"https://example.com/1"}}},
 		{State: Failed, OutputFile: out, Error: "boom"},
+		{State: Queued, OutputFile: out, Queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "go", SystemPrompt: "sp"}},
+		{State: Queued, SessionID: "s1", OutputFile: out, Queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "the answer", SystemPrompt: "sp", Model: "opus", Resume: true}},
 	}
 	for _, want := range cases {
 		if err := Save(wt, want); err != nil {
@@ -121,6 +125,25 @@ func TestBusy(t *testing.T) {
 	} {
 		if got := c.r.Busy(); got != c.want {
 			t.Errorf("%s: Busy = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestQueuedRecordShapes(t *testing.T) {
+	wt := t.TempDir()
+	out := OutputPath(wt)
+	q := &QueuedRun{At: time.Now(), Prompt: "go"}
+	bad := []Record{
+		{State: Queued, OutputFile: out},                                                          // no queue data
+		{State: Running, PID: 1, OutputFile: out, Queued: q},                                      // queue data on running
+		{State: Queued, PID: 1, OutputFile: out, Queued: q},                                       // pid on queued
+		{State: Queued, OutputFile: out, Queued: &QueuedRun{Prompt: "go"}},                        // no time
+		{State: Queued, OutputFile: out, Queued: &QueuedRun{At: q.At}},                            // no prompt
+		{State: Queued, OutputFile: out, Queued: &QueuedRun{At: q.At, Prompt: "x", Resume: true}}, // resume without session id
+	}
+	for i, r := range bad {
+		if err := Save(wt, r); err == nil {
+			t.Errorf("case %d: Save accepted %+v", i, r)
 		}
 	}
 }

@@ -45,8 +45,8 @@ func TestIssueListFromState(t *testing.T) {
 	var want map[string]any
 	wantJSON := `{"data":{"search":{"issueCount":1,"nodes":[{"__typename":"Issue","number":1,"title":"t","body":"b","url":"u1",` +
 		`"subIssuesSummary":{"total":2,"completed":1},"subIssues":{"nodes":[` +
-		`{"number":2,"title":"a","state":"CLOSED","closedByPullRequestsReferences":{"nodes":[{"url":"p","state":"MERGED","merged":true}]}},` +
-		`{"number":3,"title":"b","state":"OPEN","closedByPullRequestsReferences":{"nodes":[]}}]}}]}}}`
+		`{"number":2,"title":"a","state":"CLOSED","closedByPullRequestsReferences":{"totalCount":1,"nodes":[{"url":"p","state":"MERGED","merged":true}]}},` +
+		`{"number":3,"title":"b","state":"OPEN","closedByPullRequestsReferences":{"totalCount":0,"nodes":[]}}]}}]}}}`
 	if err := json.Unmarshal([]byte(wantJSON), &want); err != nil {
 		t.Fatal(err)
 	}
@@ -74,5 +74,18 @@ func TestSetRaw(t *testing.T) {
 	_, out := post(t, s, "query MudiIssueList { x }", nil)
 	if d := out["data"].(map[string]any); d["search"] != nil {
 		t.Errorf("got %v", out)
+	}
+}
+
+func TestFailNextUsesItsCode(t *testing.T) {
+	s := githubtest.New(t, "o/r")
+	s.FailNext("GET", "/user", 503)
+	resp, err := (&http.Client{Transport: s.Transport()}).Get("https://api.github.com/user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 503 {
+		t.Errorf("status = %d, want 503", resp.StatusCode)
 	}
 }

@@ -50,8 +50,8 @@ func FuzzParse(f *testing.F) {
 		}
 		foreign := map[string][]string{
 			"question":   {"sub_issues", "outcome", "labels", "comment", "pr_urls"},
-			"sub_issues": {"question", "outcome", "labels", "comment", "pr_urls"},
-			"done":       {"question", "sub_issues"},
+			"sub_issues": {"question", "plan", "outcome", "labels", "comment", "pr_urls"},
+			"done":       {"question", "plan", "sub_issues"},
 		}
 		switch v := res.(type) {
 		case Question:
@@ -116,6 +116,8 @@ func TestParseRejectsForeignValues(t *testing.T) {
 		"sub_issues with question": `{"status":"sub_issues","sub_issues":[{"title":"t","body":"b"}],"question":"q"}`,
 		"sub_issues with pr_urls":  `{"status":"sub_issues","sub_issues":[{"title":"t","body":"b"}],"pr_urls":[]}`,
 		"done with question":       `{"status":"done","outcome":"unclear","question":"q"}`,
+		"done with plan":           `{"status":"done","outcome":"unclear","plan":true}`,
+		"sub_issues with plan":     `{"status":"sub_issues","sub_issues":[{"title":"t","body":"b"}],"plan":false}`,
 		"done with sub_issues":     `{"status":"done","outcome":"unclear","sub_issues":[]}`,
 		"unknown field":            `{"status":"question","question":"q","extra":1}`,
 		"trailing data":            `{"status":"question","question":"q"} {}`,

@@ -3,7 +3,7 @@
 //
 // The record is the only state shared between the runner process and whoever
 // reads it back, so its shape rules out impossible combinations: a running
-// session has no outcome, a finished one has a validated result that is not
+// session has no outcome, a queued one has no runner, a finished one has a validated result that is not
 // yet written to GitHub, a written one has a result that is, and a failed one
 // says why.
 package session
@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/yagihash/mudi/internal/result"
 )
@@ -24,6 +25,10 @@ import (
 type State string
 
 const (
+	// Queued means the session waits for a free slot; no runner exists yet
+	// and Record.Queued says how to start it. It excludes Running by being
+	// a different State.
+	Queued State = "queued"
 	// Running means a runner started claude and has not recorded the end yet.
 	Running State = "running"
 	// Finished means claude ended with a valid final result that is not yet
@@ -39,6 +44,18 @@ const (
 	Failed State = "failed"
 )
 
+// QueuedRun is what a queued session needs to be started later, and when it
+// was queued (the order slots are given out in).
+type QueuedRun struct {
+	At           time.Time
+	Prompt       string
+	SystemPrompt string
+	Model        string
+	// Resume continues the record's SessionID; Prompt is then the user's
+	// answer.
+	Resume bool
+}
+
 // Record is what mudi remembers about the session of one worktree.
 type Record struct {
 	State State
@@ -50,6 +67,8 @@ type Record struct {
 	SessionID string
 	// OutputFile is the file the stream-json output is appended to.
 	OutputFile string
+	// Queued is set exactly when State is Queued.
+	Queued *QueuedRun
 	// Result is the validated final answer; set exactly when State is
 	// Finished or Written.
 	Result result.Result
@@ -74,10 +93,27 @@ type stored struct {
 	OutputFile string          `json:"output_file"`
 	Result     json.RawMessage `json:"result,omitempty"`
 	Error      string          `json:"error,omitempty"`
+	Queued     *storedQueued   `json:"queued,omitempty"`
+}
+
+type storedQueued struct {
+	At           time.Time `json:"at"`
+	Prompt       string    `json:"prompt"`
+	SystemPrompt string    `json:"system_prompt"`
+	Model        string    `json:"model,omitempty"`
+	Resume       bool      `json:"resume,omitempty"`
 }
 
 func (r Record) validate() error {
+	if (r.State == Queued) != (r.Queued != nil) {
+		return errors.New("session: a queued record, and only it, has queue data")
+	}
 	switch r.State {
+	case Queued:
+		q := r.Queued
+		if r.PID != 0 || r.Result != nil || r.Error != "" || q.At.IsZero() || q.Prompt == "" || (q.Resume && r.SessionID == "") {
+			return errors.New("session: a queued record needs a time and a prompt (and a session id to resume), and no pid, result or error")
+		}
 	case Running:
 		if r.Result != nil || r.Error != "" || r.PID <= 0 {
 			return errors.New("session: a running record has a pid and no result or error")
@@ -110,6 +146,9 @@ func Save(worktree string, r Record) error {
 		return err
 	}
 	s := stored{State: r.State, PID: r.PID, SessionID: r.SessionID, OutputFile: r.OutputFile, Error: r.Error}
+	if q := r.Queued; q != nil {
+		s.Queued = &storedQueued{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Resume}
+	}
 	if r.Result != nil {
 		b, err := encodeResult(r.Result)
 		if err != nil {
@@ -157,6 +196,9 @@ func Load(worktree string) (r Record, ok bool, err error) {
 		return Record{}, false, fmt.Errorf("session: corrupt record %s: %w", Path(worktree), err)
 	}
 	r = Record{State: s.State, PID: s.PID, SessionID: s.SessionID, OutputFile: s.OutputFile, Error: s.Error}
+	if q := s.Queued; q != nil {
+		r.Queued = &QueuedRun{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Resume}
+	}
 	if len(s.Result) > 0 {
 		res, err := result.Parse(s.Result)
 		if err != nil {
@@ -182,7 +224,8 @@ func encodeResult(res result.Result) (json.RawMessage, error) {
 		v = struct {
 			Status   string `json:"status"`
 			Question string `json:"question"`
-		}{"question", x.Text}
+			Plan     *bool  `json:"plan,omitempty"`
+		}{"question", x.Text, planFlag(x.Plan)}
 	case result.SubIssues:
 		subs := make([]subIssue, 0, len(x.Issues))
 		for _, s := range x.Issues {
@@ -204,6 +247,15 @@ func encodeResult(res result.Result) (json.RawMessage, error) {
 		return nil, fmt.Errorf("session: unknown result type %T", res)
 	}
 	return json.Marshal(v)
+}
+
+// planFlag is nil unless the question is a plan, so ordinary questions keep
+// their stored shape.
+func planFlag(plan bool) *bool {
+	if !plan {
+		return nil
+	}
+	return &plan
 }
 
 func nonNil(s []string) []string {
