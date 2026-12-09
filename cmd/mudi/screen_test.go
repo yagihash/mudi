@@ -97,6 +97,10 @@ type pump struct {
 }
 
 func (p *pump) send(msg tea.Msg) {
+	if b, ok := msg.(tea.BatchMsg); ok { // the runtime runs the commands of a batch itself
+		p.pending = append(p.pending, b...)
+		return
+	}
 	next, cmd := p.m.Update(msg)
 	p.m = next
 	p.pending = append(p.pending, cmd)

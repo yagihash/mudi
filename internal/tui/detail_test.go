@@ -79,7 +79,7 @@ func detailScreen(t *testing.T, width, height int) tea.Model {
 			return sessionlog.Load(workspace.WorktreePath(data, repo, is.Number))
 		}}
 	var m tea.Model = tui.New(list, opts)
-	m, _ = m.Update(m.Init()())
+	m = settle(m, m.Init())
 	m, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: height})
 	return m
 }
@@ -96,16 +96,38 @@ func right(m tea.Model) string {
 	return strings.Join(out, "\n")
 }
 
-func key(m tea.Model, k tea.KeyPressMsg) tea.Model {
-	m, _ = m.Update(k)
+// settle feeds the messages of cmd back to m, like the Bubble Tea runtime. The
+// screens of these tests have no timer, so every command ends.
+func settle(m tea.Model, cmd tea.Cmd) tea.Model {
+	if cmd == nil {
+		return m
+	}
+	switch msg := cmd().(type) {
+	case nil:
+	case tea.BatchMsg:
+		for _, c := range msg {
+			m = settle(m, c)
+		}
+	default:
+		var next tea.Cmd
+		m, next = m.Update(msg)
+		m = settle(m, next)
+	}
 	return m
+}
+
+func key(m tea.Model, k tea.KeyPressMsg) tea.Model {
+	m, cmd := m.Update(k)
+	return settle(m, cmd)
 }
 
 func TestRightSideTitleWrapsAndPRsAreOSC8Links(t *testing.T) {
 	m := detailScreen(t, 120, 24)
 	r := right(m)
-	if !strings.Contains(r, "#5 a title that is long enough") || !strings.Contains(r, "second line") && !strings.Contains(r, "right side") {
-		t.Fatalf("title missing or not whole:\n%s", r)
+	for _, part := range []string{"#5 a title that is long enough", "second line", "right side"} {
+		if !strings.Contains(r, part) {
+			t.Fatalf("title lacks %q:\n%s", part, r)
+		}
 	}
 	if strings.Count(strings.SplitN(r, "Session log", 2)[0], "\n") < 3 { // title (2+ lines) and PRs above the tabs
 		t.Errorf("title did not wrap:\n%s", r)
@@ -188,7 +210,7 @@ func TestLongLogShowsTheNewestAndLongBodyShowsTheTop(t *testing.T) {
 	is := state.Issue{Number: 1, Title: "t", Body: body}
 	m := tea.Model(tui.New(func(context.Context) ([]state.Issue, error) { return []state.Issue{is}, nil },
 		tui.Options{Log: func(state.Issue) ([]sessionlog.Entry, error) { return entries, nil }}))
-	m, _ = m.Update(m.Init()())
+	m = settle(m, m.Init())
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 15})
 	if r := right(m); !strings.Contains(r, "NEWEST") || strings.Contains(r, "OLDEST") {
 		t.Errorf("log:\n%s", r)
@@ -205,14 +227,13 @@ func TestLongLogShowsTheNewestAndLongBodyShowsTheTop(t *testing.T) {
 func TestNarrowTerminalDoesNotOverflow(t *testing.T) {
 	for _, w := range []int{20, 60, 99, 100, 101, 140} {
 		m := detailScreen(t, w, 20)
-		for _, tab := range []bool{false, true} {
+		for range 2 { // the log tab and the body tab
 			for _, l := range strings.Split(ansi.ReplaceAllString(m.View().Content, ""), "\n") {
 				if n := len([]rune(l)); n > w {
 					t.Errorf("width %d: line of %d runes: %q", w, n, l)
 				}
 			}
 			m = key(m, tea.KeyPressMsg{Code: tea.KeyTab})
-			_ = tab
 		}
 	}
 }

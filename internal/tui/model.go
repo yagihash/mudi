@@ -50,6 +50,16 @@ func WithRefresh(ctx context.Context) context.Context {
 // tickMsg is the timer of the periodic read.
 type tickMsg struct{}
 
+// logMsg is the result of reading the Session log of one issue.
+type logMsg struct {
+	number  int
+	entries []sessionlog.Entry
+}
+
+// readTimeout bounds one read of the issues, so a read that hangs ends with an
+// error and the screen does not say "reloading…" for ever. A variable for tests.
+var readTimeout = 2 * time.Minute
+
 // loadedMsg is the result of a Lister call.
 type loadedMsg struct {
 	issues []state.Issue
@@ -89,7 +99,10 @@ type Model struct {
 	cursor int
 
 	tab Tab
-	log []sessionlog.Entry // the Session log of the selected issue
+	log []sessionlog.Entry // the Session log of the issue logOf
+	// logOf is the issue number log belongs to, so a log that arrives after the
+	// selection moved on is dropped.
+	logOf int
 
 	input *input // the text field of the message line; nil when closed
 	busy  bool   // an operation runs; enter waits for it
@@ -121,7 +134,8 @@ func (m Model) Init() tea.Cmd { return m.read(loadAuto) }
 func (m Model) read(kind loadKind) tea.Cmd {
 	list := m.list
 	return func() tea.Msg {
-		ctx := context.Background()
+		ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+		defer cancel()
 		if kind == loadManual {
 			ctx = WithRefresh(ctx)
 		}
@@ -167,8 +181,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case loadedMsg:
-		m = m.loaded(msg)
-		return m.afterLoad()
+		m, logCmd := m.loaded(msg)
+		m, next := m.afterLoad()
+		return m, tea.Batch(logCmd, next)
+	case logMsg:
+		if is, ok := m.selected(); ok && is.Number == msg.number {
+			m.log, m.logOf = msg.entries, msg.number
+		}
 	case tickMsg:
 		m.ticking = false
 		if m.loading {
@@ -192,10 +211,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case "j", "down":
 			m.cursor = min(m.cursor+1, max(len(m.issues)-1, 0))
-			m = m.refreshLog()
+			return m.refreshLog()
 		case "k", "up":
 			m.cursor = max(m.cursor-1, 0)
-			m = m.refreshLog()
+			return m.refreshLog()
 		case "tab":
 			m.tab = m.tab.next()
 		case "enter":
@@ -212,7 +231,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // loaded takes the result of a read. The cursor stays on the same issue when
 // it is still there.
-func (m Model) loaded(msg loadedMsg) Model {
+func (m Model) loaded(msg loadedMsg) (Model, tea.Cmd) {
+	if msg.err != nil && len(msg.issues) == 0 {
+		// A read that failed whole says nothing about the issues: the list the
+		// screen had stays, and the error goes to the message line.
+		m.readFailed = true
+		m.msg, m.msgTone = "could not read: "+oneLine(msg.err.Error()), toneAttention
+		return m.refreshLog()
+	}
 	var keep int
 	if m.cursor < len(m.issues) {
 		keep = m.issues[m.cursor].Number
@@ -277,23 +303,31 @@ const chromeLines = 3
 // key line is always on the last line.
 func (m Model) render() string {
 	leftW, rightW := m.split()
-	lines, cursorLine := m.bodyLines(leftW)
-	h := m.bodyHeight()
-	if h > 0 {
+	lines, cursorLine, headerLine := m.bodyLines(leftW)
+	h, limited := m.bodyHeight()
+	if limited {
 		if len(lines) > h {
-			// keep the cursor in view, with the window at the top when it fits
+			// keep the cursor in view, with the window at the top when it fits; the
+			// header of the cursor's section stays with its first row when it can
 			start := min(max(cursorLine-h+1, 0), len(lines)-h)
+			if headerLine == cursorLine-1 && h >= 2 {
+				start = min(start, headerLine)
+			}
 			lines = lines[start : start+h]
 		}
 		for len(lines) < h {
 			lines = append(lines, "")
 		}
 	}
-	if rightW > 0 {
-		lines = joinColumns(lines, leftW, m.rightLines(rightW, h))
+	if rightW > 0 && (!limited || h > 0) {
+		lines = joinColumns(lines, leftW, m.rightLines(rightW, h, limited))
 	}
 	all := append([]string{m.topLine()}, lines...)
 	all = append(all, m.messageLine(), m.keyLine())
+	if limited && len(all) > m.height {
+		// a terminal lower than the chrome: the last lines, key line first
+		all = all[len(all)-m.height:]
+	}
 	return strings.Join(all, "\n")
 }
 
@@ -307,31 +341,34 @@ func (m Model) rowWidth() int {
 	return m.width
 }
 
-// bodyHeight is the number of lines the list may use; 0 means no limit yet
-// (the size of the terminal is not known).
-func (m Model) bodyHeight() int {
+// bodyHeight is the number of lines the list may use; limited is false until
+// the size of the terminal is known. On a terminal lower than the chrome it is 0.
+func (m Model) bodyHeight() (h int, limited bool) {
 	if m.height <= 0 {
-		return 0
+		return 0, false
 	}
-	return max(m.height-chromeLines, 1)
+	return max(m.height-chromeLines, 0), true
 }
 
 // bodyLines is a header line per section that has issues, then its rows. It
-// also says which line holds the cursor.
-func (m Model) bodyLines(width int) (lines []string, cursorLine int) {
+// also says which line holds the cursor and which holds the header of its
+// section.
+func (m Model) bodyLines(width int) (lines []string, cursorLine, headerLine int) {
 	layout := NewLayout(m.issues, width)
 	var current state.Section
+	header := 0
 	for i, is := range m.issues {
 		if sec := state.SectionOf(is); sec != current {
 			current = sec
+			header = len(lines)
 			lines = append(lines, m.sectionHeader(sec))
 		}
 		if i == m.cursor {
-			cursorLine = len(lines)
+			cursorLine, headerLine = len(lines), header
 		}
 		lines = append(lines, layout.Row(is, i == m.cursor))
 	}
-	return lines, cursorLine
+	return lines, cursorLine, headerLine
 }
 
 func (m Model) sectionHeader(sec state.Section) string {

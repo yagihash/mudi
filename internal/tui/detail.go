@@ -8,6 +8,7 @@ import (
 
 	"github.com/yagihash/mudi/internal/textsafe"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/yagihash/mudi/internal/sessionlog"
@@ -58,18 +59,26 @@ func (m Model) selected() (state.Issue, bool) {
 	return state.Issue{}, false
 }
 
-// refreshLog reads the Session log of the selected issue. It is read again
-// whenever the selection changes or the issues are read again.
-func (m Model) refreshLog() Model {
-	m.log = nil
+// refreshLog is the command that reads the Session log of the selected issue.
+// It runs when the selection changes and after each read of the issues, off the
+// update loop: the log is a file read. The log of another issue is dropped at
+// once, the one of the same issue stays until the new one arrives.
+func (m Model) refreshLog() (Model, tea.Cmd) {
 	is, ok := m.selected()
 	if !ok || m.opts.Log == nil {
-		return m
+		m.log, m.logOf = nil, 0
+		return m, nil
 	}
-	// A log that can not be read is shown as empty: the list already says
-	// when a record is broken, and the log is only a view.
-	m.log, _ = m.opts.Log(is)
-	return m
+	if m.logOf != is.Number {
+		m.log, m.logOf = nil, is.Number
+	}
+	read := m.opts.Log
+	return m, func() tea.Msg {
+		// A log that can not be read is shown as empty: the list already says
+		// when a record is broken, and the log is only a view.
+		entries, _ := read(is)
+		return logMsg{number: is.Number, entries: entries}
+	}
 }
 
 func (m Model) now() time.Time {
@@ -97,37 +106,55 @@ func joinColumns(left []string, leftW int, right []string) []string {
 }
 
 // rightLines is the right side: the title, the pull requests, the tabs and
-// the content of the tab, as lines of at most w columns. With h > 0 it is cut
-// to h lines.
-func (m Model) rightLines(w, h int) []string {
+// the content of the tab, as lines of at most w columns. When limited it is cut
+// to h lines; the box of a session that waits for an answer is set aside first,
+// so it stays in view however long the title and the pull requests are.
+func (m Model) rightLines(w, h int, limited bool) []string {
 	is, ok := m.selected()
 	if !ok {
 		return nil
 	}
-	var lines []string
+	var box []string
+	if m.tab == TabLog {
+		box = answerBox(is, w)
+	}
+	var head []string
 	for _, l := range wrap(fmt.Sprintf("#%d %s", is.Number, textsafe.Line(is.Title)), w) {
-		lines = append(lines, lipgloss.NewStyle().Bold(true).Render(l))
+		head = append(head, lipgloss.NewStyle().Bold(true).Render(l))
 	}
 	for _, pr := range is.PRs() {
-		lines = append(lines, prLine(pr, w))
+		head = append(head, prLine(pr, w))
 	}
-	lines = append(lines, m.tabLine())
+	head = append(head, m.tabLine())
 	room := 1 << 20
-	if h > 0 {
-		room = h - len(lines)
+	if limited {
+		box = box[:min(len(box), h)]
+		avail := h - len(box)
+		head = head[:min(len(head), avail)]
+		room = avail - len(head)
 	}
+	lines := head
 	if m.tab == TabBody {
 		lines = append(lines, bodyView(is.Body, w, room)...)
 	} else {
 		lines = append(lines, m.logView(is, w, room)...)
 	}
-	if h > 0 && len(lines) > h {
-		lines = lines[:h]
-	}
+	lines = append(lines, box...)
 	for i, l := range lines {
 		lines[i] = lipgloss.NewStyle().MaxWidth(w).Render(l)
 	}
 	return lines
+}
+
+// answerBox is the box that says Claude waits for an answer; nil when it does not.
+func answerBox(is state.Issue, w int) []string {
+	if _, ok := state.Question(is.Session); !ok {
+		return nil
+	}
+	return strings.Split(lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).BorderForeground(colorYellow).
+		Foreground(colorYellow).Width(w).
+		Render("Claude is waiting for your answer. Press enter to answer."), "\n")
 }
 
 func (m Model) tabLine() string {
@@ -183,16 +210,8 @@ func bodyView(body string, w, room int) []string {
 }
 
 // logView is the state of the session on one line, then the Session log, the
-// newest lines at the bottom: what does not fit is cut from the top. A session
-// that waits for an answer ends it with a box that is always in view.
+// newest lines at the bottom: what does not fit in room is cut from the top.
 func (m Model) logView(is state.Issue, w, room int) []string {
-	var box []string
-	if _, ok := state.Question(is.Session); ok {
-		box = strings.Split(lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).BorderForeground(colorYellow).
-			Foreground(colorYellow).Width(w).
-			Render("Claude is waiting for your answer. Press enter to answer."), "\n")
-	}
 	started := m.now()
 	for _, e := range m.log {
 		if !e.At.IsZero() {
@@ -213,11 +232,11 @@ func (m Model) logView(is state.Issue, w, room int) []string {
 	for _, e := range m.log {
 		entries = append(entries, entryLines(e, w)...)
 	}
-	keep := max(room-len(lines)-len(box), 0)
+	keep := max(room-len(lines), 0)
 	if len(entries) > keep {
 		entries = entries[len(entries)-keep:]
 	}
-	return append(append(lines, entries...), box...)
+	return append(lines, entries...)[:min(len(lines)+len(entries), max(room, 0))]
 }
 
 // logPrefixWidth is the width of "15:04 think ".
