@@ -15,10 +15,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -106,11 +108,29 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 		}
 		sessionID = prev.SessionID()
 	}
-	rec, err := o.runClaude(ctx, o.Prompt, o.Resume, sessionID)
+	answer := ""
+	if o.Resume && !o.isRetriedAnswer(prev, hasPrev) {
+		answer = o.Prompt
+	}
+	rec, err := o.runClaude(ctx, o.Prompt, o.Resume, sessionID, answer)
 	if err != nil || rec.State() != session.Finished {
 		return rec, err
 	}
 	return o.deliver(ctx, rec)
+}
+
+// isRetriedAnswer reports whether o.Prompt, the user's answer, is the answer
+// already recorded by a run that did not get to its end: the record says that
+// run failed or stopped midway (a Running record whose runner is gone), and the
+// last recorded answer is this same text. The log then keeps one "you" line. A
+// run that ended with a result is a new round, so the same words are a new
+// answer.
+func (o Options) isRetriedAnswer(prev session.Record, hasPrev bool) bool {
+	if !hasPrev || (prev.State() != session.Failed && prev.State() != session.Running) {
+		return false
+	}
+	answers, err := session.LoadAnswers(o.Worktree)
+	return err == nil && len(answers) > 0 && answers[len(answers)-1].Text == o.Prompt
 }
 
 // maxSubIssueRounds bounds how many times one run creates sub-issues and
@@ -178,7 +198,7 @@ func (o Options) resumeWithSubIssues(ctx context.Context, rec session.Record, su
 		}
 		urls = append(urls, u)
 	}
-	next, err := o.runClaude(ctx, subIssuesPrompt(urls), true, rec.SessionID())
+	next, err := o.runClaude(ctx, subIssuesPrompt(urls), true, rec.SessionID(), "")
 	if err != nil {
 		return session.Record{}, err
 	}
@@ -257,7 +277,13 @@ func markKey(kind string, parts ...string) string {
 // runClaude runs claude once with prompt, resuming sessionID when resume is
 // set, and records the outcome. It returns a Failed record when claude fails,
 // and a Finished record owned by this process when it ends with a result.
-func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sessionID string) (session.Record, error) {
+//
+// answer is the user's answer to record for the Session log ("" when prompt is
+// not one, as with the automatic continuation after sub-issues). It is written
+// after the Running record is saved, so a run that died before that leaves no
+// answer and its retry writes it once. A start that is not a resume begins a new
+// session, so the answers and times of the old one are dropped with its output.
+func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sessionID, answer string) (session.Record, error) {
 	claude, err := exec.LookPath("claude")
 	if err != nil {
 		return session.Record{}, fmt.Errorf("runner: %w", err)
@@ -281,12 +307,32 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	if resume {
 		flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+	} else if err := os.Remove(session.AnswersPath(o.Worktree)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fail("remove old answers: " + err.Error())
 	}
 	out, err := os.OpenFile(outPath, flags, 0o644)
 	if err != nil {
 		return fail("open output file: " + err.Error())
 	}
 	defer out.Close()
+	timeFlags := os.O_WRONLY | os.O_CREATE | os.O_APPEND
+	if !resume {
+		timeFlags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	}
+	times, err := os.OpenFile(session.TimesPath(o.Worktree), timeFlags, 0o644)
+	if err != nil {
+		return fail("open times file: " + err.Error())
+	}
+	defer times.Close()
+	offset, err := out.Seek(0, io.SeekEnd)
+	if err != nil {
+		return fail("output file: " + err.Error())
+	}
+	if answer != "" {
+		if err := session.AppendAnswer(o.Worktree, session.Answer{At: time.Now().UTC(), Text: answer}); err != nil {
+			return fail("record answer: " + err.Error())
+		}
+	}
 
 	cmd := exec.CommandContext(ctx, claude, Args(o, prompt, resume, sessionID)...)
 	cmd.Dir = o.Worktree
@@ -305,6 +351,10 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	for {
 		line, rerr := r.ReadBytes('\n')
 		if len(line) > 0 {
+			// The time only helps the log; failing to write it does not stop
+			// the session.
+			_ = session.AppendLineTime(times, offset, time.Now())
+			offset += int64(len(line))
 			if _, werr := out.Write(line); werr != nil {
 				_ = cmd.Process.Kill()
 				_ = cmd.Wait()
