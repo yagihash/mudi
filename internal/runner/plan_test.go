@@ -2,10 +2,8 @@ package runner
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/result"
@@ -79,122 +77,19 @@ func TestFailedPlanWriteIsRetriedWithoutClaudeOrDoubling(t *testing.T) {
 	}
 }
 
-func answerPlan(t *testing.T, wt string, o Options, answer string) {
-	t.Helper()
-	o.Resume, o.Prompt = true, answer
-	rec, err := Run(context.Background(), o)
-	if err != nil || rec.State() != session.Written {
-		t.Fatalf("%+v, %v", rec, err)
-	}
-}
-
-func TestAnswerToAPlanIsCommentedOnceAndClaudeIsResumed(t *testing.T) {
-	wt, fake, o := planEnv(t)
-	dir := fakeClaudeSeq(t, initLine+"\n"+planLine, resultDone)
+func TestAnswerToAPlanWritesNothingToGitHub(t *testing.T) {
+	_, fake, o := planEnv(t)
+	fakeClaudeSeq(t, initLine+"\n"+planLine, resultDone)
 	if _, err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	answerPlan(t, wt, o, "go with option B")
-
-	args := readArgs(t, filepath.Join(dir, "args-2.txt"))
-	if i := indexOf(args, "--resume"); i < 0 || args[i+1] != "sess-1" || args[len(args)-1] != "go with option B" {
-		t.Fatalf("args = %q, want --resume sess-1 and the answer", args)
+	o.Resume, o.Prompt = true, "B"
+	if rec, err := Run(context.Background(), o); err != nil || rec.State() != session.Written {
+		t.Fatal(rec, err)
 	}
+	// The plan and the done comment; the answer "B" stays in mudi.
 	c := fake.Comments(7)
-	if len(c) != 3 || !strings.HasPrefix(c[0], "Plan:") || !strings.HasPrefix(c[1], "go with option B") || !strings.HasPrefix(c[2], "ok") {
-		t.Fatalf("comments = %q, want plan, answer, done", c)
-	}
-}
-
-func TestAnswerToAPlanTwiceIsOneComment(t *testing.T) {
-	wt, fake, o := planEnv(t)
-	fakeClaudeSeq(t, initLine+"\n"+planLine, resultDone, resultDone)
-	if _, err := Run(context.Background(), o); err != nil {
-		t.Fatal(err)
-	}
-	// The answer is written, but the session fails: the record is the failed
-	// one, and answering again must not write it again. Simulate the second
-	// attempt from the same plan record.
-	saved, _, _ := session.Load(wt)
-	answerPlan(t, wt, o, "B")
-	if err := session.Save(wt, saved); err != nil {
-		t.Fatal(err)
-	}
-	answerPlan(t, wt, o, "B")
-	n := 0
-	for _, c := range fake.Comments(7) {
-		if strings.HasPrefix(c, "B\n") || c == "B" {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Errorf("answer comments = %d, want 1 (%q)", n, fake.Comments(7))
-	}
-}
-
-func TestAnswerToAPlainQuestionIsNotCommented(t *testing.T) {
-	wt, fake, o := planEnv(t)
-	fakeClaudeSeq(t, initLine+"\n"+resultQuestion, resultDone)
-	if _, err := Run(context.Background(), o); err != nil {
-		t.Fatal(err)
-	}
-	answerPlan(t, wt, o, "B")
-	if c := fake.Comments(7); len(c) != 1 || !strings.HasPrefix(c[0], "ok") {
-		t.Errorf("comments = %q, want only the done comment", c)
-	}
-}
-
-func TestAnswerThroughTheQueueIsCommentedOnce(t *testing.T) {
-	wt, fake, o := planEnv(t)
-	fakeClaudeSeq(t, resultDone)
-	// What launch.Queue leaves for a plan answer that waited for a slot.
-	rec, err := session.NewQueued("sess-1", session.OutputPath(wt),
-		session.QueuedRun{At: time.Now(), Prompt: "B", SystemPrompt: "s", Resume: true, AnswersPlan: "Plan: change a and b"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := session.Save(wt, rec); err != nil {
-		t.Fatal(err)
-	}
-	o.Resume, o.Prompt = true, "B"
-	for range 2 {
-		if _, err := Run(context.Background(), o); err != nil {
-			t.Fatal(err)
-		}
-		if err := session.Save(wt, rec); err != nil { // back to the queued record: do it again
-			t.Fatal(err)
-		}
-	}
-	n := 0
-	for _, c := range fake.Comments(7) {
-		if strings.HasPrefix(c, "B") {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Errorf("answer comments = %d, want 1 (%q)", n, fake.Comments(7))
-	}
-}
-
-func TestFailedAnswerWriteStartsNoClaude(t *testing.T) {
-	wt, fake, o := planEnv(t)
-	dir := fakeClaudeSeq(t, initLine+"\n"+planLine, resultDone)
-	if _, err := Run(context.Background(), o); err != nil {
-		t.Fatal(err)
-	}
-	fake.FailNext("POST", "/issues/7/comments", 500)
-	o.Resume, o.Prompt = true, "B"
-	if _, err := Run(context.Background(), o); err == nil {
-		t.Fatal("want an error")
-	}
-	if claudeCalls(dir) != 1 {
-		t.Errorf("claude ran %d times", claudeCalls(dir))
-	}
-	if loaded, _, _ := session.Load(wt); loaded.State() != session.Written {
-		t.Errorf("record = %+v, want the plan kept", loaded)
-	}
-	answerPlan(t, wt, o, "B")
-	if claudeCalls(dir) != 2 {
-		t.Errorf("claude ran %d times", claudeCalls(dir))
+	if len(c) != 2 || !strings.HasPrefix(c[0], "Plan:") || !strings.HasPrefix(c[1], "ok") {
+		t.Errorf("comments = %q, want the plan and the done comment only", c)
 	}
 }

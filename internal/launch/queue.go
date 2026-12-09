@@ -66,18 +66,15 @@ func (q Queue) Begin(n int, o Options) (queued bool, err error) {
 		// A live session of this issue is not queued: Start reports it.
 		return false, Start(o)
 	}
-	sessionID, answersPlan := "", ""
+	sessionID := ""
 	if hasPrev {
 		sessionID = prev.SessionID()
-		if plan, ok := prev.PendingPlan(); ok && o.Resume {
-			answersPlan = plan
-		}
 	}
 	if o.Resume && sessionID == "" {
 		return false, errors.New("launch: nothing to resume: the worktree has no recorded session id")
 	}
 	rec, err := session.NewQueued(sessionID, session.OutputPath(o.Worktree), session.QueuedRun{
-		At: q.now(), Prompt: o.Prompt, SystemPrompt: o.SystemPrompt, Model: o.Model, Resume: o.Resume, AnswersPlan: answersPlan,
+		At: q.now(), Prompt: o.Prompt, SystemPrompt: o.SystemPrompt, Model: o.Model, Resume: o.Resume,
 	})
 	if err != nil {
 		return false, err

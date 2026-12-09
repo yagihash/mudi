@@ -54,11 +54,6 @@ type QueuedRun struct {
 	// Resume continues the record's SessionID; Prompt is then the user's
 	// answer.
 	Resume bool
-	// AnswersPlan is the text of the plan the answer is for, or empty when
-	// it answers an ordinary question (or nothing). A queued record no
-	// longer holds the result that was waiting for the answer, so it keeps
-	// the plan here. Only a resume has one.
-	AnswersPlan string
 }
 
 // Record is what mudi remembers about the session of one worktree. Its fields
@@ -183,7 +178,6 @@ type storedQueued struct {
 	SystemPrompt string    `json:"system_prompt"`
 	Model        string    `json:"model,omitempty"`
 	Resume       bool      `json:"resume,omitempty"`
-	AnswersPlan  string    `json:"answers_plan,omitempty"`
 }
 
 func (r Record) validate() error {
@@ -193,8 +187,8 @@ func (r Record) validate() error {
 	switch r.state {
 	case Queued:
 		q := r.queued
-		if r.pid != 0 || r.result != nil || r.err != "" || q.At.IsZero() || q.Prompt == "" || (q.Resume && r.sessionID == "") || (q.AnswersPlan != "" && !q.Resume) {
-			return errors.New("session: a queued record needs a time and a prompt (and a session id to resume; a plan answered only by a resume), and no pid, result or error")
+		if r.pid != 0 || r.result != nil || r.err != "" || q.At.IsZero() || q.Prompt == "" || (q.Resume && r.sessionID == "") {
+			return errors.New("session: a queued record needs a time and a prompt (and a session id to resume), and no pid, result or error")
 		}
 	case Running:
 		if r.result != nil || r.err != "" || r.pid <= 0 {
@@ -229,7 +223,7 @@ func Save(worktree string, r Record) error {
 	}
 	s := stored{State: r.state, PID: r.pid, SessionID: r.sessionID, OutputFile: r.outputFile, Error: r.err}
 	if q := r.queued; q != nil {
-		s.Queued = &storedQueued{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Resume, AnswersPlan: q.AnswersPlan}
+		s.Queued = &storedQueued{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Resume}
 	}
 	if r.result != nil {
 		b, err := encodeResult(r.result)
@@ -279,7 +273,7 @@ func Load(worktree string) (r Record, ok bool, err error) {
 	}
 	r = Record{state: s.State, pid: s.PID, sessionID: s.SessionID, outputFile: s.OutputFile, err: s.Error}
 	if q := s.Queued; q != nil {
-		r.queued = &QueuedRun{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Resume, AnswersPlan: q.AnswersPlan}
+		r.queued = &QueuedRun{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Resume}
 	}
 	if len(s.Result) > 0 {
 		res, err := result.Parse(s.Result)
@@ -345,25 +339,6 @@ func nonNil(s []string) []string {
 		return []string{}
 	}
 	return s
-}
-
-// PendingPlan returns the text of the plan that the next resume of this
-// session answers: the plan a written record ended with, or the one a queued
-// answer was recorded for. It is the one place that decides whether an answer
-// is the answer to a plan (which mudi records on the issue) or to an ordinary
-// question (which it does not).
-func (r Record) PendingPlan() (string, bool) {
-	switch r.state {
-	case Written:
-		if q, ok := r.result.(result.Question); ok && q.Plan {
-			return q.Text, true
-		}
-	case Queued:
-		if r.queued.AnswersPlan != "" {
-			return r.queued.AnswersPlan, true
-		}
-	}
-	return "", false
 }
 
 // Busy reports whether a live runner works on the record: it runs claude, or

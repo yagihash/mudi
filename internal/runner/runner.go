@@ -105,9 +105,6 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 			return session.Record{}, errors.New("runner: nothing to resume: the worktree has no recorded session id")
 		}
 		sessionID = prev.SessionID()
-		if err := o.writeAnswer(ctx, prev); err != nil {
-			return session.Record{}, err
-		}
 	}
 	rec, err := o.runClaude(ctx, o.Prompt, o.Resume, sessionID)
 	if err != nil || rec.State() != session.Finished {
@@ -223,30 +220,9 @@ func (o Options) write(ctx context.Context, rec session.Record) error {
 	return nil
 }
 
-// writeAnswer records the user's answer to a plan (o.Prompt of a resume) as a
-// comment on the issue, before claude is resumed with it. It is done here,
-// in the runner, and ahead of starting claude, not by mudi's screen when the
-// user presses enter: the runner is what runs after the answer has been
-// queued or started, and when this fails nothing has moved (the record still
-// holds the plan), so asking again, or retrying, writes it. The key names the
-// plan and the answer, so repeating it, or resuming again after claude
-// failed, leaves one comment. An answer to an ordinary question is not
-// written.
-func (o Options) writeAnswer(ctx context.Context, prev session.Record) error {
-	plan, ok := prev.PendingPlan()
-	if !ok {
-		return nil
-	}
-	if o.GitHub == nil {
-		return errors.New("runner: no GitHub client to record the answer to the plan")
-	}
-	key := markKey("answer", planKey(prev.SessionID(), plan), o.Prompt)
-	_, err := o.GitHub.AddComment(ctx, o.Repo, o.Issue, key, o.Prompt)
-	return err
-}
-
 // planKey is the key of a plan's comment: the same plan of the same session
-// is written once, and another plan of that session is another comment.
+// is written once, and another plan of that session is another comment. The
+// user's answer to a plan is not written to GitHub.
 func planKey(sessionID, plan string) string { return markKey("plan", sessionID, plan) }
 
 // writeDone adds the labels claude returned and writes its comment. The
