@@ -345,11 +345,13 @@ func TestFailedSendReopensTheInputWithTheTypedText(t *testing.T) {
 		if m.input == nil || string(m.input.text) != "yes please" || m.input.number != tc.issue {
 			t.Fatalf("%s: input = %+v", tc.verb, m.input)
 		}
-		if strings.ContainsAny(m.msg, "\x1b\n") || !strings.HasPrefix(m.msg, tc.message) {
-			t.Errorf("%s: message = %q", tc.verb, m.msg)
+		screen := strip(m.render())
+		if !strings.Contains(screen, "yes please") || !strings.Contains(screen, tc.message) {
+			t.Errorf("%s: screen lacks the typed text or the error:\n%s", tc.verb, screen)
 		}
-		if got := m.render(); !strings.Contains(got, "yes please") {
-			t.Errorf("%s: view lacks the typed text", tc.verb)
+		// typing clears the error
+		if typed := typeText(m, "!"); strings.Contains(strip(typed.render()), "boom") {
+			t.Errorf("%s: error stays after typing", tc.verb)
 		}
 		// enter again sends the same text to an Actions that works
 		f.err = nil

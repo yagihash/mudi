@@ -88,7 +88,11 @@ func key(k string) string { return lipgloss.NewStyle().Bold(true).Render(k) }
 
 func (m Model) keyLine() string {
 	if m.input != nil {
-		return lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(key("enter") + " send  " + key("esc") + " cancel")
+		line := key("enter") + " send  " + key("esc") + " cancel"
+		if m.input.err != "" {
+			line += "  " + paint(toneAttention, m.input.err)
+		}
+		return lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(line)
 	}
 	line := strings.Join([]string{
 		m.enterKey(),

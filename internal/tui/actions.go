@@ -53,6 +53,9 @@ type input struct {
 	number int
 	action state.Action
 	text   []rune
+	// err is why the last send failed. The input hides the message line, so
+	// the key line shows it until the user changes the text.
+	err string
 }
 
 func (in *input) prompt() string {
@@ -112,7 +115,9 @@ func (m Model) acted(msg actedMsg) (Model, tea.Cmd) {
 	if msg.err != nil {
 		m.msg, m.msgTone = oneLine(msg.failed+msg.err.Error()), toneAttention
 		if msg.reopen != nil {
-			m.input = msg.reopen
+			in := *msg.reopen
+			in.err = m.msg
+			m.input = &in
 		}
 	} else {
 		m.msg, m.msgTone = msg.text, toneMuted
@@ -149,6 +154,7 @@ func (m Model) updateInput(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		if n := len(in.text); n > 0 {
 			next := *in
 			next.text = in.text[: n-1 : n-1]
+			next.err = ""
 			m.input = &next
 		}
 	case "enter":
@@ -162,6 +168,7 @@ func (m Model) updateInput(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 // with returns the input with s typed at the end, without control characters.
 func (in *input) with(s string) *input {
 	next := *in
+	next.err = ""
 	next.text = append(in.text[:len(in.text):len(in.text)], []rune(textsafe.Line(s))...)
 	return &next
 }
