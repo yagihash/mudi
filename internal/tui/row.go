@@ -68,7 +68,7 @@ func (l Layout) Row(is state.Issue, cursor bool) string {
 	sp := strings.Repeat(" ", gap)
 	line := mark + sp +
 		pad(cell{text: numberText(is), tone: toneMuted}, l.numW) + sp +
-		title + strings.Repeat(" ", l.titleW-lipgloss.Width(plain)) + sp +
+		title + strings.Repeat(" ", max(l.titleW-lipgloss.Width(plain), 0)) + sp +
 		pad(sessionCell(is), sessionWidth) + sp +
 		pad(outcomeCell(is), outcomeWidth) + sp +
 		pad(prCell(is), prWidth) + sp +
@@ -143,10 +143,13 @@ func pad(c cell, width int) string {
 		c.text = truncate(c.text, width)
 		w = lipgloss.Width(c.text)
 	}
-	return paint(c.tone, c.text) + strings.Repeat(" ", width-w)
+	return paint(c.tone, c.text) + strings.Repeat(" ", max(width-w, 0))
 }
 
-// truncate cuts s to width display columns and marks the cut with "…".
+// truncate cuts s to width display columns and marks the cut with "…". It
+// measures every candidate as a whole with lipgloss.Width, because the width
+// of a grapheme cluster (an emoji with U+FE0F, say) is not the sum of the
+// widths of its runes.
 func truncate(s string, width int) string {
 	if width <= 0 {
 		return ""
@@ -154,17 +157,18 @@ func truncate(s string, width int) string {
 	if lipgloss.Width(s) <= width {
 		return s
 	}
-	var b strings.Builder
-	used := 0
-	for _, r := range s {
-		w := lipgloss.Width(string(r))
-		if used+w > width-lipgloss.Width(ellipsis) {
+	best := 0 // byte length of the longest prefix that fits with the ellipsis
+	for i := range s {
+		if lipgloss.Width(s[:i]+ellipsis) > width {
 			break
 		}
-		b.WriteRune(r)
-		used += w
+		best = i
 	}
-	return b.String() + ellipsis
+	out := s[:best] + ellipsis
+	if lipgloss.Width(out) > width { // not even the ellipsis fits
+		return ""
+	}
+	return out
 }
 
 // sanitize drops the control characters of a text that came from outside, so
