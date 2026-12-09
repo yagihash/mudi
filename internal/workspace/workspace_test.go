@@ -1,0 +1,235 @@
+package workspace
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func run(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, stderr.String())
+	}
+	return stdout.String()
+}
+
+// bareRemote makes a bare repository with one commit and returns its path.
+func bareRemote(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(t, src, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(src, "README"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(t, src, "add", ".")
+	run(t, src, "commit", "-q", "-m", "init")
+	bare := filepath.Join(root, "remote.git")
+	run(t, root, "clone", "-q", "--bare", src, bare)
+	return bare
+}
+
+func TestDataDir(t *testing.T) {
+	if got := DataDir("/xdg", "/home/u"); got != "/xdg/mudi" {
+		t.Errorf("with XDG_DATA_HOME: %q", got)
+	}
+	if got := DataDir("", "/home/u"); got != "/home/u/.local/share/mudi" {
+		t.Errorf("without XDG_DATA_HOME: %q", got)
+	}
+}
+
+func TestDefaultDataDirReadsEnv(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "/xdg")
+	got, err := DefaultDataDir()
+	if err != nil || got != "/xdg/mudi" {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+func TestEnsureCloneTwice(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	remote := bareRemote(t)
+
+	a, err := EnsureClone(ctx, data, "o", "r", remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a != filepath.Join(data, "repos", "o", "r") {
+		t.Errorf("path = %q", a)
+	}
+	if _, err := os.Stat(filepath.Join(a, "README")); err != nil {
+		t.Errorf("clone has no checkout: %v", err)
+	}
+	// A second call must not touch the existing clone, even with a bad URL.
+	b, err := EnsureClone(ctx, data, "o", "r", "/nonexistent")
+	if err != nil || b != a {
+		t.Fatalf("second call: %q, %v", b, err)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(a))
+	if len(entries) != 1 {
+		t.Errorf("want one clone, got %d entries", len(entries))
+	}
+}
+
+func TestEnsureCloneRecoversFromPartial(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	partial := ClonePath(data, "o", "r") + ".partial"
+	if err := os.MkdirAll(partial, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(partial, "junk"), nil, 0o644)
+	if _, err := EnsureClone(ctx, data, "o", "r", bareRemote(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(partial); !os.IsNotExist(err) {
+		t.Errorf("partial dir left behind: %v", err)
+	}
+}
+
+func setup(t *testing.T) (ctx context.Context, data, clone string) {
+	t.Helper()
+	ctx = context.Background()
+	data = t.TempDir()
+	clone, err := EnsureClone(ctx, data, "o", "r", bareRemote(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ctx, data, clone
+}
+
+func TestEnsureWorktreeTwice(t *testing.T) {
+	ctx, data, clone := setup(t)
+	want := filepath.Join(data, "worktrees", "o", "r", "issue-7")
+	for i := 0; i < 2; i++ {
+		got, err := EnsureWorktree(ctx, clone, data, "o", "r", 7)
+		if err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+		if got != want {
+			t.Fatalf("path = %q, want %q", got, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(want, "README")); err != nil {
+		t.Errorf("worktree not checked out: %v", err)
+	}
+	list := run(t, clone, "worktree", "list", "--porcelain")
+	if n := strings.Count(list, "issue-7"); n != 1 {
+		t.Errorf("worktree listed %d times:\n%s", n, list)
+	}
+	if !strings.Contains(list, "detached") {
+		t.Errorf("worktree is not detached:\n%s", list)
+	}
+}
+
+func TestEnsureWorktreeEmptyDirLeftBehind(t *testing.T) {
+	ctx, data, clone := setup(t)
+	path := WorktreePath(data, "o", "r", 1)
+	os.MkdirAll(path, 0o755)
+	if _, err := EnsureWorktree(ctx, clone, data, "o", "r", 1); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(run(t, clone, "worktree", "list"), "issue-1") {
+		t.Error("worktree not registered")
+	}
+}
+
+func TestEnsureWorktreeUnregisteredDirIsAnError(t *testing.T) {
+	ctx, data, clone := setup(t)
+	path := WorktreePath(data, "o", "r", 2)
+	os.MkdirAll(path, 0o755)
+	os.WriteFile(filepath.Join(path, "stray"), nil, 0o644)
+	_, err := EnsureWorktree(ctx, clone, data, "o", "r", 2)
+	if err == nil || !strings.Contains(err.Error(), "not a worktree") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(path, "stray")); err != nil {
+		t.Errorf("stray file was touched: %v", err)
+	}
+}
+
+func TestEnsureWorktreeRecreatesAfterDirectoryDeleted(t *testing.T) {
+	ctx, data, clone := setup(t)
+	path, err := EnsureWorktree(ctx, clone, data, "o", "r", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(path)
+	if _, err := EnsureWorktree(ctx, clone, data, "o", "r", 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(path, "README")); err != nil {
+		t.Error(err)
+	}
+	if n := strings.Count(run(t, clone, "worktree", "list"), "issue-3"); n != 1 {
+		t.Errorf("listed %d times", n)
+	}
+}
+
+func TestExcludeIdempotentAndEffective(t *testing.T) {
+	ctx, data, clone := setup(t)
+	wt, err := EnsureWorktree(ctx, clone, data, "o", "r", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureWorktree(ctx, clone, data, "o", "r", 4); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureExclude(ctx, clone); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(clone, ".git", "info", "exclude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	for _, want := range []string{"repos/", ".mudi/"} {
+		n := 0
+		for _, l := range lines {
+			if l == want {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%q appears %d times in:\n%s", want, n, b)
+		}
+	}
+	for _, p := range []string{"repos/x", ".mudi/x"} {
+		full := filepath.Join(wt, p)
+		os.MkdirAll(filepath.Dir(full), 0o755)
+		os.WriteFile(full, []byte("x"), 0o644)
+	}
+	if out := run(t, wt, "status", "--porcelain"); out != "" {
+		t.Errorf("status not clean:\n%s", out)
+	}
+}
+
+func TestExcludeKeepsExistingContent(t *testing.T) {
+	ctx, _, clone := setup(t)
+	file := filepath.Join(clone, ".git", "info", "exclude")
+	os.WriteFile(file, []byte("custom"), 0o644)
+	if err := EnsureExclude(ctx, clone); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(file)
+	if string(b) != "custom\nrepos/\n.mudi/\n" {
+		t.Errorf("got %q", b)
+	}
+}
