@@ -57,11 +57,10 @@ type Options struct {
 	Prompt string
 	// SystemPrompt is passed with --append-system-prompt.
 	SystemPrompt string
-	// Resume continues the session in the worktree's record.
-	Resume bool
-	// Answer says Prompt is the user's answer to the session's question, not
-	// an instruction; it is recorded for the Session log. It needs Resume.
-	Answer bool
+	// Mode says whether the run continues the session in the worktree's
+	// record, and whether Prompt is the user's answer to its question (not an
+	// instruction); an answer is recorded for the Session log.
+	Mode session.Mode
 	// Model is passed with --model when non-empty.
 	Model string
 }
@@ -88,9 +87,6 @@ func Args(o Options, prompt string, resume bool, sessionID string) []string {
 // A Finished record whose runner is gone is a result that was not written:
 // Run then writes it without running claude, whatever o asks.
 func Run(ctx context.Context, o Options) (session.Record, error) {
-	if o.Answer && !o.Resume {
-		return session.Record{}, errors.New("runner: an answer continues a recorded session")
-	}
 	prev, hasPrev, err := session.Load(o.Worktree)
 	if err != nil {
 		return session.Record{}, err
@@ -109,19 +105,19 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 		return o.deliver(ctx, owned)
 	}
 	sessionID := ""
-	if o.Resume {
+	if o.Mode.Resumes() {
 		if !hasPrev || prev.SessionID() == "" {
 			return session.Record{}, errors.New("runner: nothing to resume: the worktree has no recorded session id")
 		}
 		sessionID = prev.SessionID()
 	}
 	var answer answerRun
-	if o.Answer {
+	if o.Mode.Answers() {
 		if answer, err = o.answerRun(prev, hasPrev); err != nil {
 			return session.Record{}, err
 		}
 	}
-	rec, err := o.runClaude(ctx, o.Prompt, o.Resume, sessionID, answer)
+	rec, err := o.runClaude(ctx, o.Prompt, o.Mode.Resumes(), sessionID, answer)
 	if err != nil || rec.State() != session.Finished {
 		return rec, err
 	}
@@ -318,11 +314,10 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	}
 	outPath := session.OutputPath(o.Worktree)
 	running := func(id string) (session.Record, error) {
-		r, err := session.NewRunning(os.Getpid(), id, outPath)
-		if err != nil || answer.seq == 0 {
-			return r, err
+		if answer.seq == 0 {
+			return session.NewRunning(os.Getpid(), id, outPath)
 		}
-		return r.ForAnswer(answer.seq)
+		return session.NewRunningForAnswer(os.Getpid(), id, outPath, answer.seq)
 	}
 	rec, err := running(sessionID)
 	if err != nil {
@@ -332,9 +327,12 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 		return session.Record{}, err
 	}
 	fail := func(msg string) (session.Record, error) {
-		failed, err := session.NewFailed(rec.SessionID(), outPath, msg)
-		if err == nil && answer.seq > 0 {
-			failed, err = failed.ForAnswer(answer.seq)
+		var failed session.Record
+		var err error
+		if answer.seq > 0 {
+			failed, err = session.NewFailedForAnswer(rec.SessionID(), outPath, msg, answer.seq)
+		} else {
+			failed, err = session.NewFailed(rec.SessionID(), outPath, msg)
 		}
 		if err != nil {
 			return session.Record{}, err

@@ -87,7 +87,7 @@ func TestRunnerLogShowsAskYouDoneOnceEach(t *testing.T) {
 	}
 
 	// The answer's run fails, then is tried again with the same answer.
-	o.Resume, o.Answer, o.Prompt = true, true, "the\nmudi repo\x1b"
+	o.Mode, o.Prompt = session.ModeAnswer, "the\nmudi repo\x1b"
 	fakeClaude(t, 1, initLine)
 	if rec, err := runner.Run(context.Background(), o); err != nil || rec.State() != session.Failed {
 		t.Fatalf("want a failed record: %v %v", rec.State(), err)
@@ -120,7 +120,7 @@ func TestRunnerLogShowsAskYouDoneOnceEach(t *testing.T) {
 		}
 	}
 	// A fresh start drops the old answers.
-	o.Resume, o.Answer, o.Prompt = false, false, "again"
+	o.Mode, o.Prompt = session.ModeFresh, "again"
 	fakeClaude(t, 0, initLine, askLine)
 	if _, err := runner.Run(context.Background(), o); err != nil {
 		t.Fatal(err)

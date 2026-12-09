@@ -28,13 +28,6 @@ func answerTexts(t *testing.T, wt string) []string {
 	return out
 }
 
-func TestAnswerNeedsResume(t *testing.T) {
-	wt := worktree(t)
-	if _, err := Run(context.Background(), Options{Worktree: wt, Prompt: "x", Answer: true}); err == nil {
-		t.Error("an answer without a session to continue was run")
-	}
-}
-
 func TestAnInstructionIsNotRecordedAsAnAnswer(t *testing.T) {
 	wt := worktree(t)
 	fakeClaude(t, []string{initLine, resultQuestion}, 0)
@@ -44,7 +37,7 @@ func TestAnInstructionIsNotRecordedAsAnAnswer(t *testing.T) {
 	// A retry that resumes with the instruction (the first run printed its
 	// session id and then died) is not an answer either.
 	fakeClaude(t, []string{initLine, resultQuestion}, 0)
-	if _, err := Run(context.Background(), Options{Worktree: wt, Prompt: "the instruction", SystemPrompt: "s", Resume: true}); err != nil {
+	if _, err := Run(context.Background(), Options{Worktree: wt, Prompt: "the instruction", SystemPrompt: "s", Mode: session.ModeResume}); err != nil {
 		t.Fatal(err)
 	}
 	if got := answerTexts(t, wt); len(got) != 0 {
@@ -57,14 +50,14 @@ func TestAnInstructionIsNotRecordedAsAnAnswer(t *testing.T) {
 // must not be taken for the retry of the first.
 func TestSameAnswerTwiceInARowIsTwoAnswers(t *testing.T) {
 	wt := worktree(t)
-	o := Options{Worktree: wt, Prompt: "yes", SystemPrompt: "s", Resume: true, Answer: true}
+	o := Options{Worktree: wt, Prompt: "yes", SystemPrompt: "s", Mode: session.ModeAnswer}
 	out := session.OutputPath(wt)
 	if err := session.AppendAnswer(wt, session.Answer{Seq: 1, At: time.Now(), Text: "yes"}); err != nil {
 		t.Fatal(err)
 	}
 	// The second answer's run died before it wrote its answer.
 	dead := mk(t)(session.NewRunning(deadPid(t), "sess-1", out))
-	if err := session.Save(wt, mk(t)(dead.ForAnswer(2))); err != nil {
+	if err := session.Save(wt, mk(t)(session.NewRunningForAnswer(dead.PID(), dead.SessionID(), dead.OutputFile(), 2))); err != nil {
 		t.Fatal(err)
 	}
 	fakeClaude(t, []string{initLine, resultQuestion}, 0)
@@ -80,7 +73,7 @@ func TestSameAnswerTwiceInARowIsTwoAnswers(t *testing.T) {
 // answer: one line, however many times it is tried.
 func TestRetriedAnswerIsRecordedOnce(t *testing.T) {
 	wt := worktree(t)
-	o := Options{Worktree: wt, Prompt: "yes", SystemPrompt: "s", Resume: true, Answer: true}
+	o := Options{Worktree: wt, Prompt: "yes", SystemPrompt: "s", Mode: session.ModeAnswer}
 	if err := session.AppendAnswer(wt, session.Answer{Seq: 1, At: time.Now(), Text: "yes"}); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +81,7 @@ func TestRetriedAnswerIsRecordedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := mk(t)(session.NewFailed("sess-1", session.OutputPath(wt), "boom"))
-	if err := session.Save(wt, mk(t)(failed.ForAnswer(2))); err != nil {
+	if err := session.Save(wt, mk(t)(session.NewFailedForAnswer(failed.SessionID(), failed.OutputFile(), failed.Error(), 2))); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -160,7 +153,7 @@ func TestSubIssueFailureMidRoundIsContinuedFromTheRecord(t *testing.T) {
 		t.Fatalf("claude ran %d times", claudeCalls(dir))
 	}
 
-	o.Resume = true
+	o.Mode = session.ModeResume
 	rec, err = Run(context.Background(), o)
 	if err != nil || rec.State() != session.Written {
 		t.Fatalf("retry: %+v, %v", rec, err)

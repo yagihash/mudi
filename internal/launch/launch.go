@@ -31,8 +31,8 @@ const SessionCommand = "__session"
 // of sessions running at once. Start does not take the place from the queue.
 var ErrQueued = errors.New("launch: the session is queued; the queue starts it")
 
-// Options describes one start. Resume continues the recorded session; Answer
-// says Prompt is the user's answer to its question (it needs Resume).
+// Options describes one start. Mode says whether it continues the recorded
+// session and whether Prompt is the user's answer to its question.
 type Options struct {
 	runner.Options
 	// Exe is the program run as the runner; empty means mudi's own
@@ -47,21 +47,21 @@ func Args(o runner.Options) []string {
 	if o.Model != "" {
 		args = append(args, "-model", o.Model)
 	}
-	if o.Resume {
+	if o.Mode.Resumes() {
 		args = append(args, "-resume")
 	}
-	if o.Answer {
+	if o.Mode.Answers() {
 		args = append(args, "-answer")
 	}
 	return args
 }
 
 // Retry runs a failed session again: it resumes the recorded session when the
-// record has a session id, and starts from the beginning otherwise. o.Resume
+// record has a session id, and starts from the beginning otherwise. o.Mode
 // is decided here. When the record holds a result that was not written to
 // GitHub, the runner writes it again and does not run claude for it.
 //
-// o.Answer says whether o.Prompt is a user's answer. The caller knows: the
+// o.Mode says whether o.Prompt is a user's answer. The caller knows: the
 // prompt of a session that failed before its first answer is the instruction,
 // which the Session log must not show as something the user said. Retry runs
 // an answer again as the same answer (the log keeps one line for it), and an
@@ -71,9 +71,14 @@ func Retry(o Options) error {
 	if err != nil {
 		return err
 	}
-	o.Resume = ok && rec.SessionID() != ""
-	if o.Answer && !o.Resume {
+	if ok && rec.SessionID() != "" {
+		if !o.Mode.Resumes() {
+			o.Mode = session.ModeResume
+		}
+	} else if o.Mode.Answers() {
 		return errors.New("launch: nothing to answer: the worktree has no recorded session id")
+	} else {
+		o.Mode = session.ModeFresh
 	}
 	return Start(o)
 }
@@ -93,9 +98,6 @@ func Start(o Options) error { return start(o, false) }
 // only case that may start over a queued record. It is the one place that
 // decides what a start does to a queued session.
 func start(o Options, fromQueue bool) error {
-	if o.Answer && !o.Resume {
-		return errors.New("launch: an answer continues a recorded session")
-	}
 	if o.Worktree == "" || o.Prompt == "" || o.Repo == (config.Repo{}) || o.Issue <= 0 {
 		return errors.New("launch: worktree, prompt, repo and issue are required")
 	}
@@ -128,7 +130,7 @@ func start(o Options, fromQueue bool) error {
 	if hasPrev && prev.State() == session.Queued && !fromQueue {
 		return ErrQueued
 	}
-	if o.Resume && (!hasPrev || prev.SessionID() == "") {
+	if o.Mode.Resumes() && (!hasPrev || prev.SessionID() == "") {
 		return errors.New("launch: nothing to resume: the worktree has no recorded session id")
 	}
 

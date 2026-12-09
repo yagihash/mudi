@@ -86,12 +86,19 @@ func worktree(t *testing.T) string {
 // opts sets up a runner that handles issue 7 of o/r. The runner process can
 // not reach the in-process fake GitHub, so it is pointed at a host nothing
 // listens on: a write fails, a session with nothing to write does not mind.
+func modeOf(resume bool) session.Mode {
+	if resume {
+		return session.ModeResume
+	}
+	return session.ModeFresh
+}
+
 func opts(t *testing.T, wt string, resume bool) Options {
 	stopRunners(t)
 	t.Setenv("GH_HOST", "127.0.0.1:1")
 	t.Setenv("GH_TOKEN", "x")
 	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
-	return Options{Options: runner.Options{Worktree: wt, Repo: config.Repo{Owner: "o", Name: "r"}, Issue: 7, Prompt: "go", SystemPrompt: "sp", Resume: resume}, Exe: mudi(t)}
+	return Options{Options: runner.Options{Worktree: wt, Repo: config.Repo{Owner: "o", Name: "r"}, Issue: 7, Prompt: "go", SystemPrompt: "sp", Mode: modeOf(resume)}, Exe: mudi(t)}
 }
 
 // waitKind polls until the worktree reads back as kind.
@@ -540,13 +547,13 @@ func TestRetryInstructionIsNotAnAnswerButAnAnswerIs(t *testing.T) {
 	if err := session.Save(wt, mk(t)(session.NewFailed("sess-1", session.OutputPath(wt), "boom"))); err != nil {
 		t.Fatal(err)
 	}
-	o.Prompt, o.Answer = "my answer", true
+	o.Prompt, o.Mode = "my answer", session.ModeAnswer
 	for range 2 {
 		if err := Retry(o); err != nil {
 			t.Fatal(err)
 		}
 		waitRecord(t, wt, session.Written)
-		if err := session.Save(wt, mk(t)(mk(t)(session.NewFailed("sess-1", session.OutputPath(wt), "boom")).ForAnswer(1))); err != nil {
+		if err := session.Save(wt, mk(t)(session.NewFailedForAnswer("sess-1", session.OutputPath(wt), "boom", 1))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -557,7 +564,7 @@ func TestRetryInstructionIsNotAnAnswerButAnAnswerIs(t *testing.T) {
 	// An answer has nothing to continue without a session id.
 	wt2 := worktree(t)
 	o2 := opts(t, wt2, false)
-	o2.Answer = true
+	o2.Mode = session.ModeAnswer
 	if err := Retry(o2); err == nil {
 		t.Error("an answer with no recorded session was started")
 	}
