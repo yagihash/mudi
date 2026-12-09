@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
 	"github.com/yagihash/mudi/internal/state"
@@ -37,12 +38,15 @@ func newQueueEnv(t *testing.T, line string) *queueEnv {
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("GH_HOST", "127.0.0.1:1") // the runner's GitHub: unreachable, and never needed for these results
+	t.Setenv("GH_TOKEN", "x")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return &queueEnv{t: t, data: data, dir: dir, clock: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)}
 }
 
 func (e *queueEnv) queue(max int) Queue {
-	return Queue{DataDir: e.data, Owner: "o", Repo: "r", Max: max, Exe: mudi(e.t), Now: func() time.Time {
+	return Queue{DataDir: e.data, Repo: config.Repo{Owner: "o", Name: "r"}, Max: max, Exe: mudi(e.t), Now: func() time.Time {
 		e.clock = e.clock.Add(time.Second)
 		return e.clock
 	}}

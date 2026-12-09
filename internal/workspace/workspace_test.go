@@ -250,7 +250,7 @@ func TestIssueWorktreesListsIssueDirsInNumberOrder(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(base, "issue-x"), 0o755)
 	_ = os.WriteFile(filepath.Join(base, "issue-3"), nil, 0o644)
 	got, err := IssueWorktrees(data, "o", "r")
-	want := []string{WorktreePath(data, "o", "r", 2), WorktreePath(data, "o", "r", 7), WorktreePath(data, "o", "r", 10)}
+	want := []IssueWorktree{{2, WorktreePath(data, "o", "r", 2)}, {7, WorktreePath(data, "o", "r", 7)}, {10, WorktreePath(data, "o", "r", 10)}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, %v; want %v", got, err, want)
 	}

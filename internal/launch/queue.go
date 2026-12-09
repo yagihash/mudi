@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/session"
 	"github.com/yagihash/mudi/internal/workspace"
 )
@@ -20,8 +21,7 @@ var mu sync.Mutex
 // as queued records and are started oldest first when a slot frees up.
 type Queue struct {
 	DataDir string
-	Owner   string
-	Repo    string
+	Repo    config.Repo
 	// Max is the most sessions running at once (config.MaxSessions).
 	Max int
 	// Exe is the runner program; empty means mudi's own executable (tests
@@ -48,7 +48,8 @@ func (q Queue) Begin(n int, o Options) (queued bool, err error) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	o.Worktree = workspace.WorktreePath(q.DataDir, q.Owner, q.Repo, n)
+	o.Worktree = workspace.WorktreePath(q.DataDir, q.Repo.Owner, q.Repo.Name, n)
+	o.Repo, o.Issue = q.Repo, n
 	o.Exe = q.Exe
 	prev, hasPrev, err := session.Load(o.Worktree)
 	if err != nil {
@@ -90,17 +91,18 @@ func (q Queue) Fill() (started []string, err error) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	wts, err := workspace.IssueWorktrees(q.DataDir, q.Owner, q.Repo)
+	wts, err := workspace.IssueWorktrees(q.DataDir, q.Repo.Owner, q.Repo.Name)
 	if err != nil {
 		return nil, err
 	}
 	running := 0
 	type waiting struct {
-		wt  string
+		wt  workspace.IssueWorktree
 		rec session.Record
 	}
 	var queue []waiting
-	for _, wt := range wts {
+	for _, iw := range wts {
+		wt := iw.Path
 		rec, ok, err := session.Load(wt)
 		if err != nil {
 			return nil, err
@@ -108,7 +110,7 @@ func (q Queue) Fill() (started []string, err error) {
 		switch {
 		case !ok:
 		case rec.State == session.Queued:
-			queue = append(queue, waiting{wt, rec})
+			queue = append(queue, waiting{iw, rec})
 		case live(rec):
 			running++
 		}
@@ -122,26 +124,27 @@ func (q Queue) Fill() (started []string, err error) {
 		}
 		r := w.rec.Queued
 		o := Options{Exe: q.Exe}
-		o.Worktree, o.Prompt, o.SystemPrompt, o.Model, o.Resume = w.wt, r.Prompt, r.SystemPrompt, r.Model, r.Resume
+		o.Repo, o.Issue = q.Repo, w.wt.Number
+		o.Worktree, o.Prompt, o.SystemPrompt, o.Model, o.Resume = w.wt.Path, r.Prompt, r.SystemPrompt, r.Model, r.Resume
 		if err := Start(o); err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		running++
-		started = append(started, w.wt)
+		started = append(started, w.wt.Path)
 	}
 	return started, errors.Join(errs...)
 }
 
 // running counts the live runners of the repository's issues.
 func (q Queue) running() (int, error) {
-	wts, err := workspace.IssueWorktrees(q.DataDir, q.Owner, q.Repo)
+	wts, err := workspace.IssueWorktrees(q.DataDir, q.Repo.Owner, q.Repo.Name)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
-	for _, wt := range wts {
-		rec, ok, err := session.Load(wt)
+	for _, iw := range wts {
+		rec, ok, err := session.Load(iw.Path)
 		if err != nil {
 			return 0, err
 		}
@@ -152,4 +155,4 @@ func (q Queue) running() (int, error) {
 	return n, nil
 }
 
-func live(r session.Record) bool { return r.State == session.Running && session.Alive(r.PID) }
+func live(r session.Record) bool { return r.Busy() }
