@@ -1,8 +1,21 @@
 # mudi
 
-> **Status:** being rebuilt. The previous implementation has been removed. `mudi` with no arguments opens the issue screen (it needs `gh` to be logged in, and a target repository: run it inside a clone of it, or set `repo` in `config.toml`); `mudi version` prints the version.
+`mudi` is a TUI that lists the issues of a single GitHub repository used for issue management and lets you hand a selected issue to a `claude -p` session that mudi runs in the background. Claude decides which repository to work in and clones it into the session's worktree. When Claude has a question, you answer it in mudi's screen. Writes back to the management repository (labels, comments, sub-issues) are performed by mudi from the JSON Claude returns.
 
-mudi will be a TUI that lists the issues of a single GitHub repository used for issue management and lets you hand a selected issue to a `claude -p` session that mudi runs in the background. Claude decides which repository to work in and clones it into the session's worktree; when Claude has a question, you answer it in mudi's screen. Writes back to the management repository (labels, comments, sub-issues) are performed by mudi from the JSON Claude returns.
+## Requirements
+
+- `gh`, logged in (`gh auth login`)
+- `claude` on your `PATH`
+- `git`
+
+## Usage
+
+```sh
+mudi           # open the issue screen
+mudi version   # print the version
+```
+
+The management repository is the GitHub repository of the clone you start mudi in (its `origin` remote). Outside such a clone, mudi uses `repo` from `config.toml`; if neither exists, it exits with an error.
 
 ## Installation
 
@@ -20,7 +33,42 @@ go install github.com/yagihash/mudi/cmd/mudi@latest
 
 ## Configuration
 
-mudi reads `~/.config/mudi/config.toml` (or `$XDG_CONFIG_HOME/mudi/config.toml`). To replace the built-in system prompt given to Claude, put your own in `system-prompt.md` next to it; an unreadable or empty file is an error, not a fallback to the default.
+mudi reads `~/.config/mudi/config.toml` (or `$XDG_CONFIG_HOME/mudi/config.toml`). A missing file means the defaults; unknown keys and invalid values are errors.
+
+| Key            | Default                | Meaning |
+| -------------- | ---------------------- | ------- |
+| `repo`         | unset                  | Management repository as `owner/name`, used when mudi is not started inside a clone of a GitHub repository. |
+| `query`        | `is:open assignee:@me` | GitHub issue search qualifiers selecting the issues to list. |
+| `max_sessions` | `3`                    | How many `claude` sessions run at once (1 or more); the rest are queued. |
+| `model`        | unset                  | Model passed to `claude` with `--model`. When unset or empty, `--model` is not passed. |
+
+```toml
+repo = "yourname/issues"
+query = "is:open assignee:@me label:ready"
+max_sessions = 2
+model = "sonnet"
+```
+
+To replace the built-in system prompt given to Claude, put your own in `system-prompt.md` next to `config.toml`; an unreadable or empty file is an error, not a fallback to the default.
+
+## Screen
+
+The list has four sections, in this order: **In review**, **Not started**, **In progress**, **Done**. The right side shows the session log of the selected issue, or its body.
+
+| Key | Action |
+| --- | ------ |
+| `j` / `k`, arrows | Move the selection |
+| `enter` | Depends on the section: start a session (Not started); answer Claude's question (In progress, waiting for input); open the plan screen (In progress, stopped with a plan); retry (In progress, failed); request changes (In review) |
+| `tab` | Switch the right side between the session log and the issue body |
+| `o` | Open the issue in the browser |
+| `r` | Reload |
+| `q` | Quit |
+
+When a session stops with a plan, `enter` opens the plan screen, which shows the plan. There: `a` approves it, `x` rejects it, `enter` types changes to request, `j`/`k` and `pgup`/`pgdown` scroll, and `esc` goes back. In any text input, `enter` sends and `esc` cancels.
+
+## Data
+
+mudi keeps its data in `~/.local/share/mudi` (or `$XDG_DATA_HOME/mudi`): the management repository's clone under `repos/`, one worktree per issue under `worktrees/<owner>/<name>/issue-<n>`, and the record of finished issues under `done/<owner>/<name>/issue-<n>.json`.
 
 ## Development
 
