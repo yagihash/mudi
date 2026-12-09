@@ -48,7 +48,7 @@ func (q Queue) Begin(n int, o Options) (queued bool, err error) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	o.Worktree = workspace.WorktreePath(q.DataDir, q.Repo.Owner, q.Repo.Name, n)
+	o.Worktree = workspace.WorktreePath(q.DataDir, q.Repo, n)
 	o.Repo, o.Issue = q.Repo, n
 	o.Exe = q.Exe
 	prev, hasPrev, err := session.Load(o.Worktree)
@@ -91,7 +91,7 @@ func (q Queue) Fill() (started []string, err error) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	wts, err := workspace.IssueWorktrees(q.DataDir, q.Repo.Owner, q.Repo.Name)
+	wts, err := workspace.IssueWorktrees(q.DataDir, q.Repo)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func (q Queue) Fill() (started []string, err error) {
 
 // running counts the live runners of the repository's issues.
 func (q Queue) running() (int, error) {
-	wts, err := workspace.IssueWorktrees(q.DataDir, q.Repo.Owner, q.Repo.Name)
+	wts, err := workspace.IssueWorktrees(q.DataDir, q.Repo)
 	if err != nil {
 		return 0, err
 	}

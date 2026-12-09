@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/yagihash/mudi/internal/config"
 )
 
 // excludeLines are the paths mudi keeps inside the management repository's
@@ -38,24 +40,24 @@ func DefaultDataDir() (string, error) {
 }
 
 // ClonePath is where mudi keeps its own clone of owner/repo.
-func ClonePath(dataDir, owner, repo string) string {
-	return filepath.Join(dataDir, "repos", owner, repo)
+func ClonePath(dataDir string, repo config.Repo) string {
+	return filepath.Join(dataDir, "repos", repo.Owner, repo.Name)
 }
 
 // WorktreePath is where the worktree of issue number n lives.
-func WorktreePath(dataDir, owner, repo string, n int) string {
-	return filepath.Join(dataDir, "worktrees", owner, repo, fmt.Sprintf("issue-%d", n))
+func WorktreePath(dataDir string, repo config.Repo, n int) string {
+	return filepath.Join(dataDir, "worktrees", repo.Owner, repo.Name, fmt.Sprintf("issue-%d", n))
 }
 
 // EnsureClone clones url to ClonePath unless a clone is already there, and
 // returns the clone's path.
-func EnsureClone(ctx context.Context, dataDir, owner, repo, url string) (string, error) {
-	dest := ClonePath(dataDir, owner, repo)
+func EnsureClone(ctx context.Context, dataDir string, repo config.Repo, url string) (string, error) {
+	dest := ClonePath(dataDir, repo)
 	if isGitRepo(ctx, dest) {
 		return dest, nil
 	}
 	if _, err := os.Stat(dest); err == nil {
-		return "", fmt.Errorf("workspace: %s exists but is not a git repository", dest)
+		return "", fmt.Errorf("workspace: %s exists but is not a git repository; remove or move it and retry (mudi will clone %s there again)", dest, repo)
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return "", fmt.Errorf("workspace: %w", err)
@@ -79,26 +81,40 @@ func EnsureClone(ctx context.Context, dataDir, owner, repo, url string) (string,
 // EnsureWorktree makes sure a detached worktree for issue n exists under
 // dataDir, registered in the repository at clonePath, and returns its path.
 // It also makes sure the clone's info/exclude lists mudi's own directories.
-func EnsureWorktree(ctx context.Context, clonePath, dataDir, owner, repo string, n int) (string, error) {
+//
+// It repairs only this issue's worktree, never the others: a registration
+// whose directory vanished is re-created over (git worktree add --force), and
+// a worktree whose creation was interrupted (git still marks it locked as
+// "initializing") is deleted and created again.
+func EnsureWorktree(ctx context.Context, clonePath, dataDir string, repo config.Repo, n int) (string, error) {
 	if err := EnsureExclude(ctx, clonePath); err != nil {
 		return "", err
 	}
-	path := WorktreePath(dataDir, owner, repo, n)
+	path := WorktreePath(dataDir, repo, n)
 
-	// Forget worktrees whose directory has vanished, so a leftover
-	// registration cannot block re-creating the same path.
-	if _, err := git(ctx, clonePath, "worktree", "prune"); err != nil {
-		return "", err
-	}
-	registered, err := worktreeRegistered(ctx, clonePath, path)
+	entry, registered, err := findWorktree(ctx, clonePath, path)
 	if err != nil {
 		return "", err
 	}
+	addArgs := []string{"worktree", "add", "--detach"}
 	if registered {
-		return path, nil
-	}
-
-	if entries, err := os.ReadDir(path); err == nil {
+		_, statErr := os.Stat(path)
+		switch {
+		case entry.lockReason == "initializing":
+			// A previous add was killed while checking out.
+			if err := os.RemoveAll(path); err != nil {
+				return "", fmt.Errorf("workspace: %w", err)
+			}
+			addArgs = append(addArgs, "--force", "--force")
+		case errors.Is(statErr, os.ErrNotExist):
+			// Registered, directory deleted: take the registration over.
+			addArgs = append(addArgs, "--force")
+		case statErr != nil:
+			return "", fmt.Errorf("workspace: %w", statErr)
+		default:
+			return path, nil
+		}
+	} else if entries, err := os.ReadDir(path); err == nil {
 		if len(entries) > 0 {
 			return "", fmt.Errorf("workspace: %s exists and is not a worktree of %s; remove it and retry", path, clonePath)
 		}
@@ -111,7 +127,7 @@ func EnsureWorktree(ctx context.Context, clonePath, dataDir, owner, repo string,
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", fmt.Errorf("workspace: %w", err)
 	}
-	if _, err := git(ctx, clonePath, "worktree", "add", "--detach", path); err != nil {
+	if _, err := git(ctx, clonePath, append(addArgs, path)...); err != nil {
 		return "", err
 	}
 	return path, nil
@@ -155,18 +171,31 @@ func EnsureExclude(ctx context.Context, repoPath string) error {
 	return nil
 }
 
-func worktreeRegistered(ctx context.Context, clonePath, path string) (bool, error) {
+type worktreeEntry struct {
+	// lockReason is the reason git recorded for locking the worktree, if any.
+	lockReason string
+}
+
+// findWorktree looks for the registered worktree at path.
+func findWorktree(ctx context.Context, clonePath, path string) (worktreeEntry, bool, error) {
 	out, err := git(ctx, clonePath, "worktree", "list", "--porcelain")
 	if err != nil {
-		return false, err
+		return worktreeEntry{}, false, err
 	}
 	want := canonical(path)
+	var cur worktreeEntry
+	inMatch, found := false, false
 	for _, l := range strings.Split(out, "\n") {
-		if p, ok := strings.CutPrefix(l, "worktree "); ok && canonical(p) == want {
-			return true, nil
+		if p, ok := strings.CutPrefix(l, "worktree "); ok {
+			inMatch = canonical(p) == want
+			found = found || inMatch
+			continue
+		}
+		if reason, ok := strings.CutPrefix(l, "locked"); ok && inMatch {
+			cur.lockReason = strings.TrimSpace(reason)
 		}
 	}
-	return false, nil
+	return cur, found, nil
 }
 
 // canonical resolves symlinks in the longest existing prefix of p, so paths
@@ -210,10 +239,10 @@ type IssueWorktree struct {
 	Path   string
 }
 
-// IssueWorktrees returns the worktrees of the issues of owner/repo that have
+// IssueWorktrees returns the worktrees of the issues of repo that have
 // one under dataDir, in issue-number order. A missing directory means none.
-func IssueWorktrees(dataDir, owner, repo string) ([]IssueWorktree, error) {
-	dir := filepath.Dir(WorktreePath(dataDir, owner, repo, 0))
+func IssueWorktrees(dataDir string, repo config.Repo) ([]IssueWorktree, error) {
+	dir := filepath.Dir(WorktreePath(dataDir, repo, 0))
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil

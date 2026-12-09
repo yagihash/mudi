@@ -9,7 +9,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/yagihash/mudi/internal/config"
 )
+
+var testRepo = config.Repo{Owner: "o", Name: "r"}
 
 func run(t *testing.T, dir string, args ...string) string {
 	t.Helper()
@@ -68,7 +72,7 @@ func TestEnsureCloneTwice(t *testing.T) {
 	data := t.TempDir()
 	remote := bareRemote(t)
 
-	a, err := EnsureClone(ctx, data, "o", "r", remote)
+	a, err := EnsureClone(ctx, data, testRepo, remote)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +83,7 @@ func TestEnsureCloneTwice(t *testing.T) {
 		t.Errorf("clone has no checkout: %v", err)
 	}
 	// A second call must not touch the existing clone, even with a bad URL.
-	b, err := EnsureClone(ctx, data, "o", "r", "/nonexistent")
+	b, err := EnsureClone(ctx, data, testRepo, "/nonexistent")
 	if err != nil || b != a {
 		t.Fatalf("second call: %q, %v", b, err)
 	}
@@ -92,12 +96,12 @@ func TestEnsureCloneTwice(t *testing.T) {
 func TestEnsureCloneRecoversFromPartial(t *testing.T) {
 	ctx := context.Background()
 	data := t.TempDir()
-	partial := ClonePath(data, "o", "r") + ".partial"
+	partial := ClonePath(data, testRepo) + ".partial"
 	if err := os.MkdirAll(partial, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(partial, "junk"), nil, 0o644)
-	if _, err := EnsureClone(ctx, data, "o", "r", bareRemote(t)); err != nil {
+	if _, err := EnsureClone(ctx, data, testRepo, bareRemote(t)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(partial); !os.IsNotExist(err) {
@@ -109,7 +113,7 @@ func setup(t *testing.T) (ctx context.Context, data, clone string) {
 	t.Helper()
 	ctx = context.Background()
 	data = t.TempDir()
-	clone, err := EnsureClone(ctx, data, "o", "r", bareRemote(t))
+	clone, err := EnsureClone(ctx, data, testRepo, bareRemote(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +124,7 @@ func TestEnsureWorktreeTwice(t *testing.T) {
 	ctx, data, clone := setup(t)
 	want := filepath.Join(data, "worktrees", "o", "r", "issue-7")
 	for i := 0; i < 2; i++ {
-		got, err := EnsureWorktree(ctx, clone, data, "o", "r", 7)
+		got, err := EnsureWorktree(ctx, clone, data, testRepo, 7)
 		if err != nil {
 			t.Fatalf("call %d: %v", i, err)
 		}
@@ -142,9 +146,9 @@ func TestEnsureWorktreeTwice(t *testing.T) {
 
 func TestEnsureWorktreeEmptyDirLeftBehind(t *testing.T) {
 	ctx, data, clone := setup(t)
-	path := WorktreePath(data, "o", "r", 1)
+	path := WorktreePath(data, testRepo, 1)
 	os.MkdirAll(path, 0o755)
-	if _, err := EnsureWorktree(ctx, clone, data, "o", "r", 1); err != nil {
+	if _, err := EnsureWorktree(ctx, clone, data, testRepo, 1); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(run(t, clone, "worktree", "list"), "issue-1") {
@@ -154,10 +158,10 @@ func TestEnsureWorktreeEmptyDirLeftBehind(t *testing.T) {
 
 func TestEnsureWorktreeUnregisteredDirIsAnError(t *testing.T) {
 	ctx, data, clone := setup(t)
-	path := WorktreePath(data, "o", "r", 2)
+	path := WorktreePath(data, testRepo, 2)
 	os.MkdirAll(path, 0o755)
 	os.WriteFile(filepath.Join(path, "stray"), nil, 0o644)
-	_, err := EnsureWorktree(ctx, clone, data, "o", "r", 2)
+	_, err := EnsureWorktree(ctx, clone, data, testRepo, 2)
 	if err == nil || !strings.Contains(err.Error(), "not a worktree") {
 		t.Errorf("err = %v", err)
 	}
@@ -168,12 +172,12 @@ func TestEnsureWorktreeUnregisteredDirIsAnError(t *testing.T) {
 
 func TestEnsureWorktreeRecreatesAfterDirectoryDeleted(t *testing.T) {
 	ctx, data, clone := setup(t)
-	path, err := EnsureWorktree(ctx, clone, data, "o", "r", 3)
+	path, err := EnsureWorktree(ctx, clone, data, testRepo, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
 	os.RemoveAll(path)
-	if _, err := EnsureWorktree(ctx, clone, data, "o", "r", 3); err != nil {
+	if _, err := EnsureWorktree(ctx, clone, data, testRepo, 3); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(path, "README")); err != nil {
@@ -186,11 +190,11 @@ func TestEnsureWorktreeRecreatesAfterDirectoryDeleted(t *testing.T) {
 
 func TestExcludeIdempotentAndEffective(t *testing.T) {
 	ctx, data, clone := setup(t)
-	wt, err := EnsureWorktree(ctx, clone, data, "o", "r", 4)
+	wt, err := EnsureWorktree(ctx, clone, data, testRepo, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := EnsureWorktree(ctx, clone, data, "o", "r", 4); err != nil {
+	if _, err := EnsureWorktree(ctx, clone, data, testRepo, 4); err != nil {
 		t.Fatal(err)
 	}
 	if err := EnsureExclude(ctx, clone); err != nil {
@@ -237,21 +241,87 @@ func TestExcludeKeepsExistingContent(t *testing.T) {
 
 func TestIssueWorktreesListsIssueDirsInNumberOrder(t *testing.T) {
 	data := t.TempDir()
-	if got, err := IssueWorktrees(data, "o", "r"); err != nil || len(got) != 0 {
+	if got, err := IssueWorktrees(data, testRepo); err != nil || len(got) != 0 {
 		t.Fatalf("none: %v, %v", got, err)
 	}
 	for _, n := range []int{10, 2, 7} {
-		if err := os.MkdirAll(WorktreePath(data, "o", "r", n), 0o755); err != nil {
+		if err := os.MkdirAll(WorktreePath(data, testRepo, n), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// Things that are not issue worktrees are skipped.
-	base := filepath.Dir(WorktreePath(data, "o", "r", 1))
+	base := filepath.Dir(WorktreePath(data, testRepo, 1))
 	_ = os.MkdirAll(filepath.Join(base, "issue-x"), 0o755)
 	_ = os.WriteFile(filepath.Join(base, "issue-3"), nil, 0o644)
-	got, err := IssueWorktrees(data, "o", "r")
-	want := []IssueWorktree{{2, WorktreePath(data, "o", "r", 2)}, {7, WorktreePath(data, "o", "r", 7)}, {10, WorktreePath(data, "o", "r", 10)}}
+	got, err := IssueWorktrees(data, testRepo)
+	want := []IssueWorktree{{2, WorktreePath(data, testRepo, 2)}, {7, WorktreePath(data, testRepo, 7)}, {10, WorktreePath(data, testRepo, 10)}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, %v; want %v", got, err, want)
+	}
+}
+
+func TestEnsureWorktreeRepairsInterruptedCheckout(t *testing.T) {
+	ctx, data, clone := setup(t)
+	path, err := EnsureWorktree(ctx, clone, data, testRepo, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := EnsureWorktree(ctx, clone, data, testRepo, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reproduce what a killed `git worktree add` leaves: registered, locked
+	// as "initializing", checkout unfinished.
+	admin := strings.TrimSpace(run(t, path, "rev-parse", "--path-format=absolute", "--git-dir"))
+	if err := os.WriteFile(filepath.Join(admin, "locked"), []byte("initializing"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(path, "README")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "half"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Another worktree whose directory vanished must not be pruned by this call.
+	gone := filepath.Join(data, "gone")
+	run(t, clone, "worktree", "add", "-q", "--detach", gone)
+	os.RemoveAll(gone)
+
+	for i := 0; i < 2; i++ {
+		if _, err := EnsureWorktree(ctx, clone, data, testRepo, 5); err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(path, "README")); err != nil {
+		t.Errorf("checkout not redone: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(path, "half")); !os.IsNotExist(err) {
+		t.Errorf("half-checked-out file left: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(other, "README")); err != nil {
+		t.Errorf("other worktree touched: %v", err)
+	}
+	list := run(t, clone, "worktree", "list", "--porcelain")
+	if n := strings.Count(list, "issue-5"); n != 1 {
+		t.Errorf("issue-5 listed %d times:\n%s", n, list)
+	}
+	if strings.Contains(list, "locked") {
+		t.Errorf("still locked:\n%s", list)
+	}
+	if !strings.Contains(list, "/gone") {
+		t.Errorf("unrelated registration was pruned:\n%s", list)
+	}
+}
+
+func TestEnsureCloneNonGitDirExplainsFix(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	dest := ClonePath(data, testRepo)
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := EnsureClone(ctx, data, testRepo, bareRemote(t))
+	if err == nil || !strings.Contains(err.Error(), dest) || !strings.Contains(err.Error(), "remove or move it") {
+		t.Errorf("err = %v", err)
 	}
 }

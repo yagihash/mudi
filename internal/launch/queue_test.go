@@ -61,11 +61,13 @@ func (e *queueEnv) begin(q Queue, n int, prompt string, resume bool) bool {
 	return queued
 }
 
-func (e *queueEnv) wt(n int) string { return workspace.WorktreePath(e.data, "o", "r", n) }
+func (e *queueEnv) wt(n int) string {
+	return workspace.WorktreePath(e.data, config.Repo{Owner: "o", Name: "r"}, n)
+}
 
 func (e *queueEnv) kind(n int) state.Kind {
 	e.t.Helper()
-	s, err := ReadIssue(e.data, "o", "r", n)
+	s, err := ReadIssue(e.data, config.Repo{Owner: "o", Name: "r"}, n)
 	if err != nil {
 		e.t.Fatal(err)
 	}

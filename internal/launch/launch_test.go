@@ -232,19 +232,19 @@ func TestNoRecordAndNoWorktreeAreNotStarted(t *testing.T) {
 		t.Errorf("empty worktree: %v, %v", s, err)
 	}
 	data := t.TempDir()
-	if s, err := ReadIssue(data, "o", "r", 7); err != nil || s.Kind() != state.KindNotStarted {
+	if s, err := ReadIssue(data, config.Repo{Owner: "o", Name: "r"}, 7); err != nil || s.Kind() != state.KindNotStarted {
 		t.Errorf("no worktree: %v, %v", s, err)
 	}
-	wt := workspace.WorktreePath(data, "o", "r", 7)
+	wt := workspace.WorktreePath(data, config.Repo{Owner: "o", Name: "r"}, 7)
 	rec := session.Record{State: session.Written, SessionID: "s", OutputFile: session.OutputPath(wt),
 		Result: mustResult(t, done)}
 	if err := session.Save(wt, rec); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := ReadIssue(data, "o", "r", 7); err != nil || s.Kind() != state.KindEnded {
+	if s, err := ReadIssue(data, config.Repo{Owner: "o", Name: "r"}, 7); err != nil || s.Kind() != state.KindEnded {
 		t.Errorf("issue 7: %v, %v", s, err)
 	}
-	if s, _ := ReadIssue(data, "o", "r", 8); s.Kind() != state.KindNotStarted {
+	if s, _ := ReadIssue(data, config.Repo{Owner: "o", Name: "r"}, 8); s.Kind() != state.KindNotStarted {
 		t.Errorf("issue 8: %v", s)
 	}
 }
