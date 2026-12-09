@@ -1,6 +1,7 @@
 package reload_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -20,6 +21,9 @@ import (
 	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/reload"
+	"github.com/yagihash/mudi/internal/result"
+	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/tui"
 	"github.com/yagihash/mudi/internal/workspace"
 )
@@ -254,9 +258,10 @@ func TestStartAnswerDoneAndTheWorktreeIsCleared(t *testing.T) {
 	if got := w.calls(); len(got) != 2 {
 		t.Errorf("claude ran %v, want twice (start, answer) in issue-1", got)
 	}
-	// The periodic reads reuse the issues of GitHub: one search so far.
-	if n := len(w.fake.Searches()); n != 1 {
-		t.Errorf("GitHub was searched %d times, want 1", n)
+	// The periodic reads reuse the issues of GitHub: the first search, and one
+	// more that the sweep of the Done issue needed to be sure of its section.
+	if n := len(w.fake.Searches()); n != 2 {
+		t.Errorf("GitHub was searched %d times, want 2", n)
 	}
 }
 
@@ -329,4 +334,80 @@ func TestAFailedReadOfGitHubKeepsTheLastIssuesAndSaysSo(t *testing.T) {
 	s.until("could not read", "Not started (1)")
 	s.key("r")
 	s.until("reloaded: 1 issues")
+}
+
+// endedWithPRs puts a Written record that says prs_opened in the worktree of issue n.
+func (w *world) endedWithPRs(n int) string {
+	w.t.Helper()
+	wt := workspace.WorktreePath(w.data, repo, n)
+	rec, err := session.NewWritten("sess-1", session.OutputPath(wt), result.Done{Outcome: result.PRsOpened})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := session.Save(wt, rec); err != nil {
+		w.t.Fatal(err)
+	}
+	return wt
+}
+
+func TestSweepDoesNotActOnStaleSubIssuesOfGitHub(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	r := w.reloader(3, time.Hour)
+	if _, err := r.Load(context.Background()); err != nil { // warms the cache: #1 has no sub-issues
+		t.Fatal(err)
+	}
+	// The run created sub-issues on GitHub and then ended with prs_opened.
+	w.fake.SetIssues(githubtest.Issue{Number: 1, Title: "issue 1", URL: "https://github.com/o/r/issues/1",
+		SubIssues: []githubtest.SubIssue{{Number: 2, Title: "sub", State: githubtest.IssueOpen}}})
+	wt := w.endedWithPRs(1)
+
+	issues, err := r.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatalf("the worktree of an issue in review was removed: %v", err)
+	}
+	if len(issues) != 1 || state.SectionOf(issues[0]) != state.InReview {
+		t.Errorf("issues = %+v, want #1 in review", issues)
+	}
+	if n := len(w.fake.Searches()); n != 2 {
+		t.Errorf("GitHub was searched %d times, want 2 (the sweep needed a fresh read)", n)
+	}
+
+	// Once its sub-issue is closed by a merged pull request the issue is Done and is swept.
+	w.fake.SetIssues(githubtest.Issue{Number: 1, Title: "issue 1", URL: "https://github.com/o/r/issues/1",
+		SubIssues: []githubtest.SubIssue{{Number: 2, Title: "sub", State: githubtest.IssueClosed,
+			ClosedBy: []githubtest.PR{{URL: "https://github.com/o/r/pull/9", State: githubtest.PRMerged, Merged: true}}}}})
+	ctx := tui.WithRefresh(context.Background())
+	if _, err := r.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the worktree of a Done issue is still there: %v", err)
+	}
+}
+
+func TestNothingIsSweptWhenGitHubCannotBeReadFresh(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	r := w.reloader(3, time.Hour)
+	if _, err := r.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	wt := w.endedWithPRs(1) // cached #1 has no sub-issues: it reads as Done
+	w.fake.FailNext("POST", "/graphql", 500)
+	if _, err := r.Load(context.Background()); err == nil {
+		t.Error("the failed read was not reported")
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("a worktree was removed on stale issues: %v", err)
+	}
+	if _, err := r.Load(context.Background()); err != nil { // GitHub is back: now it is swept
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the Done issue was not swept once GitHub could be read: %v", err)
+	}
 }

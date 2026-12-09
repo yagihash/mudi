@@ -14,6 +14,7 @@ import (
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/tui"
+	"github.com/yagihash/mudi/internal/workspace"
 )
 
 const (
@@ -65,35 +66,69 @@ func (r *Reloader) Load(ctx context.Context) ([]state.Issue, error) {
 	if _, err := r.Queue.Fill(); err != nil {
 		errs = append(errs, err)
 	}
-	remote, err := r.remote(ctx, tui.Refresh(ctx))
+	remote, fresh, err := r.remote(ctx, tui.Refresh(ctx))
 	if err != nil {
 		errs = append(errs, err)
 	}
-	issues, err := board.List(ctx, fixed(remote), r.Queue.DataDir, r.Queue.Repo, r.Query)
-	if err != nil {
-		errs = append(errs, err)
+	issues, listErr := board.List(ctx, fixed(remote), r.Queue.DataDir, r.Queue.Repo, r.Query)
+	// Sweep removes a worktree for good, and what puts an issue in Done
+	// instead of In review (its sub-issues) comes from GitHub, which a run
+	// changes just before its record ends. So Sweep only gets issues GitHub
+	// was read for in this Load: when the issues are older and something would
+	// be swept, GitHub is read again first, and when that fails nothing is
+	// swept (the next Load tries again).
+	if !fresh && err == nil && r.wouldSweep(issues) {
+		if remote, fresh, err = r.remote(ctx, true); err != nil {
+			errs = append(errs, err)
+		} else {
+			issues, listErr = board.List(ctx, fixed(remote), r.Queue.DataDir, r.Queue.Repo, r.Query)
+		}
 	}
-	if err := board.Sweep(ctx, r.Queue.DataDir, r.Queue.Repo, issues); err != nil {
-		errs = append(errs, err)
+	if listErr != nil {
+		errs = append(errs, listErr)
+	}
+	if fresh {
+		if err := board.Sweep(ctx, r.Queue.DataDir, r.Queue.Repo, issues); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return issues, errors.Join(errs...)
 }
 
 // remote returns the issues of GitHub, read again when force is set or the
-// last read is older than GitHubEvery. On a failed read it returns the last
-// good one (if any) with the error.
-func (r *Reloader) remote(ctx context.Context, force bool) ([]state.Issue, error) {
+// last read is older than GitHubEvery; fresh says it was read just now. On a
+// failed read it returns the last good one (if any) with the error.
+func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue, fresh bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.have && !force && r.now().Sub(r.at) < r.GitHubEvery {
-		return r.issues, nil
+		return r.issues, false, nil
 	}
-	issues, err := r.GitHub.ListIssues(ctx, r.Queue.Repo, r.Query)
+	issues, err = r.GitHub.ListIssues(ctx, r.Queue.Repo, r.Query)
 	if err != nil {
-		return r.issues, err
+		return r.issues, false, err
 	}
 	r.issues, r.at, r.have = issues, r.now(), true
-	return issues, nil
+	return issues, true, nil
+}
+
+// wouldSweep says whether a Done issue still has a worktree, which Sweep
+// would remove.
+func (r *Reloader) wouldSweep(issues []state.Issue) bool {
+	wts, err := workspace.IssueWorktrees(r.Queue.DataDir, r.Queue.Repo)
+	if err != nil {
+		return false
+	}
+	have := make(map[int]bool, len(wts))
+	for _, w := range wts {
+		have[w.Number] = true
+	}
+	for _, is := range issues {
+		if have[is.Number] && state.SectionOf(is) == state.Done {
+			return true
+		}
+	}
+	return false
 }
 
 // fixed is a board.Lister that returns issues already read.
