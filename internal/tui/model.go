@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/sessionlog"
 	"github.com/yagihash/mudi/internal/state"
 )
 
@@ -28,6 +30,13 @@ type Options struct {
 	Repo        config.Repo
 	Query       string
 	MaxSessions int // the limit of running sessions, from the config
+
+	// Log reads the Session log of an issue; nil means no log is shown. The
+	// model calls it when the selection changes and after each read of the
+	// issues.
+	Log func(state.Issue) ([]sessionlog.Entry, error)
+	// Now is the clock; nil means time.Now.
+	Now func() time.Time
 }
 
 // Model is the list screen.
@@ -40,6 +49,9 @@ type Model struct {
 	// the sections.
 	issues []state.Issue
 	cursor int
+
+	tab Tab
+	log []sessionlog.Entry // the Session log of the selected issue
 
 	width, height int
 	msg           string
@@ -73,8 +85,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case "j", "down":
 			m.cursor = min(m.cursor+1, max(len(m.issues)-1, 0))
+			m = m.refreshLog()
 		case "k", "up":
 			m.cursor = max(m.cursor-1, 0)
+			m = m.refreshLog()
+		case "tab":
+			m.tab = m.tab.next()
 		case "r":
 			m.msg, m.msgTone = "reloading…", toneMuted
 			return m, m.load(true)
@@ -105,7 +121,7 @@ func (m Model) loaded(msg loadedMsg) Model {
 	default:
 		m.msg = ""
 	}
-	return m
+	return m.refreshLog()
 }
 
 // inScreenOrder groups issues by state.SectionOf, in the order of
@@ -139,8 +155,10 @@ const chromeLines = 3
 // the key line. With a known height the list is padded to a fixed size, so the
 // key line is always on the last line.
 func (m Model) render() string {
-	lines, cursorLine := m.bodyLines()
-	if h := m.bodyHeight(); h > 0 {
+	leftW, rightW := m.split()
+	lines, cursorLine := m.bodyLines(leftW)
+	h := m.bodyHeight()
+	if h > 0 {
 		if len(lines) > h {
 			// keep the cursor in view, with the window at the top when it fits
 			start := min(max(cursorLine-h+1, 0), len(lines)-h)
@@ -149,6 +167,9 @@ func (m Model) render() string {
 		for len(lines) < h {
 			lines = append(lines, "")
 		}
+	}
+	if rightW > 0 {
+		lines = joinColumns(lines, leftW, m.rightLines(rightW, h))
 	}
 	all := append([]string{m.topLine()}, lines...)
 	all = append(all, m.messageLine(), m.keyLine())
@@ -176,8 +197,8 @@ func (m Model) bodyHeight() int {
 
 // bodyLines is a header line per section that has issues, then its rows. It
 // also says which line holds the cursor.
-func (m Model) bodyLines() (lines []string, cursorLine int) {
-	layout := NewLayout(m.issues, m.rowWidth())
+func (m Model) bodyLines(width int) (lines []string, cursorLine int) {
+	layout := NewLayout(m.issues, width)
 	var current state.Section
 	for i, is := range m.issues {
 		if sec := state.SectionOf(is); sec != current {

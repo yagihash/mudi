@@ -19,7 +19,7 @@ import (
 	"github.com/yagihash/mudi/internal/workspace"
 )
 
-var ansi = regexp.MustCompile("\x1b\\[[0-9;:]*[A-Za-z]")
+var ansi = regexp.MustCompile("\x1b\\[[0-9;:]*[A-Za-z]|\x1b\\]8;;[^\x1b]*\x1b\\\\")
 
 // TestScreenFromTheFakeGitHubAndWorktreeRecords builds the list the way the
 // real program does (board.List over the fake GitHub and the session records
@@ -61,7 +61,7 @@ func TestScreenFromTheFakeGitHubAndWorktreeRecords(t *testing.T) {
 
 	var m tea.Model = tui.New(list, tui.Options{Repo: repo, Query: config.DefaultQuery, MaxSessions: 3})
 	m, _ = m.Update(m.Init()())
-	m, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 14})
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 160, Height: 14})
 	raw := m.View().Content
 	plain := ansi.ReplaceAllString(raw, "")
 
@@ -76,7 +76,7 @@ func TestScreenFromTheFakeGitHubAndWorktreeRecords(t *testing.T) {
 		last += i + 1
 	}
 	for _, l := range strings.Split(plain, "\n") {
-		if w := len([]rune(l)); w > 100 {
+		if w := len([]rune(l)); w > 160 {
 			t.Errorf("line of %d runes: %q", w, l)
 		}
 	}

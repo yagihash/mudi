@@ -178,3 +178,18 @@ func (i Issue) PRCounts() (merged, total int) {
 	}
 	return merged, total
 }
+
+// PRs returns the pull requests that close the sub-issues, each once, in the
+// order of the sub-issues.
+func (i Issue) PRs() []PR {
+	var out []PR
+	seen := map[string]bool{}
+	for _, s := range i.SubIssues {
+		if s.ClosedBy == nil || seen[s.ClosedBy.URL] {
+			continue
+		}
+		seen[s.ClosedBy.URL] = true
+		out = append(out, *s.ClosedBy)
+	}
+	return out
+}
