@@ -70,9 +70,14 @@ func FromRecord(worktree string, rec session.Record) (state.Session, error) {
 		return state.Ended(state.Failed)
 	case session.Failed:
 		return state.Ended(state.Failed)
+	case session.Rejected:
+		return state.Ended(state.Rejected)
 	case session.Written:
 		switch r := rec.Result().(type) {
 		case result.Question:
+			if r.Plan {
+				return state.NeedsPlanApproval(r.Text)
+			}
 			return state.NeedsInput(r.Text)
 		case result.Done:
 			return state.Ended(outcome(r.Outcome))

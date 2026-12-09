@@ -26,6 +26,8 @@ func TestConstructorsRefuseImpossibleRecords(t *testing.T) {
 		"written sub_issues":            second(session.NewWritten("s", "out", result.SubIssues{Issues: []result.SubIssue{{Title: "a"}}})),
 		"written without session id":    second(session.NewWritten("", "out", q)),
 		"failed without error":          second(session.NewFailed("s", "out", "")),
+		"rejected without session id":   second(session.NewRejected("", "out")),
+		"rejected without output":       second(session.NewRejected("s", "")),
 		"queued without time":           second(session.NewQueued("", "out", session.QueuedRun{Prompt: "go"})),
 		"queued without prompt":         second(session.NewQueued("", "out", session.QueuedRun{At: run.At})),
 		"queued resume without id":      second(session.NewQueued("", "out", session.QueuedRun{At: run.At, Prompt: "go", Resume: true})),

@@ -48,6 +48,7 @@ var names = map[state.Outcome]string{
 	state.Commented:  "commented",
 	state.NeedsHuman: "needs_human",
 	state.Unclear:    "unclear",
+	state.Rejected:   "rejected",
 }
 
 func checkSessionID(id string) error {

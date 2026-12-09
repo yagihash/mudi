@@ -17,7 +17,7 @@ var repo = config.Repo{Owner: "o", Name: "r"}
 func TestRoundTripAndIdempotentSave(t *testing.T) {
 	data := t.TempDir()
 	at := time.Date(2026, 12, 10, 1, 2, 3, 0, time.UTC)
-	for _, o := range []state.Outcome{state.PRsOpened, state.Commented, state.NeedsHuman, state.Unclear} {
+	for _, o := range []state.Outcome{state.PRsOpened, state.Commented, state.NeedsHuman, state.Unclear, state.Rejected} {
 		rec, err := New("sess-1", o, at)
 		if err != nil {
 			t.Fatal(err)

@@ -113,6 +113,7 @@ func TestSweep(t *testing.T) {
 		{name: "in review", subs: []githubtest.SubIssue{closedSub(100), openSub(101)}, rec: func() (session.Record, error) {
 			return session.NewWritten("sid", "out", prs)
 		}},
+		{name: "rejected", remove: true, rec: func() (session.Record, error) { return session.NewRejected("sid", "out") }},
 		{name: "needs input", rec: func() (session.Record, error) {
 			return session.NewWritten("sid", "out", result.Question{Text: "which?"})
 		}},
@@ -167,6 +168,16 @@ func TestSweep(t *testing.T) {
 	}
 	if s := state.SectionOf(after[2]); s != state.InReview {
 		t.Errorf("in review: section %v", s)
+	}
+	// The rejected issue (the 4th) stays Done, as Rejected, from its Done record.
+	if s := state.SectionOf(after[3]); s != state.Done {
+		t.Errorf("rejected: section %v, want Done", s)
+	}
+	if o, _ := state.OutcomeOf(after[3].Session); o != state.Rejected {
+		t.Errorf("rejected: outcome %v", o)
+	}
+	if rec, ok, err := done.Load(data, repo, 4); err != nil || !ok || rec.Outcome() != state.Rejected || rec.SessionID() != "sid" {
+		t.Errorf("rejected: done record %+v %v %v", rec, ok, err)
 	}
 
 	// Again: the same state.
