@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/yagihash/mudi/internal/config"
+	donerec "github.com/yagihash/mudi/internal/done"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
 	"github.com/yagihash/mudi/internal/state"
@@ -11,9 +12,22 @@ import (
 )
 
 // ReadIssue reads the session state of issue n of repo: issue number →
-// worktree → record. An issue without a worktree is NotStarted.
+// worktree → record. Without a worktree record the Done record of the issue
+// (kept after its worktree is removed) is read; without either the issue is
+// NotStarted. The worktree record wins when both exist.
 func ReadIssue(dataDir string, repo config.Repo, n int) (state.Session, error) {
-	return Read(workspace.WorktreePath(dataDir, repo, n))
+	wt := workspace.WorktreePath(dataDir, repo, n)
+	if _, ok, err := session.Load(wt); err != nil || ok {
+		return Read(wt)
+	}
+	rec, ok, err := donerec.Load(dataDir, repo, n)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return state.NotStarted(), nil
+	}
+	return state.Ended(rec.Outcome())
 }
 
 // Read turns the record of a worktree into a state.Session. It is the only
