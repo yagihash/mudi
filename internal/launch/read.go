@@ -19,15 +19,13 @@ func ReadIssue(dataDir, owner, repo string, n int) (state.Session, error) {
 // place that does this.
 //
 //   - no record: NotStarted
-//   - Running with a live runner: Running
-//   - Finished with a question: NeedsInput; with done: Ended
-//   - Finished with sub_issues: Running. mudi creates the sub-issues and
-//     resumes the session (a later goal), so until then the session is
-//     in between and not done.
-//   - Failed, or Running whose runner died before recording a result (a
-//     crash): Ended with outcome Failed (not Unclear, which means the issue
-//     lacks information). state puts it in progress with a retry action;
-//     Retry starts it again, which a dead runner no longer blocks.
+//   - Running, or Finished (the result is not written yet) with a live
+//     runner: Running
+//   - Written with a question: NeedsInput; with done: Ended
+//   - Failed, or Running or Finished whose runner died (a crash, or a write
+//     that failed): Ended with outcome Failed (not Unclear, which means the
+//     issue lacks information). state puts it in progress with a retry
+//     action; Retry starts it again, which a dead runner no longer blocks.
 func Read(worktree string) (state.Session, error) {
 	rec, ok, err := session.Load(worktree)
 	if err != nil {
@@ -37,19 +35,17 @@ func Read(worktree string) (state.Session, error) {
 		return state.NotStarted(), nil
 	}
 	switch rec.State {
-	case session.Running:
-		if session.Alive(rec.PID) {
+	case session.Running, session.Finished:
+		if rec.Busy() {
 			return state.Running(), nil
 		}
 		return state.Ended(state.Failed)
 	case session.Failed:
 		return state.Ended(state.Failed)
-	case session.Finished:
+	case session.Written:
 		switch r := rec.Result.(type) {
 		case result.Question:
 			return state.NeedsInput(r.Text)
-		case result.SubIssues:
-			return state.Running(), nil
 		case result.Done:
 			return state.Ended(outcome(r.Outcome))
 		}
