@@ -108,7 +108,7 @@ func (m Model) acted(msg actedMsg) (Model, tea.Cmd) {
 	} else {
 		m.msg, m.msgTone = msg.text, toneMuted
 	}
-	return m, m.load(loadAfterAction)
+	return m.load(loadAfterAction)
 }
 
 // open gives the URL of the selected issue to Actions.Open.
