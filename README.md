@@ -1,6 +1,6 @@
 # mudi
 
-> **Status:** being rebuilt. The previous implementation has been removed; the binary currently only prints its version (`mudi version`).
+> **Status:** being rebuilt. The previous implementation has been removed. `mudi` with no arguments opens the issue screen (it needs `gh` to be logged in, and a target repository: run it inside a clone of it, or set `repo` in `config.toml`); `mudi version` prints the version.
 
 mudi will be a TUI that lists the issues of a single GitHub repository used for issue management and lets you hand a selected issue to a `claude -p` session that mudi runs in the background. Claude decides which repository to work in and clones it into the session's worktree; when Claude has a question, you answer it in mudi's screen. Writes back to the management repository (labels, comments, sub-issues) are performed by mudi from the JSON Claude returns.
 

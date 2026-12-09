@@ -33,7 +33,7 @@ func TestVersion(t *testing.T) {
 }
 
 func TestOtherArgsFail(t *testing.T) {
-	for _, args := range [][]string{nil, {"doctor"}, {"version", "x"}} {
+	for _, args := range [][]string{{"doctor"}, {"version", "x"}} {
 		var out, errOut bytes.Buffer
 		if code := run(args, &out, &errOut); code == 0 {
 			t.Errorf("%q: exit code = 0, want non-zero", args)

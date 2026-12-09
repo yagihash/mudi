@@ -1,0 +1,193 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/yagihash/mudi/internal/github"
+	"github.com/yagihash/mudi/internal/github/githubtest"
+)
+
+func TestNoArgsOpensTheScreen(t *testing.T) {
+	var shown tea.Model
+	old := screenDepsFor
+	screenDepsFor = func() (screenDeps, error) {
+		d, _ := fakeDeps(t, "repo = \"o/r\"\n")
+		d.Show = func(m tea.Model) error { shown = m; return nil }
+		return d, nil
+	}
+	t.Cleanup(func() { screenDepsFor = old })
+	var out, errOut bytes.Buffer
+	if code := run(nil, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if shown == nil || out.Len() != 0 || errOut.Len() != 0 {
+		t.Errorf("shown = %v, stdout = %q, stderr = %q", shown, out.String(), errOut.String())
+	}
+}
+
+// fakeDeps gives runScreen a temp dir that is not a clone, a config file with
+// the given text, a data dir, and a fake GitHub holding issue 1 of o/r.
+func fakeDeps(t *testing.T, config string) (screenDeps, *githubtest.Server) {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(cfg, []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1, Title: "first issue", URL: "https://github.com/o/r/issues/1"})
+	data, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return screenDeps{
+		Dir: dir, ConfigPath: cfg, DataDir: data, Host: "github.com",
+		NewClient: func() (*github.Client, error) {
+			return github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
+		},
+		Show: func(tea.Model) error { t.Error("the screen was opened"); return nil },
+	}, fake
+}
+
+func TestScreenStartErrorsGoToStderrWithoutOpeningTheScreen(t *testing.T) {
+	cases := map[string]struct {
+		config string
+		client error
+		want   string
+	}{
+		"bad config":  {config: "max_sessions = 0\n", want: "max_sessions"},
+		"no repo":     {config: "", want: "no target repository"},
+		"no gh login": {config: "repo = \"o/r\"\n", client: errors.New("authentication token not found\x1b[31m"), want: "authentication token not found"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			d, _ := fakeDeps(t, c.config)
+			if c.client != nil {
+				d.NewClient = func() (*github.Client, error) { return nil, c.client }
+			}
+			var errOut bytes.Buffer
+			if code := runScreen(&errOut, d); code != 1 {
+				t.Errorf("exit = %d, want 1", code)
+			}
+			if got := errOut.String(); !strings.Contains(got, c.want) || strings.Contains(got, "\x1b") {
+				t.Errorf("stderr = %q, want %q without control characters", got, c.want)
+			}
+		})
+	}
+}
+
+var ansi = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")
+
+// pump runs the screen like the Bubble Tea runtime, one command at a time,
+// until its view holds every one of want.
+type pump struct {
+	t       *testing.T
+	m       tea.Model
+	pending []tea.Cmd
+}
+
+func (p *pump) send(msg tea.Msg) {
+	next, cmd := p.m.Update(msg)
+	p.m = next
+	p.pending = append(p.pending, cmd)
+}
+
+func (p *pump) until(want ...string) string {
+	p.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		v := ansi.ReplaceAllString(p.m.View().Content, "")
+		ok := true
+		for _, w := range want {
+			ok = ok && strings.Contains(v, w)
+		}
+		if ok {
+			return v
+		}
+		if time.Now().After(deadline) {
+			p.t.Fatalf("the screen never showed %q:\n%s", want, v)
+		}
+		if len(p.pending) == 0 {
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
+		cmd := p.pending[0]
+		p.pending = p.pending[1:]
+		if cmd != nil {
+			if msg := cmd(); msg != nil {
+				p.send(msg)
+			}
+		}
+	}
+}
+
+// TestScreenRunsAnIssueEndToEnd opens the real screen on a fake GitHub and a
+// fake claude, starts the issue, answers its question and sees it Done. The
+// screens it shows are logged (go test -v).
+func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "mudi")
+	if out, err := exec.Command("go", "build", "-o", exe, "github.com/yagihash/mudi/cmd/mudi").CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls")
+	script := "#!/bin/sh\n{ printf 'call'; printf ' %s' \"$@\" | tr '\\n' ' '; echo; } >> '" + calls + "'\ncat '" + filepath.Join(bin, "out") + "'\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := func(line string) {
+		if err := os.WriteFile(filepath.Join(bin, "out"), []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out(`{"type":"result","subtype":"success","is_error":false,"session_id":"s1","structured_output":{"status":"question","question":"A or B?"}}`)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GH_HOST", "127.0.0.1:1") // the runner's own GitHub: its result writes nothing
+	t.Setenv("GH_TOKEN", "x")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
+
+	d, fake := fakeDeps(t, "repo = \"o/r\"\nmodel = \"m-x\"\nmax_sessions = 2\n")
+	d.Exe = exe
+	d.Show = func(m tea.Model) error {
+		p := &pump{t: t, m: m, pending: []tea.Cmd{m.Init()}}
+		t.Logf("start:\n%s", p.until("Not started (1)", "first issue"))
+		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
+		t.Logf("started:\n%s", p.until("Started a session for #1.", "1 needs input"))
+		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
+		for _, r := range "B" {
+			p.send(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
+		t.Logf("typing:\n%s", p.until("Answer #1: B"))
+		out(`{"type":"result","subtype":"success","is_error":false,"session_id":"s1","structured_output":{"status":"done","outcome":"commented"}}`)
+		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
+		t.Logf("done:\n%s", p.until("Sent the answer for #1.", "Done (1)"))
+		return nil
+	}
+	var errOut bytes.Buffer
+	if code := runScreen(&errOut, d); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	b, _ := os.ReadFile(calls)
+	got := string(b)
+	for _, want := range []string{"--model m-x", "Handle issue https://github.com/o/r/issues/1.", "--resume s1 B"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("claude calls lack %q:\n%s", want, got)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(d.DataDir, "worktrees", "o", "r", "issue-1")); err == nil {
+		t.Error("the worktree of the Done issue is still there")
+	}
+	if n := len(fake.Searches()); n != 2 {
+		t.Errorf("GitHub was searched %d times, want 2 (reads reuse it; the sweep of the Done issue needed one fresh read)", n)
+	}
+}
