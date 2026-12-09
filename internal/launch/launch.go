@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
 )
@@ -35,7 +36,8 @@ type Options struct {
 
 // Args returns the arguments of the session subcommand for o.
 func Args(o runner.Options) []string {
-	args := []string{SessionCommand, "-worktree", o.Worktree, "-prompt", o.Prompt, "-system-prompt", o.SystemPrompt}
+	args := []string{SessionCommand, "-worktree", o.Worktree, "-repo", o.Repo.String(), "-issue", strconv.Itoa(o.Issue),
+		"-prompt", o.Prompt, "-system-prompt", o.SystemPrompt}
 	if o.Model != "" {
 		args = append(args, "-model", o.Model)
 	}
@@ -47,7 +49,8 @@ func Args(o runner.Options) []string {
 
 // Retry runs a failed session again: it resumes the recorded session when the
 // record has a session id, and starts from the beginning otherwise. o.Resume
-// is decided here.
+// is decided here. When the record holds a result that was not written to
+// GitHub, the runner writes it again and does not run claude for it.
 func Retry(o Options) error {
 	rec, ok, err := session.Load(o.Worktree)
 	if err != nil {
@@ -67,8 +70,8 @@ const startTimeout = 10 * time.Second
 // for one worktree are serialized by a file lock, so two callers (even in
 // two mudi processes) can not both start.
 func Start(o Options) error {
-	if o.Worktree == "" || o.Prompt == "" {
-		return errors.New("launch: worktree and prompt are required")
+	if o.Worktree == "" || o.Prompt == "" || o.Repo == (config.Repo{}) || o.Issue <= 0 {
+		return errors.New("launch: worktree, prompt, repo and issue are required")
 	}
 	exe := o.Exe
 	if exe == "" {
@@ -93,7 +96,7 @@ func Start(o Options) error {
 	if err != nil {
 		return err
 	}
-	if hasPrev && prev.State == session.Running && session.Alive(prev.PID) {
+	if hasPrev && prev.Busy() {
 		return runner.ErrAlreadyRunning
 	}
 	if o.Resume && (!hasPrev || prev.SessionID == "") {
@@ -119,14 +122,14 @@ func Start(o Options) error {
 			if werr == nil {
 				return nil
 			}
-			// A session that failed is recorded as such; that is not a
-			// failure to start.
-			if rec, ok, _ := session.Load(o.Worktree); ok && rec.State == session.Failed {
+			// A session that failed, or a result that could not be written,
+			// is recorded as such; that is not a failure to start.
+			if rec, ok, _ := session.Load(o.Worktree); ok && rec.Error != "" {
 				return nil
 			}
 			return fmt.Errorf("launch: runner exited before recording itself: %w", werr)
 		case <-tick.C:
-			if rec, ok, _ := session.Load(o.Worktree); ok && rec.State == session.Running && rec.PID == pid {
+			if rec, ok, _ := session.Load(o.Worktree); ok && rec.PID == pid {
 				return nil
 			}
 		case <-deadline:

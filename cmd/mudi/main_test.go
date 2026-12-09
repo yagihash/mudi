@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/yagihash/mudi/internal/github"
+	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/result"
+	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
 )
 
@@ -38,6 +42,8 @@ func TestOtherArgsFail(t *testing.T) {
 	}
 }
 
+func noGitHub() (runner.Publisher, error) { return nil, nil }
+
 func TestSessionSubcommand(t *testing.T) {
 	bin := t.TempDir()
 	script := "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s1\",\"structured_output\":{\"status\":\"question\",\"question\":\"q?\"}}'\n"
@@ -48,12 +54,12 @@ func TestSessionSubcommand(t *testing.T) {
 	wt := t.TempDir()
 
 	var out, errOut bytes.Buffer
-	args := []string{"__session", "-worktree", wt, "-prompt", "go", "-system-prompt", "sp"}
-	if code := run(args, &out, &errOut); code != 0 {
+	args := []string{"__session", "-worktree", wt, "-repo", "o/r", "-issue", "7", "-prompt", "go", "-system-prompt", "sp"}
+	if code := runWith(args, &out, &errOut, noGitHub); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	rec, ok, err := session.Load(wt)
-	if err != nil || !ok || rec.State != session.Finished || rec.SessionID != "s1" {
+	if err != nil || !ok || rec.State != session.Written || rec.SessionID != "s1" {
 		t.Fatalf("record = %+v, %v, %v", rec, ok, err)
 	}
 	if q, _ := rec.Result.(result.Question); q.Text != "q?" {
@@ -64,10 +70,58 @@ func TestSessionSubcommand(t *testing.T) {
 	if err := session.Save(wt, session.Record{State: session.Running, PID: os.Getpid(), OutputFile: session.OutputPath(wt)}); err != nil {
 		t.Fatal(err)
 	}
-	if code := run(args, &out, &errOut); code != 3 {
+	if code := runWith(args, &out, &errOut, noGitHub); code != 3 {
 		t.Errorf("exit = %d, want 3", code)
 	}
-	if code := run([]string{"__session"}, &out, &errOut); code != 2 {
+	if code := runWith([]string{"__session"}, &out, &errOut, noGitHub); code != 2 {
 		t.Errorf("missing flags: exit = %d, want 2", code)
+	}
+}
+
+func TestSessionSubcommandWritesDoneToGitHub(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s1\",\"structured_output\":{\"status\":\"done\",\"outcome\":\"commented\",\"labels\":[\"mudi-done\"],\"comment\":\"all good\"}}'\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	wt := t.TempDir()
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 7})
+	newGitHub := func() (runner.Publisher, error) {
+		return github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
+	}
+	args := []string{"__session", "-worktree", wt, "-repo", "o/r", "-issue", "7", "-prompt", "go", "-system-prompt", "sp"}
+	var out, errOut bytes.Buffer
+	if code := runWith(args, &out, &errOut, newGitHub); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if got := fake.Labels(7); len(got) != 1 || got[0] != "mudi-done" {
+		t.Errorf("labels = %q", got)
+	}
+	if got := fake.Comments(7); len(got) != 1 || !strings.HasPrefix(got[0], "all good") {
+		t.Errorf("comments = %q", got)
+	}
+	if rec, _, _ := session.Load(wt); rec.State != session.Written {
+		t.Errorf("record = %+v", rec)
+	}
+
+	// A write that fails is a failed run, and the record keeps the result.
+	wt2 := t.TempDir()
+	fake.FailNext("POST", "/issues/7/labels", 500)
+	args[2] = wt2
+	if code := runWith(args, &out, &errOut, newGitHub); code != 1 {
+		t.Errorf("exit = %d, want 1", code)
+	}
+	if rec, _, _ := session.Load(wt2); rec.State != session.Finished || rec.Error == "" {
+		t.Errorf("record = %+v, want finished with an error", rec)
+	}
+}
+
+func TestSessionSubcommandRejectsABadRepo(t *testing.T) {
+	var out, errOut bytes.Buffer
+	args := []string{"__session", "-worktree", t.TempDir(), "-repo", "nope", "-issue", "1", "-prompt", "go"}
+	if code := runWith(args, &out, &errOut, noGitHub); code != 2 {
+		t.Errorf("exit = %d, want 2", code)
 	}
 }
