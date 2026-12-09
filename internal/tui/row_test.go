@@ -149,3 +149,16 @@ func TestNeedsInputIsInvertedOnYellow(t *testing.T) {
 		t.Errorf("needs input is not black on yellow: %q", head)
 	}
 }
+
+func TestEmojiWithVariationSelectorDoesNotBreakTheRow(t *testing.T) {
+	for _, title := range []string{strings.Repeat("❤️", 8), strings.Repeat("☺️", 6), "a" + strings.Repeat("❤️", 30)} {
+		is := state.Issue{Number: 1, Title: title}
+		for w := 20; w <= 80; w++ {
+			l := NewLayout([]state.Issue{is}, w)
+			r := strip(l.Row(is, false)) // must not panic
+			if got := lipgloss.Width(r); got > w {
+				t.Fatalf("title %q width %d: row is %d wide", title, w, got)
+			}
+		}
+	}
+}
