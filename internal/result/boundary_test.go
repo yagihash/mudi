@@ -142,22 +142,19 @@ func TestParseStreamLineFailureText(t *testing.T) {
 	noUnsafe(t, "error", err.Error())
 }
 
-func TestSchemaHasPerStatusRequirements(t *testing.T) {
-	var s struct {
-		OneOf []struct {
-			Required []string `json:"required"`
-		} `json:"oneOf"`
-	}
+// The API behind `claude -p --json-schema` rejects a schema with oneOf, allOf
+// or anyOf at the top level ("input_schema does not support oneOf, allOf, or
+// anyOf at the top level", HTTP 400), which fails every session at start. The
+// per-status requirements are therefore in the descriptions, and Parse
+// enforces them.
+func TestSchemaHasNoTopLevelCombinators(t *testing.T) {
+	var s map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(Schema()), &s); err != nil {
 		t.Fatal(err)
 	}
-	want := [][]string{{"status", "question"}, {"status", "sub_issues"}, {"status", "outcome"}}
-	if len(s.OneOf) != len(want) {
-		t.Fatalf("oneOf has %d branches", len(s.OneOf))
-	}
-	for i, w := range want {
-		if strings.Join(s.OneOf[i].Required, ",") != strings.Join(w, ",") {
-			t.Errorf("branch %d requires %v, want %v", i, s.OneOf[i].Required, w)
+	for _, k := range []string{"oneOf", "allOf", "anyOf"} {
+		if _, ok := s[k]; ok {
+			t.Errorf("schema has %s at the top level, which the API rejects", k)
 		}
 	}
 }
