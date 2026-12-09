@@ -2,6 +2,7 @@ package board_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,7 +113,7 @@ func TestList(t *testing.T) {
 	var in []githubtest.Issue
 	for i, tc := range cases {
 		n := i + 1
-		in = append(in, githubtest.Issue{Number: n, Title: tc.name, URL: "https://github.com/o/r/issues/1", SubIssues: tc.subs})
+		in = append(in, githubtest.Issue{Number: n, Title: tc.name, URL: fmt.Sprintf("https://github.com/o/r/issues/%d", n), SubIssues: tc.subs})
 		if tc.record != nil {
 			r, err := tc.record()
 			save(t, data, n, r, err)
@@ -149,6 +150,12 @@ func TestList(t *testing.T) {
 	if err != nil || len(again) != len(got) {
 		t.Fatalf("second read: %d issues, %v", len(again), err)
 	}
+	for i := range got {
+		if again[i].Number != got[i].Number || state.SectionOf(again[i]) != state.SectionOf(got[i]) {
+			t.Errorf("second read: position %d is #%d in %v, was #%d in %v", i,
+				again[i].Number, state.SectionOf(again[i]), got[i].Number, state.SectionOf(got[i]))
+		}
+	}
 }
 
 func TestBrokenRecordLeavesOutOnlyThatIssue(t *testing.T) {
@@ -163,7 +170,7 @@ func TestBrokenRecordLeavesOutOnlyThatIssue(t *testing.T) {
 	if err := os.MkdirAll(session.Dir(wt), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(session.Dir(wt), "session.json"), []byte("{not json"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(session.Dir(wt), "session.json"), []byte("{not json\x1b[2J\u202e"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cl, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
@@ -174,6 +181,11 @@ func TestBrokenRecordLeavesOutOnlyThatIssue(t *testing.T) {
 	got, err := board.List(context.Background(), cl, data, repo, "")
 	if err == nil || !strings.Contains(err.Error(), "#2") {
 		t.Fatalf("err = %v, want one naming issue #2", err)
+	}
+	for _, r := range err.Error() {
+		if r == 0x1b || r == 0x202e {
+			t.Errorf("error carries %U: %q", r, err)
+		}
 	}
 	if len(got) != 2 || got[0].Number != 1 || got[1].Number != 3 {
 		t.Fatalf("got %+v, want issues 1 and 3", got)
@@ -201,13 +213,13 @@ func TestDoneRecordWithoutWorktree(t *testing.T) {
 	fake := githubtest.New(t, repo.String())
 	fake.SetIssues(
 		githubtest.Issue{Number: 1, Title: "commented", URL: "https://github.com/o/r/issues/1"},
-		githubtest.Issue{Number: 2, Title: "needs human", URL: "https://github.com/o/r/issues/1"},
-		githubtest.Issue{Number: 3, Title: "unclear", URL: "https://github.com/o/r/issues/1"},
-		githubtest.Issue{Number: 4, Title: "prs closed", URL: "https://github.com/o/r/issues/1", SubIssues: []githubtest.SubIssue{closedSub(100)}},
-		githubtest.Issue{Number: 5, Title: "prs open", URL: "https://github.com/o/r/issues/1", SubIssues: []githubtest.SubIssue{openSub(101)}},
-		githubtest.Issue{Number: 6, Title: "both", URL: "https://github.com/o/r/issues/1"},
-		githubtest.Issue{Number: 7, Title: "neither", URL: "https://github.com/o/r/issues/1"},
-		githubtest.Issue{Number: 8, Title: "broken", URL: "https://github.com/o/r/issues/1"},
+		githubtest.Issue{Number: 2, Title: "needs human", URL: "https://github.com/o/r/issues/2"},
+		githubtest.Issue{Number: 3, Title: "unclear", URL: "https://github.com/o/r/issues/3"},
+		githubtest.Issue{Number: 4, Title: "prs closed", URL: "https://github.com/o/r/issues/4", SubIssues: []githubtest.SubIssue{closedSub(100)}},
+		githubtest.Issue{Number: 5, Title: "prs open", URL: "https://github.com/o/r/issues/5", SubIssues: []githubtest.SubIssue{openSub(101)}},
+		githubtest.Issue{Number: 6, Title: "both", URL: "https://github.com/o/r/issues/6"},
+		githubtest.Issue{Number: 7, Title: "neither", URL: "https://github.com/o/r/issues/7"},
+		githubtest.Issue{Number: 8, Title: "broken", URL: "https://github.com/o/r/issues/8"},
 	)
 	saveDone(t, data, 1, state.Commented)
 	saveDone(t, data, 2, state.NeedsHuman)
@@ -222,7 +234,7 @@ func TestDoneRecordWithoutWorktree(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte("{not json"), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte("{not json\x1b[2J\u202e"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cl, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})

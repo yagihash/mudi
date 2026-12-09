@@ -22,7 +22,7 @@ func ReadIssue(dataDir string, repo config.Repo, n int) (state.Session, error) {
 		return nil, err
 	}
 	if ok {
-		return fromRecord(wt, rec)
+		return FromRecord(wt, rec)
 	}
 	done, ok, err := donerec.Load(dataDir, repo, n)
 	if err != nil {
@@ -54,12 +54,12 @@ func Read(worktree string) (state.Session, error) {
 	if !ok {
 		return state.NotStarted(), nil
 	}
-	return fromRecord(worktree, rec)
+	return FromRecord(worktree, rec)
 }
 
-// fromRecord is Read for a record already loaded; worktree is only named in
+// FromRecord is Read for a record already loaded; worktree is only named in
 // an error.
-func fromRecord(worktree string, rec session.Record) (state.Session, error) {
+func FromRecord(worktree string, rec session.Record) (state.Session, error) {
 	switch rec.State() {
 	case session.Queued:
 		return state.Queued(), nil

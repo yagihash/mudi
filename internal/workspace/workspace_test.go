@@ -469,3 +469,84 @@ func TestRemoveWorktreeRejectsBadNumber(t *testing.T) {
 		}
 	}
 }
+
+func lockWorktree(t *testing.T, wt, reason string) {
+	t.Helper()
+	admin := strings.TrimSpace(run(t, wt, "rev-parse", "--path-format=absolute", "--git-dir"))
+	if err := os.WriteFile(filepath.Join(admin, "locked"), []byte(reason), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoveWorktreeLockedInitializing(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	clone, wt := newIssueWorktree(t, data, 3)
+	lockWorktree(t, wt, "initializing")
+	for i := 0; i < 2; i++ {
+		if err := RemoveWorktree(ctx, data, testRepo, 3); err != nil {
+			t.Fatalf("call %d: %v", i+1, err)
+		}
+	}
+	if registered(t, clone, wt) {
+		t.Error("registration left behind")
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("worktree still there: %v", err)
+	}
+}
+
+func TestRemoveWorktreeLockedForAnotherReason(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	clone, wt := newIssueWorktree(t, data, 4)
+	lockWorktree(t, wt, "on a usb stick")
+	if err := RemoveWorktree(ctx, data, testRepo, 4); err != nil {
+		t.Fatal(err)
+	}
+	if registered(t, clone, wt) {
+		t.Error("registration left behind")
+	}
+}
+
+func TestEnsureWorktreeLockedAndGoneExplainsUnlock(t *testing.T) {
+	ctx, data, clone := setup(t)
+	wt, err := EnsureWorktree(ctx, clone, data, testRepo, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockWorktree(t, wt, "on purpose")
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+	_, err = EnsureWorktree(ctx, clone, data, testRepo, 8)
+	if err == nil || !strings.Contains(err.Error(), "worktree unlock") || !strings.Contains(err.Error(), "on purpose") {
+		t.Fatalf("err = %v, want one that explains git worktree unlock", err)
+	}
+	// After the user unlocks it, mudi repairs it.
+	run(t, clone, "worktree", "unlock", wt)
+	if _, err := EnsureWorktree(ctx, clone, data, testRepo, 8); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "README")); err != nil {
+		t.Errorf("not re-created: %v", err)
+	}
+}
+
+func TestGitRunsUntranslated(t *testing.T) {
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	t.Setenv("LANGUAGE", "de")
+	ctx, data, clone := setup(t)
+	wt, err := EnsureWorktree(ctx, clone, data, testRepo, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockWorktree(t, wt, "initializing")
+	e, ok, err := findWorktree(ctx, clone, wt)
+	if err != nil || !ok || e.lockReason != "initializing" {
+		t.Fatalf("%+v %v %v", e, ok, err)
+	}
+	if _, err := git(ctx, clone, "worktree", "add", "--detach", wt); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("git output not in English: %v", err)
+	}
+}

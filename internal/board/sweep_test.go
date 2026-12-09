@@ -3,6 +3,7 @@ package board_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,7 +124,7 @@ func TestSweep(t *testing.T) {
 	wts := map[int]string{}
 	for i, tc := range cases {
 		n := i + 1
-		in = append(in, githubtest.Issue{Number: n, Title: tc.name, URL: "https://github.com/o/r/issues/1", SubIssues: tc.subs})
+		in = append(in, githubtest.Issue{Number: n, Title: tc.name, URL: fmt.Sprintf("https://github.com/o/r/issues/%d", n), SubIssues: tc.subs})
 		r, err := tc.rec()
 		wts[n] = worktreeWith(t, data, clone, n, r, err)
 	}
@@ -253,5 +254,43 @@ func TestSweepKeepsGoingAfterAFailureAndNamesIt(t *testing.T) {
 	}
 	if _, ok, _ := done.Load(data, repo, 1); ok {
 		t.Error("a Done record was written for a running session")
+	}
+}
+
+func TestSweepKeepsWorktreeWhoseRecordChangedAfterList(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	clone, err := workspace.EnsureClone(ctx, data, repo, bareRemote(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := session.NewWritten("sid", "out", result.Done{Outcome: result.Commented})
+	wt := worktreeWith(t, data, clone, 1, r, err)
+	fake := githubtest.New(t, repo.String())
+	fake.SetIssues(githubtest.Issue{Number: 1, Title: "t", URL: "https://github.com/o/r/issues/1"})
+	cl, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := board.List(ctx, cl, data, repo, "")
+	if err != nil || state.SectionOf(got[0]) != state.Done {
+		t.Fatalf("setup: %v %v", state.SectionOf(got[0]), err)
+	}
+	// The session asks a question after the list was read.
+	q, err := session.NewWritten("sid", "out", result.Question{Text: "which?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(wt, q); err != nil {
+		t.Fatal(err)
+	}
+	if err := board.Sweep(ctx, data, repo, got); err == nil {
+		t.Error("sweep of a changed record succeeded")
+	}
+	if !exists(wt) || !registered(t, clone, wt) {
+		t.Error("worktree was removed")
+	}
+	if _, ok, err := done.Load(data, repo, 1); ok || err != nil {
+		t.Errorf("a Done record was written: %v %v", ok, err)
 	}
 }
