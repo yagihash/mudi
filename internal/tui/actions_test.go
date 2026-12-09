@@ -1,0 +1,308 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/yagihash/mudi/internal/state"
+)
+
+// fakeActions records what the screen asked for.
+type fakeActions struct {
+	calls  []string
+	queued bool
+	err    error
+}
+
+func (f *fakeActions) Start(_ context.Context, n int) (bool, error) {
+	f.calls = append(f.calls, fmt.Sprintf("Start(%d)", n))
+	return f.queued, f.err
+}
+func (f *fakeActions) Answer(_ context.Context, n int, text string) error {
+	f.calls = append(f.calls, fmt.Sprintf("Answer(%d,%q)", n, text))
+	return f.err
+}
+func (f *fakeActions) RequestFix(_ context.Context, n int, text string) error {
+	f.calls = append(f.calls, fmt.Sprintf("RequestFix(%d,%q)", n, text))
+	return f.err
+}
+func (f *fakeActions) Retry(_ context.Context, n int) error {
+	f.calls = append(f.calls, fmt.Sprintf("Retry(%d)", n))
+	return f.err
+}
+func (f *fakeActions) Open(url string) error {
+	f.calls = append(f.calls, fmt.Sprintf("Open(%s)", url))
+	return f.err
+}
+
+func special(m Model, code rune) (Model, tea.Cmd) {
+	next, cmd := m.Update(tea.KeyPressMsg{Code: code})
+	return next.(Model), cmd
+}
+
+func typeText(m Model, s string) Model {
+	for _, r := range s {
+		m, _ = press(m, string(r))
+	}
+	return m
+}
+
+// settle runs the command of a key and feeds its message back, then the read
+// that follows an operation.
+func settle(t *testing.T, m Model, cmd tea.Cmd) Model {
+	t.Helper()
+	if cmd == nil {
+		return m
+	}
+	next, cmd := m.Update(cmd())
+	m = next.(Model)
+	if cmd != nil {
+		next, _ = m.Update(cmd())
+		m = next.(Model)
+	}
+	return m
+}
+
+func issuesForActions(t *testing.T) []state.Issue {
+	return []state.Issue{
+		{Number: 4, Title: "review", URL: "https://example.test/4", Session: mustEnded(t, state.PRsOpened),
+			SubIssues: []state.SubIssue{{Number: 9, ClosedBy: &state.PR{State: state.PROpen}}}},
+		{Number: 2, Title: "fresh", URL: "https://example.test/2"},
+		{Number: 3, Title: "asks", URL: "https://example.test/3", Session: mustNeedsInput(t)},
+		{Number: 5, Title: "failed", Session: mustEnded(t, state.Failed)},
+		{Number: 6, Title: "running", Session: state.Running()},
+		{Number: 1, Title: "done", Session: mustEnded(t, state.Commented)},
+	}
+}
+
+// screen order: 4 review, 2 fresh, then in progress 3 asks, 5 failed, 6 running, then 1 done
+func newActing(t *testing.T, f *fakeActions) Model {
+	m := load(t, New(listOf(issuesForActions(t), nil), Options{MaxSessions: 3, Actions: f}))
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 14})
+	return next.(Model)
+}
+
+func moveTo(m Model, n int) Model {
+	for m.issues[m.cursor].Number != n {
+		m, _ = press(m, "j")
+	}
+	return m
+}
+
+func lastMessage(m Model) string {
+	lines := strings.Split(strip(m.render()), "\n")
+	return strings.TrimSpace(lines[len(lines)-2])
+}
+
+func TestEnterStartsAndSaysWhetherItWasQueued(t *testing.T) {
+	for _, c := range []struct {
+		queued bool
+		want   string
+	}{{false, "Started a session for #2."}, {true, "Queued a session for #2."}} {
+		f := &fakeActions{queued: c.queued}
+		m := moveTo(newActing(t, f), 2)
+		m, cmd := special(m, tea.KeyEnter)
+		m = settle(t, m, cmd)
+		if got := strings.Join(f.calls, ","); got != "Start(2)" {
+			t.Errorf("calls = %s", got)
+		}
+		if got := lastMessage(m); got != c.want {
+			t.Errorf("message = %q, want %q", got, c.want)
+		}
+	}
+}
+
+func TestEnterRetriesAFailedSession(t *testing.T) {
+	f := &fakeActions{}
+	m := moveTo(newActing(t, f), 5)
+	m, cmd := special(m, tea.KeyEnter)
+	if m.input != nil {
+		t.Fatal("retry opened an input")
+	}
+	m = settle(t, m, cmd)
+	if got := strings.Join(f.calls, ","); got != "Retry(5)" {
+		t.Errorf("calls = %s", got)
+	}
+	if got := lastMessage(m); got != "Retrying the session for #5." {
+		t.Errorf("message = %q", got)
+	}
+}
+
+func TestEnterDoesNothingWhereThereIsNoAction(t *testing.T) {
+	f := &fakeActions{}
+	m := newActing(t, f)
+	for _, n := range []int{6, 1} { // running, done
+		m = moveTo(m, n)
+		var cmd tea.Cmd
+		m, cmd = special(m, tea.KeyEnter)
+		if cmd != nil || m.input != nil {
+			t.Errorf("#%d: enter did something", n)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("calls = %v", f.calls)
+	}
+}
+
+func TestOpenGivesTheURLOfTheSelectedIssue(t *testing.T) {
+	f := &fakeActions{}
+	m := moveTo(newActing(t, f), 2)
+	m, cmd := press(m, "o")
+	settle(t, m, cmd)
+	if got := strings.Join(f.calls, ","); got != "Open(https://example.test/2)" {
+		t.Errorf("calls = %s", got)
+	}
+}
+
+func TestOperationErrorIsOneLineOnTheMessageLine(t *testing.T) {
+	for _, key := range []string{"enter", "o"} {
+		f := &fakeActions{err: errors.New("boom\x1b[31m\nsecond line")}
+		m := moveTo(newActing(t, f), 2)
+		var cmd tea.Cmd
+		if key == "o" {
+			m, cmd = press(m, "o")
+		} else {
+			m, cmd = special(m, tea.KeyEnter)
+		}
+		m = settle(t, m, cmd)
+		got := lastMessage(m)
+		if !strings.Contains(got, "boom") || strings.ContainsAny(m.msg, "\x1b\n") {
+			t.Errorf("%s: message = %q", key, m.msg)
+		}
+	}
+}
+
+func TestAnswerOpensTheInputAndSendsOnce(t *testing.T) {
+	f := &fakeActions{}
+	m := moveTo(newActing(t, f), 3)
+	m, _ = special(m, tea.KeyEnter)
+	if m.input == nil {
+		t.Fatal("no input after enter on needs input")
+	}
+	// keys that mean something on the list are text here
+	m = typeText(m, "jkqro yes")
+	if got := lastMessage(m); !strings.HasPrefix(got, "Answer #3: jkqro yes") {
+		t.Errorf("input line = %q", got)
+	}
+	if got := strip(m.keyLine()); !strings.Contains(got, "esc cancel") {
+		t.Errorf("key line = %q", got)
+	}
+	m, _ = special(m, tea.KeyBackspace)
+	m, cmd := special(m, tea.KeyEnter)
+	if m.input != nil {
+		t.Error("input still open after sending")
+	}
+	m = settle(t, m, cmd)
+	if got := strings.Join(f.calls, ","); got != `Answer(3,"jkqro ye")` {
+		t.Errorf("calls = %s", got)
+	}
+	if got := lastMessage(m); got != "Sent the answer for #3." {
+		t.Errorf("message = %q", got)
+	}
+}
+
+func TestSecondEnterWhileSendingSendsNothing(t *testing.T) {
+	f := &fakeActions{}
+	m := moveTo(newActing(t, f), 2)
+	m, cmd := special(m, tea.KeyEnter)
+	m, again := special(m, tea.KeyEnter)
+	if again != nil {
+		t.Error("enter while busy started another operation")
+	}
+	settle(t, m, cmd)
+	if len(f.calls) != 1 {
+		t.Errorf("calls = %v", f.calls)
+	}
+}
+
+func TestEscClosesTheInputAndSendsNothing(t *testing.T) {
+	f := &fakeActions{}
+	m := moveTo(newActing(t, f), 3)
+	m, _ = special(m, tea.KeyEnter)
+	m = typeText(m, "no")
+	m, cmd := special(m, tea.KeyEscape)
+	if m.input != nil || cmd != nil || len(f.calls) != 0 {
+		t.Errorf("input=%v cmd=%v calls=%v", m.input, cmd != nil, f.calls)
+	}
+	// q is a key again
+	if _, cmd := press(m, "q"); cmd == nil {
+		t.Error("q does not quit after esc")
+	}
+}
+
+func TestEmptyInputIsNotSent(t *testing.T) {
+	f := &fakeActions{}
+	m := moveTo(newActing(t, f), 3)
+	m, _ = special(m, tea.KeyEnter)
+	m = typeText(m, "  ")
+	m, cmd := special(m, tea.KeyEnter)
+	if cmd != nil || m.input == nil || len(f.calls) != 0 {
+		t.Errorf("empty input was sent: cmd=%v open=%v calls=%v", cmd != nil, m.input != nil, f.calls)
+	}
+}
+
+func TestQInInputIsTextNotQuit(t *testing.T) {
+	m := moveTo(newActing(t, &fakeActions{}), 3)
+	m, _ = special(m, tea.KeyEnter)
+	if _, cmd := press(m, "q"); cmd != nil {
+		t.Error("q in the input returned a command")
+	}
+}
+
+func TestRequestFixInReviewSendsWhatWasTyped(t *testing.T) {
+	f := &fakeActions{}
+	m := newActing(t, f) // #4 is first: in review
+	m, _ = special(m, tea.KeyEnter)
+	m = typeText(m, "rename it")
+	if got := lastMessage(m); !strings.HasPrefix(got, "Request fix for #4: rename it") {
+		t.Errorf("input line = %q", got)
+	}
+	m, cmd := special(m, tea.KeyEnter)
+	m = settle(t, m, cmd)
+	if got := strings.Join(f.calls, ","); got != `RequestFix(4,"rename it")` {
+		t.Errorf("calls = %s", got)
+	}
+	if got := lastMessage(m); got != "Sent the fix request for #4." {
+		t.Errorf("message = %q", got)
+	}
+}
+
+func TestPasteIsTextWithoutControlCharacters(t *testing.T) {
+	f := &fakeActions{}
+	m := moveTo(newActing(t, f), 3)
+	m, _ = special(m, tea.KeyEnter)
+	next, _ := m.Update(tea.PasteMsg{Content: "a\nb\x1b[31mc"})
+	m = next.(Model)
+	m, cmd := special(m, tea.KeyEnter)
+	settle(t, m, cmd)
+	if got := strings.Join(f.calls, ","); got != `Answer(3,"a b[31mc")` {
+		t.Errorf("calls = %s", got)
+	}
+}
+
+func TestLongInputShowsItsEndWithinTheLine(t *testing.T) {
+	m := moveTo(newActing(t, &fakeActions{}), 3)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 30, Height: 14})
+	m, _ = special(next.(Model), tea.KeyEnter)
+	m = typeText(m, strings.Repeat("x", 60)+"END")
+	line := strings.Split(strip(m.render()), "\n")
+	got := line[len(line)-2]
+	if !strings.Contains(got, "END") || len([]rune(got)) > 30 {
+		t.Errorf("input line = %q", got)
+	}
+}
+
+func TestNoActionsMeansEnterAndOAreInert(t *testing.T) {
+	m := moveTo(load(t, newTest(listOf(issuesForActions(t), nil))), 2)
+	if _, cmd := special(m, tea.KeyEnter); cmd != nil {
+		t.Error("enter did something without Actions")
+	}
+	if _, cmd := press(m, "o"); cmd != nil {
+		t.Error("o did something without Actions")
+	}
+}

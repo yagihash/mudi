@@ -18,11 +18,20 @@ import (
 // issues and an error together (some records could not be read).
 type Lister func(ctx context.Context) ([]state.Issue, error)
 
+// loadKind is why a read was started.
+type loadKind int
+
+const (
+	loadAuto        loadKind = iota // the first read
+	loadManual                      // the user asked for it with r
+	loadAfterAction                 // an operation finished; its message stays
+)
+
 // loadedMsg is the result of a Lister call.
 type loadedMsg struct {
 	issues []state.Issue
 	err    error
-	manual bool // the user asked for it with r
+	kind   loadKind
 }
 
 // Options is what the screen shows besides the issues.
@@ -35,6 +44,8 @@ type Options struct {
 	// model calls it when the selection changes and after each read of the
 	// issues.
 	Log func(state.Issue) ([]sessionlog.Entry, error)
+	// Actions does what enter and o ask for; nil means they do nothing.
+	Actions Actions
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -53,6 +64,9 @@ type Model struct {
 	tab Tab
 	log []sessionlog.Entry // the Session log of the selected issue
 
+	input *input // the text field of the message line; nil when closed
+	busy  bool   // an operation runs; enter waits for it
+
 	width, height int
 	msg           string
 	msgTone       tone
@@ -62,13 +76,13 @@ type Model struct {
 func New(list Lister, opts Options) Model { return Model{list: list, opts: opts} }
 
 // Init starts the first read.
-func (m Model) Init() tea.Cmd { return m.load(false) }
+func (m Model) Init() tea.Cmd { return m.load(loadAuto) }
 
-func (m Model) load(manual bool) tea.Cmd {
+func (m Model) load(kind loadKind) tea.Cmd {
 	list := m.list
 	return func() tea.Msg {
 		issues, err := list(context.Background())
-		return loadedMsg{issues: issues, err: err, manual: manual}
+		return loadedMsg{issues: issues, err: err, kind: kind}
 	}
 }
 
@@ -79,7 +93,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 	case loadedMsg:
 		m = m.loaded(msg)
+	case actedMsg:
+		return m.acted(msg)
+	case openedMsg:
+		m = m.opened(msg)
+	case tea.PasteMsg:
+		if m.input != nil {
+			m.input = m.input.with(msg.Content)
+		}
 	case tea.KeyPressMsg:
+		if m.input != nil {
+			return m.updateInput(msg)
+		}
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
@@ -91,9 +116,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m = m.refreshLog()
 		case "tab":
 			m.tab = m.tab.next()
+		case "enter":
+			return m.enter()
+		case "o":
+			return m.open()
 		case "r":
 			m.msg, m.msgTone = "reloading…", toneMuted
-			return m, m.load(true)
+			return m, m.load(loadManual)
 		}
 	}
 	return m, nil
@@ -116,7 +145,9 @@ func (m Model) loaded(msg loadedMsg) Model {
 	switch {
 	case msg.err != nil:
 		m.msg, m.msgTone = "could not read: "+oneLine(msg.err.Error()), toneAttention
-	case msg.manual:
+	case msg.kind == loadAfterAction:
+		// keep the message of the operation
+	case msg.kind == loadManual:
 		m.msg, m.msgTone = fmt.Sprintf("reloaded: %d issues", len(m.issues)), toneMuted
 	default:
 		m.msg = ""
