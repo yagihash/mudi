@@ -1,0 +1,311 @@
+package actions
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/launch"
+	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/workspace"
+)
+
+const (
+	question = `{"type":"result","subtype":"success","is_error":false,"session_id":"sess-1","structured_output":{"status":"question","question":"which?"}}`
+	done     = `{"type":"result","subtype":"success","is_error":false,"session_id":"sess-1","structured_output":{"status":"done","outcome":"commented"}}`
+)
+
+var (
+	buildOnce sync.Once
+	mudiBin   string
+	buildErr  error
+)
+
+// mudi builds the real mudi binary once; the runner is started from it.
+func mudi(t *testing.T) string {
+	t.Helper()
+	buildOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "mudi-actions-test")
+		if err != nil {
+			buildErr = err
+			return
+		}
+		mudiBin = filepath.Join(dir, "mudi")
+		if out, err := exec.Command("go", "build", "-o", mudiBin, "github.com/yagihash/mudi/cmd/mudi").CombinedOutput(); err != nil {
+			buildErr = errors.New(string(out))
+		}
+	})
+	if buildErr != nil {
+		t.Fatal(buildErr)
+	}
+	return mudiBin
+}
+
+// env is a data dir and a fake claude: it logs its arguments and prints
+// whatever is in the file "out" (nothing, and exit 1, when there is none).
+type env struct {
+	t    *testing.T
+	data string
+	dir  string
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	data, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	// One line per call (the JSON schema argument spans lines).
+	script := "#!/bin/sh\n{ printf 'call'; printf ' %s' \"$@\" | tr '\\n' ' '; echo; } >> '" + dir + "/calls'\n" +
+		"[ -e '" + dir + "/out' ] || exit 1\ncat '" + dir + "/out'\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_HOST", "127.0.0.1:1") // the runner's GitHub: never reached by these results
+	t.Setenv("GH_TOKEN", "x")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return &env{t: t, data: data, dir: dir}
+}
+
+func (e *env) output(line string) {
+	e.t.Helper()
+	if err := os.WriteFile(filepath.Join(e.dir, "out"), []byte(line+"\n"), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) calls() []string {
+	b, _ := os.ReadFile(filepath.Join(e.dir, "calls"))
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+func (e *env) actions(max int) Actions {
+	return Actions{
+		Queue:        launch.Queue{DataDir: e.data, Repo: config.Repo{Owner: "o", Name: "r"}, Max: max, Exe: mudi(e.t)},
+		SystemPrompt: "SYSTEM",
+		Model:        "m-1",
+	}
+}
+
+func (e *env) read(n int) state.Session {
+	e.t.Helper()
+	s, err := launch.ReadIssue(e.data, config.Repo{Owner: "o", Name: "r"}, n)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return s
+}
+
+func (e *env) waitKind(n int, kind state.Kind) state.Session {
+	e.t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if s := e.read(n); s.Kind() == kind {
+			return s
+		}
+		if time.Now().After(deadline) {
+			e.t.Fatalf("issue %d is %v, want %v", n, e.read(n).Kind(), kind)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestStartNamesTheIssueAndPassesTheModelAndSystemPrompt(t *testing.T) {
+	e := newEnv(t)
+	e.output(question)
+	a := e.actions(3)
+	queued, err := a.Start(context.Background(), 7)
+	if err != nil || queued {
+		t.Fatalf("Start = %v, %v", queued, err)
+	}
+	e.waitKind(7, state.KindNeedsInput)
+	c := e.calls()
+	if len(c) != 1 {
+		t.Fatalf("calls = %q", c)
+	}
+	for _, want := range []string{"--model m-1", "--append-system-prompt SYSTEM", "Handle issue https://github.com/o/r/issues/7."} {
+		if !strings.Contains(c[0], want) {
+			t.Errorf("claude args %q lack %q", c[0], want)
+		}
+	}
+	if strings.Contains(c[0], "--resume") {
+		t.Errorf("a first start resumes: %q", c[0])
+	}
+}
+
+func TestStartAboveTheLimitIsQueuedAndStartingTwiceChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	e.output(question)
+	a := e.actions(1)
+	if q, err := a.Start(context.Background(), 1); err != nil || q {
+		t.Fatalf("first Start = %v, %v", q, err)
+	}
+	// The first session is still alive or has ended; make it count as running
+	// by recording a live runner for it, so the limit holds regardless of timing.
+	e.waitKind(1, state.KindNeedsInput)
+	rec, err := session.NewRunning(os.Getpid(), "sess-1", session.OutputPath(workspace.WorktreePath(e.data, a.Queue.Repo, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(workspace.WorktreePath(e.data, a.Queue.Repo, 1), rec); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		q, err := a.Start(context.Background(), 2)
+		if err != nil || !q {
+			t.Fatalf("Start #%d = %v, %v; want queued", i, q, err)
+		}
+	}
+	if k := e.read(2).Kind(); k != state.KindQueued {
+		t.Errorf("issue 2 = %v, want queued", k)
+	}
+	if n := len(e.calls()); n != 1 {
+		t.Errorf("claude started %d times, want 1", n)
+	}
+}
+
+func TestAnswerAndRequestFixResumeTheSessionWithTheUsersWords(t *testing.T) {
+	e := newEnv(t)
+	e.output(question)
+	a := e.actions(3)
+	if _, err := a.Start(context.Background(), 7); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(7, state.KindNeedsInput)
+
+	e.output(done)
+	if err := a.Answer(context.Background(), 7, "use option B"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(7, state.KindEnded)
+	c := e.calls()
+	if len(c) != 2 || !strings.Contains(c[1], "--resume sess-1 use option B") {
+		t.Fatalf("calls = %q", c)
+	}
+	wt := workspace.WorktreePath(e.data, a.Queue.Repo, 7)
+	if answers, _ := session.LoadAnswers(wt); len(answers) != 1 || answers[0].Text != "use option B" {
+		t.Errorf("answers = %+v", answers)
+	}
+
+	if err := a.RequestFix(context.Background(), 7, "also rename x"); err != nil {
+		t.Fatal(err)
+	}
+	waitCalls(t, e, 3)
+	if c := e.calls(); !strings.Contains(c[2], "--resume sess-1 also rename x") {
+		t.Errorf("calls = %q", c)
+	}
+}
+
+func waitCalls(t *testing.T, e *env, n int) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for len(e.calls()) < n || e.calls()[0] == "" {
+		if time.Now().After(deadline) {
+			t.Fatalf("calls = %q, want %d", e.calls(), n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// let the runner record its end
+	time.Sleep(200 * time.Millisecond)
+}
+
+func TestAnswerWithoutASessionFails(t *testing.T) {
+	e := newEnv(t)
+	if err := e.actions(3).Answer(context.Background(), 5, "x"); err == nil {
+		t.Error("answered an issue that has no session")
+	}
+	if k := e.read(5).Kind(); k != state.KindNotStarted {
+		t.Errorf("issue 5 = %v", k)
+	}
+}
+
+func TestRetryOfAFailedFirstRunStartsAgainWithTheInstruction(t *testing.T) {
+	e := newEnv(t) // no "out": claude exits 1
+	a := e.actions(3)
+	if _, err := a.Start(context.Background(), 7); err != nil {
+		t.Fatal(err)
+	}
+	waitEnded(t, e, 7, state.Failed)
+
+	e.output(question)
+	if err := a.Retry(context.Background(), 7); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(7, state.KindNeedsInput)
+	c := e.calls()
+	if len(c) != 2 || !strings.Contains(c[1], "Handle issue https://github.com/o/r/issues/7.") || strings.Contains(c[1], "--resume") {
+		t.Errorf("calls = %q", c)
+	}
+}
+
+func TestRetryOfAFailedAnswerRunsTheSameAnswerAgain(t *testing.T) {
+	e := newEnv(t)
+	e.output(question)
+	a := e.actions(3)
+	if _, err := a.Start(context.Background(), 7); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(7, state.KindNeedsInput)
+
+	if err := os.Remove(filepath.Join(e.dir, "out")); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Answer(context.Background(), 7, "use option B"); err != nil {
+		t.Fatal(err)
+	}
+	waitEnded(t, e, 7, state.Failed)
+
+	e.output(done)
+	if err := a.Retry(context.Background(), 7); err != nil {
+		t.Fatal(err)
+	}
+	waitEnded(t, e, 7, state.Commented)
+	c := e.calls()
+	if len(c) != 3 || !strings.Contains(c[2], "--resume sess-1 use option B") {
+		t.Errorf("calls = %q", c)
+	}
+	wt := workspace.WorktreePath(e.data, a.Queue.Repo, 7)
+	if answers, _ := session.LoadAnswers(wt); len(answers) != 1 {
+		t.Errorf("the retried answer is recorded %d times, want once", len(answers))
+	}
+}
+
+func waitEnded(t *testing.T, e *env, n int, outcome state.Outcome) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if o, ok := state.OutcomeOf(e.read(n)); ok && o == outcome {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("issue %d = %v, want ended with %v", n, e.read(n).Kind(), outcome)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestOpenOnlyOpensWebURLs(t *testing.T) {
+	var opened []string
+	a := Actions{Opener: func(u string) error { opened = append(opened, u); return nil }}
+	for _, bad := range []string{"", "file:///etc/passwd", "javascript:alert(1)", "https://", "-a Calculator", "x-apple.systempreferences:"} {
+		if err := a.Open(bad); err == nil {
+			t.Errorf("Open(%q) succeeded", bad)
+		}
+	}
+	if err := a.Open("https://github.com/o/r/issues/1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(opened) != 1 || opened[0] != "https://github.com/o/r/issues/1" {
+		t.Errorf("opened = %q", opened)
+	}
+}
