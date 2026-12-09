@@ -10,8 +10,11 @@ const (
 	Done
 )
 
-// Sections is the order the sections are shown in.
-var Sections = []Section{InReview, NotStartedSection, InProgress, Done}
+// Sections is the order the sections are shown in. It returns a new slice
+// each time, so a caller can not change the order for everyone else.
+func Sections() []Section {
+	return []Section{InReview, NotStartedSection, InProgress, Done}
+}
 
 func (s Section) String() string {
 	switch s {

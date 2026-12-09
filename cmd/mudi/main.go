@@ -97,8 +97,8 @@ func runSession(args []string, stderr io.Writer, newGitHub func() (runner.Publis
 		}
 		return 1
 	}
-	if rec.Error != "" {
-		fmt.Fprintf(stderr, "mudi: session failed: %s\n", rec.Error)
+	if rec.Error() != "" {
+		fmt.Fprintf(stderr, "mudi: session failed: %s\n", rec.Error())
 		return 1
 	}
 	return 0

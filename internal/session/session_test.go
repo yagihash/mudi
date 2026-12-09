@@ -15,17 +15,17 @@ func TestRoundTrip(t *testing.T) {
 	wt := t.TempDir()
 	out := OutputPath(wt)
 	cases := []Record{
-		{State: Running, PID: 42, OutputFile: out},
-		{State: Running, PID: 42, SessionID: "s1", OutputFile: out},
-		{State: Written, SessionID: "s1", OutputFile: out, Result: result.Question{Text: "which one?"}},
-		{State: Written, SessionID: "s1", OutputFile: out, Result: result.Question{Text: "the plan", Plan: true}},
-		{State: Finished, PID: 42, SessionID: "s1", OutputFile: out, Result: result.Question{Text: "which one?"}},
-		{State: Finished, SessionID: "s1", OutputFile: out, Error: "write failed", Result: result.Question{Text: "q"}},
-		{State: Finished, SessionID: "s1", OutputFile: out, Result: result.SubIssues{Issues: []result.SubIssue{{Title: "a", Body: "b"}}}},
-		{State: Written, SessionID: "s1", OutputFile: out, Result: result.Done{Outcome: result.PRsOpened, Labels: []string{"x"}, Comment: "hi", PRURLs: []string{"https://example.com/1"}}},
-		{State: Failed, OutputFile: out, Error: "boom"},
-		{State: Queued, OutputFile: out, Queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "go", SystemPrompt: "sp"}},
-		{State: Queued, SessionID: "s1", OutputFile: out, Queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "the answer", SystemPrompt: "sp", Model: "opus", Resume: true}},
+		{state: Running, pid: 42, outputFile: out},
+		{state: Running, pid: 42, sessionID: "s1", outputFile: out},
+		{state: Written, sessionID: "s1", outputFile: out, result: result.Question{Text: "which one?"}},
+		{state: Written, sessionID: "s1", outputFile: out, result: result.Question{Text: "the plan", Plan: true}},
+		{state: Finished, pid: 42, sessionID: "s1", outputFile: out, result: result.Question{Text: "which one?"}},
+		{state: Finished, sessionID: "s1", outputFile: out, err: "write failed", result: result.Question{Text: "q"}},
+		{state: Finished, sessionID: "s1", outputFile: out, result: result.SubIssues{Issues: []result.SubIssue{{Title: "a", Body: "b"}}}},
+		{state: Written, sessionID: "s1", outputFile: out, result: result.Done{Outcome: result.PRsOpened, Labels: []string{"x"}, Comment: "hi", PRURLs: []string{"https://example.com/1"}}},
+		{state: Failed, outputFile: out, err: "boom"},
+		{state: Queued, outputFile: out, queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "go", SystemPrompt: "sp"}},
+		{state: Queued, sessionID: "s1", outputFile: out, queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "the answer", SystemPrompt: "sp", Model: "opus", Resume: true}},
 	}
 	for _, want := range cases {
 		if err := Save(wt, want); err != nil {
@@ -52,18 +52,18 @@ func TestSaveRejectsImpossibleRecords(t *testing.T) {
 	wt := t.TempDir()
 	out := OutputPath(wt)
 	for name, r := range map[string]Record{
-		"running with result":         {State: Running, PID: 1, OutputFile: out, Result: result.Question{Text: "q"}},
-		"finished no result":          {State: Finished, SessionID: "s", OutputFile: out},
-		"finished no id":              {State: Finished, OutputFile: out, Result: result.Question{Text: "q"}},
-		"failed no error":             {State: Failed, OutputFile: out},
-		"failed with result":          {State: Failed, OutputFile: out, Error: "e", Result: result.Question{Text: "q"}},
-		"unknown state":               {State: "weird", OutputFile: out},
-		"no output file":              {State: Running, PID: 1},
-		"running no pid":              {State: Running, OutputFile: out},
-		"finished with pid and error": {State: Finished, PID: 1, SessionID: "s", OutputFile: out, Error: "e", Result: result.Question{Text: "q"}},
-		"written with pid":            {State: Written, PID: 1, SessionID: "s", OutputFile: out, Result: result.Question{Text: "q"}},
-		"written with error":          {State: Written, SessionID: "s", OutputFile: out, Error: "e", Result: result.Question{Text: "q"}},
-		"written sub_issues":          {State: Written, SessionID: "s", OutputFile: out, Result: result.SubIssues{Issues: []result.SubIssue{{Title: "a"}}}},
+		"running with result":         {state: Running, pid: 1, outputFile: out, result: result.Question{Text: "q"}},
+		"finished no result":          {state: Finished, sessionID: "s", outputFile: out},
+		"finished no id":              {state: Finished, outputFile: out, result: result.Question{Text: "q"}},
+		"failed no error":             {state: Failed, outputFile: out},
+		"failed with result":          {state: Failed, outputFile: out, err: "e", result: result.Question{Text: "q"}},
+		"unknown state":               {state: "weird", outputFile: out},
+		"no output file":              {state: Running, pid: 1},
+		"running no pid":              {state: Running, outputFile: out},
+		"finished with pid and error": {state: Finished, pid: 1, sessionID: "s", outputFile: out, err: "e", result: result.Question{Text: "q"}},
+		"written with pid":            {state: Written, pid: 1, sessionID: "s", outputFile: out, result: result.Question{Text: "q"}},
+		"written with error":          {state: Written, sessionID: "s", outputFile: out, err: "e", result: result.Question{Text: "q"}},
+		"written sub_issues":          {state: Written, sessionID: "s", outputFile: out, result: result.SubIssues{Issues: []result.SubIssue{{Title: "a"}}}},
 	} {
 		if err := Save(wt, r); err == nil {
 			t.Errorf("%s: Save succeeded", name)
@@ -77,7 +77,7 @@ func TestSaveRejectsImpossibleRecords(t *testing.T) {
 func TestSaveLeavesNoTempFilesAndReplacesAtomically(t *testing.T) {
 	wt := t.TempDir()
 	for _, id := range []string{"a", "b"} {
-		if err := Save(wt, Record{State: Running, PID: 42, SessionID: id, OutputFile: OutputPath(wt)}); err != nil {
+		if err := Save(wt, Record{state: Running, pid: 42, sessionID: id, outputFile: OutputPath(wt)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -86,8 +86,8 @@ func TestSaveLeavesNoTempFilesAndReplacesAtomically(t *testing.T) {
 		t.Errorf("entries = %v, want only session.json", entries)
 	}
 	got, _, _ := Load(wt)
-	if got.SessionID != "b" {
-		t.Errorf("SessionID = %q, want b", got.SessionID)
+	if got.SessionID() != "b" {
+		t.Errorf("SessionID = %q, want b", got.SessionID())
 	}
 }
 
@@ -117,11 +117,11 @@ func TestBusy(t *testing.T) {
 		r    Record
 		want bool
 	}{
-		"running, alive":         {Record{State: Running, PID: os.Getpid(), OutputFile: out}, true},
-		"finished and writing":   {Record{State: Finished, PID: os.Getpid(), SessionID: "s", OutputFile: out, Result: q}, true},
-		"finished, write failed": {Record{State: Finished, SessionID: "s", OutputFile: out, Result: q, Error: "e"}, false},
-		"written":                {Record{State: Written, SessionID: "s", OutputFile: out, Result: q}, false},
-		"failed":                 {Record{State: Failed, OutputFile: out, Error: "e"}, false},
+		"running, alive":         {Record{state: Running, pid: os.Getpid(), outputFile: out}, true},
+		"finished and writing":   {Record{state: Finished, pid: os.Getpid(), sessionID: "s", outputFile: out, result: q}, true},
+		"finished, write failed": {Record{state: Finished, sessionID: "s", outputFile: out, result: q, err: "e"}, false},
+		"written":                {Record{state: Written, sessionID: "s", outputFile: out, result: q}, false},
+		"failed":                 {Record{state: Failed, outputFile: out, err: "e"}, false},
 	} {
 		if got := c.r.Busy(); got != c.want {
 			t.Errorf("%s: Busy = %v, want %v", name, got, c.want)
@@ -134,12 +134,12 @@ func TestQueuedRecordShapes(t *testing.T) {
 	out := OutputPath(wt)
 	q := &QueuedRun{At: time.Now(), Prompt: "go"}
 	bad := []Record{
-		{State: Queued, OutputFile: out},                                                          // no queue data
-		{State: Running, PID: 1, OutputFile: out, Queued: q},                                      // queue data on running
-		{State: Queued, PID: 1, OutputFile: out, Queued: q},                                       // pid on queued
-		{State: Queued, OutputFile: out, Queued: &QueuedRun{Prompt: "go"}},                        // no time
-		{State: Queued, OutputFile: out, Queued: &QueuedRun{At: q.At}},                            // no prompt
-		{State: Queued, OutputFile: out, Queued: &QueuedRun{At: q.At, Prompt: "x", Resume: true}}, // resume without session id
+		{state: Queued, outputFile: out},                                                          // no queue data
+		{state: Running, pid: 1, outputFile: out, queued: q},                                      // queue data on running
+		{state: Queued, pid: 1, outputFile: out, queued: q},                                       // pid on queued
+		{state: Queued, outputFile: out, queued: &QueuedRun{Prompt: "go"}},                        // no time
+		{state: Queued, outputFile: out, queued: &QueuedRun{At: q.At}},                            // no prompt
+		{state: Queued, outputFile: out, queued: &QueuedRun{At: q.At, Prompt: "x", Resume: true}}, // resume without session id
 	}
 	for i, r := range bad {
 		if err := Save(wt, r); err == nil {

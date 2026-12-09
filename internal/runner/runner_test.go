@@ -87,7 +87,7 @@ func TestStartRecordsQuestion(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	want := session.Record{State: session.Written, SessionID: "sess-1", OutputFile: session.OutputPath(wt), Result: result.Question{Text: "which?"}}
+	want := mk(t)(session.NewWritten("sess-1", session.OutputPath(wt), result.Question{Text: "which?"}))
 	if !reflect.DeepEqual(loaded, want) || !reflect.DeepEqual(rec, want) {
 		t.Errorf("record = %+v / %+v, want %+v", loaded, rec, want)
 	}
@@ -137,8 +137,8 @@ func TestResumeUsesRecordedSessionID(t *testing.T) {
 	if i := indexOf(args, "--resume"); i < 0 || args[i+1] != "sess-1" || args[len(args)-1] != "my answer" {
 		t.Errorf("args = %q", args)
 	}
-	if d, ok := rec.Result.(result.Done); !ok || d.Outcome != result.Commented {
-		t.Errorf("result = %+v", rec.Result)
+	if d, ok := rec.Result().(result.Done); !ok || d.Outcome != result.Commented {
+		t.Errorf("result = %+v", rec.Result())
 	}
 	if loaded, _, _ := session.Load(wt); !reflect.DeepEqual(loaded, rec) {
 		t.Errorf("recorded %+v, returned %+v", loaded, rec)
@@ -181,15 +181,15 @@ func TestFailuresAreRecorded(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rec.State != session.Failed || rec.Error == "" || rec.Result != nil {
+			if rec.State() != session.Failed || rec.Error() == "" || rec.Result() != nil {
 				t.Errorf("record = %+v, want failed with an error", rec)
 			}
 			loaded, ok, err := session.Load(wt)
 			if err != nil || !ok || !reflect.DeepEqual(loaded, rec) {
 				t.Errorf("loaded = %+v, %v, %v", loaded, ok, err)
 			}
-			if len(c.stdout) > 0 && !strings.Contains(rec.SessionID, "sess-1") {
-				t.Errorf("session id = %q, want it kept for resume", rec.SessionID)
+			if len(c.stdout) > 0 && !strings.Contains(rec.SessionID(), "sess-1") {
+				t.Errorf("session id = %q, want it kept for resume", rec.SessionID())
 			}
 		})
 	}
@@ -199,15 +199,15 @@ func TestNonzeroExitMentionsStderr(t *testing.T) {
 	wt := worktree(t)
 	fakeClaude(t, nil, 2)
 	rec, _ := Run(context.Background(), Options{Worktree: wt})
-	if !strings.Contains(rec.Error, "oops") {
-		t.Errorf("error = %q, want stderr included", rec.Error)
+	if !strings.Contains(rec.Error(), "oops") {
+		t.Errorf("error = %q, want stderr included", rec.Error())
 	}
 }
 
 func TestRunningRecordBlocksSecondRun(t *testing.T) {
 	wt := worktree(t)
 	argsFile, _ := fakeClaude(t, []string{resultQuestion}, 0)
-	running := session.Record{State: session.Running, PID: os.Getpid(), SessionID: "sess-1", OutputFile: session.OutputPath(wt)}
+	running := mk(t)(session.NewRunning(os.Getpid(), "sess-1", session.OutputPath(wt)))
 	if err := session.Save(wt, running); err != nil {
 		t.Fatal(err)
 	}

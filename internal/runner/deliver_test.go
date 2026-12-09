@@ -55,7 +55,7 @@ func TestDoneWritesLabelsAndCommentOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.State != session.Written || rec.Error != "" {
+	if rec.State() != session.Written || rec.Error() != "" {
 		t.Fatalf("record = %+v, want written", rec)
 	}
 	if got := strings.Join(fake.Labels(7), ","); got != "docs,mudi-done" {
@@ -65,7 +65,7 @@ func TestDoneWritesLabelsAndCommentOnce(t *testing.T) {
 		t.Errorf("comments = %q", c)
 	}
 	loaded, _, _ := session.Load(wt)
-	if loaded.State != session.Written {
+	if loaded.State() != session.Written {
 		t.Errorf("recorded %+v", loaded)
 	}
 }
@@ -76,7 +76,7 @@ func TestDoneWithoutLabelsOrCommentWritesNothing(t *testing.T) {
 	fake := githubtest.New(t, "o/r")
 	fake.SetIssues(githubtest.Issue{Number: 7})
 	rec, err := Run(context.Background(), Options{Worktree: wt, Prompt: "p", SystemPrompt: "s", Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake)})
-	if err != nil || rec.State != session.Written {
+	if err != nil || rec.State() != session.Written {
 		t.Fatal(rec, err)
 	}
 	if len(fake.Labels(7)) != 0 || len(fake.Comments(7)) != 0 {
@@ -93,7 +93,7 @@ func TestQuestionWritesNothingToGitHub(t *testing.T) {
 	fake.FailNext("POST", "/issues/7/labels", 500)
 	fake.FailNext("POST", "/issues/7/comments", 500)
 	rec, err := Run(context.Background(), Options{Worktree: wt, Prompt: "p", SystemPrompt: "s", Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake)})
-	if err != nil || rec.State != session.Written {
+	if err != nil || rec.State() != session.Written {
 		t.Fatal(rec, err)
 	}
 	if len(fake.Labels(7)) != 0 || len(fake.Comments(7)) != 0 {
@@ -114,10 +114,10 @@ func TestFailedWriteIsKeptAndRetriedWithoutClaude(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.State != session.Finished || rec.PID != 0 || rec.Error == "" || rec.Result == nil {
+	if rec.State() != session.Finished || rec.PID() != 0 || rec.Error() == "" || rec.Result() == nil {
 		t.Fatalf("record = %+v, want finished with no runner and an error", rec)
 	}
-	if loaded, _, _ := session.Load(wt); loaded.Error != rec.Error || loaded.State != session.Finished {
+	if loaded, _, _ := session.Load(wt); loaded.Error() != rec.Error() || loaded.State() != session.Finished {
 		t.Errorf("recorded %+v", loaded)
 	}
 	if rec.Busy() {
@@ -131,7 +131,7 @@ func TestFailedWriteIsKeptAndRetriedWithoutClaude(t *testing.T) {
 	// asks to resume, since there is a session id).
 	o.Resume = true
 	rec, err = Run(context.Background(), o)
-	if err != nil || rec.State != session.Written || rec.Error != "" {
+	if err != nil || rec.State() != session.Written || rec.Error() != "" {
 		t.Fatalf("%+v, %v", rec, err)
 	}
 	if claudeCalls(dir) != 1 {
@@ -182,7 +182,7 @@ func TestDoneAfterReworkIsAnotherComment(t *testing.T) {
 func TestFinishedRecordOfALiveRunnerBlocksARun(t *testing.T) {
 	wt := worktree(t)
 	dir := fakeClaudeSeq(t, resultQuestion)
-	rec := session.Record{State: session.Finished, PID: os.Getpid(), SessionID: "sess-1", OutputFile: session.OutputPath(wt), Result: result.Question{Text: "q"}}
+	rec := mk(t)(session.NewFinished(os.Getpid(), "sess-1", session.OutputPath(wt), result.Question{Text: "q"}))
 	if err := session.Save(wt, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestSubIssuesAreCreatedThenTheSessionIsResumed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.State != session.Written || rec.Error != "" {
+	if rec.State() != session.Written || rec.Error() != "" {
 		t.Fatalf("record = %+v", rec)
 	}
 	created := fake.Created()
@@ -264,7 +264,7 @@ func TestSubIssueFailureIsRetriedWithoutDoublingAnything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.State != session.Finished || rec.Error == "" || rec.PID != 0 {
+	if rec.State() != session.Finished || rec.Error() == "" || rec.PID() != 0 {
 		t.Fatalf("record = %+v, want finished with an error", rec)
 	}
 	if claudeCalls(dir) != 1 {
@@ -273,7 +273,7 @@ func TestSubIssueFailureIsRetriedWithoutDoublingAnything(t *testing.T) {
 
 	o.Resume = true
 	rec, err = Run(context.Background(), o)
-	if err != nil || rec.State != session.Written {
+	if err != nil || rec.State() != session.Written {
 		t.Fatalf("retry: %+v, %v", rec, err)
 	}
 	if claudeCalls(dir) != 2 {
@@ -306,7 +306,7 @@ func TestSubIssuesProposedForeverStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.State != session.Finished || rec.Error == "" {
+	if rec.State() != session.Finished || rec.Error() == "" {
 		t.Errorf("record = %+v, want a stopped, unwritten result", rec)
 	}
 	if got := claudeCalls(dir); got != maxSubIssueRounds+1 {
@@ -327,7 +327,20 @@ func TestClaudeFailingAfterSubIssuesIsAFailedRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.State != session.Failed || rec.SessionID != "sess-1" {
+	if rec.State() != session.Failed || rec.SessionID() != "sess-1" {
 		t.Errorf("record = %+v, want failed with the session id kept", rec)
+	}
+}
+
+// mk turns a constructor's result into a Record, failing the test on an error:
+// mk(t)(session.NewRunning(...)).
+func mk(t *testing.T) func(session.Record, error) session.Record {
+	t.Helper()
+	return func(r session.Record, err error) session.Record {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
 	}
 }
