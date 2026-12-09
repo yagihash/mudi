@@ -25,10 +25,9 @@ func ReadIssue(dataDir, owner, repo string, n int) (state.Session, error) {
 //     resumes the session (a later goal), so until then the session is
 //     in between and not done.
 //   - Failed, or Running whose runner died before recording a result (a
-//     crash): Ended with outcome Unclear. The session produced no usable
-//     answer; showing it among the ended ones tells the user to look, and
-//     starting it again is allowed because a dead runner no longer blocks
-//     Start. state has no state of its own for this.
+//     crash): Ended with outcome Failed (not Unclear, which means the issue
+//     lacks information). state puts it in progress with a retry action;
+//     Retry starts it again, which a dead runner no longer blocks.
 func Read(worktree string) (state.Session, error) {
 	rec, ok, err := session.Load(worktree)
 	if err != nil {
@@ -42,9 +41,9 @@ func Read(worktree string) (state.Session, error) {
 		if session.Alive(rec.PID) {
 			return state.Running(), nil
 		}
-		return state.Ended(state.Unclear)
+		return state.Ended(state.Failed)
 	case session.Failed:
-		return state.Ended(state.Unclear)
+		return state.Ended(state.Failed)
 	case session.Finished:
 		switch r := rec.Result.(type) {
 		case result.Question:

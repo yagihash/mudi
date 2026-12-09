@@ -260,7 +260,7 @@ func TestRunnerThatDiedBeforeItsResultIsEnded(t *testing.T) {
 	if err != nil || s.Kind() != state.KindEnded {
 		t.Fatalf("Read = %v, %v", s, err)
 	}
-	if o, _ := state.OutcomeOf(s); o != state.Unclear {
+	if o, _ := state.OutcomeOf(s); o != state.Failed {
 		t.Errorf("outcome = %v", o)
 	}
 	// The stale record does not block starting again, and resuming works.
@@ -285,7 +285,7 @@ func TestKilledRunnerReadsBackAsEnded(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := waitKind(t, wt, state.KindEnded)
-	if o, _ := state.OutcomeOf(s); o != state.Unclear {
+	if o, _ := state.OutcomeOf(s); o != state.Failed {
 		t.Errorf("outcome = %v", o)
 	}
 }
@@ -298,7 +298,7 @@ func TestFailedSessionReadsBackAsEnded(t *testing.T) {
 	}
 	release(t, gate)
 	s := waitKind(t, wt, state.KindEnded)
-	if o, _ := state.OutcomeOf(s); o != state.Unclear {
+	if o, _ := state.OutcomeOf(s); o != state.Failed {
 		t.Errorf("outcome = %v", o)
 	}
 }
@@ -320,4 +320,43 @@ func mustResult(t *testing.T, line string) result.Result {
 		t.Fatal(err)
 	}
 	return res
+}
+
+func TestRetryResumesWhenThereIsASessionAndStartsOverOtherwise(t *testing.T) {
+	// A crashed runner with a session id: retry resumes.
+	wt := worktree(t)
+	p := exec.Command("true")
+	if err := p.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(wt, session.Record{State: session.Running, PID: p.Process.Pid, SessionID: "sess-1", OutputFile: session.OutputPath(wt)}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	argsFile := filepath.Join(dir, "args")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + argsFile + "'\nprintf '%s\\n' '" + done + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := Retry(opts(t, wt, false)); err != nil {
+		t.Fatal(err)
+	}
+	waitKind(t, wt, state.KindEnded)
+	if b, _ := os.ReadFile(argsFile); !strings.Contains(string(b), "--resume\nsess-1\n") {
+		t.Errorf("claude args = %q, want --resume sess-1", b)
+	}
+
+	// A failed record without a session id: retry starts over.
+	wt2 := worktree(t)
+	if err := session.Save(wt2, session.Record{State: session.Failed, Error: "boom", OutputFile: session.OutputPath(wt2)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Retry(opts(t, wt2, true)); err != nil {
+		t.Fatal(err)
+	}
+	waitKind(t, wt2, state.KindEnded)
+	if b, _ := os.ReadFile(argsFile); strings.Contains(string(b), "--resume") {
+		t.Errorf("claude args = %q, want a fresh start", b)
+	}
 }

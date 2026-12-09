@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -42,6 +43,18 @@ func Args(o runner.Options) []string {
 		args = append(args, "-resume")
 	}
 	return args
+}
+
+// Retry runs a failed session again: it resumes the recorded session when the
+// record has a session id, and starts from the beginning otherwise. o.Resume
+// is decided here.
+func Retry(o Options) error {
+	rec, ok, err := session.Load(o.Worktree)
+	if err != nil {
+		return err
+	}
+	o.Resume = ok && rec.SessionID != ""
+	return Start(o)
 }
 
 // startTimeout bounds how long Start waits for the runner to record itself.
@@ -123,7 +136,7 @@ func Start(o Options) error {
 }
 
 func lock(worktree string) (unlock func(), err error) {
-	f, err := os.OpenFile(session.Dir(worktree)+"/launch.lock", os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(filepath.Join(session.Dir(worktree), "launch.lock"), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("launch: %w", err)
 	}

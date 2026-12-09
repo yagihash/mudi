@@ -35,7 +35,11 @@ func SectionOf(i Issue) Section {
 	case KindRunning, KindQueued, KindNeedsInput:
 		return InProgress
 	default: // KindEnded
-		if o, _ := OutcomeOf(s); o == PRsOpened {
+		o, _ := OutcomeOf(s)
+		if o == Failed {
+			return InProgress
+		}
+		if o == PRsOpened {
 			if closed, total := i.SubCounts(); closed < total {
 				return InReview
 			}
@@ -52,6 +56,9 @@ const (
 	ActionStart
 	ActionAnswer
 	ActionRequestFix
+	// ActionRetry runs a failed session again: resume it when it has a
+	// session id, otherwise start over.
+	ActionRetry
 )
 
 // EnterAction decides what enter does on an issue.
@@ -64,6 +71,9 @@ func EnterAction(i Issue) Action {
 	case InProgress:
 		if i.session().Kind() == KindNeedsInput {
 			return ActionAnswer
+		}
+		if o, _ := OutcomeOf(i.session()); o == Failed {
+			return ActionRetry
 		}
 	}
 	return ActionNone
