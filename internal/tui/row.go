@@ -3,7 +3,8 @@ package tui
 import (
 	"fmt"
 	"strings"
-	"unicode"
+
+	"github.com/yagihash/mudi/internal/textsafe"
 
 	"charm.land/lipgloss/v2"
 
@@ -60,7 +61,7 @@ func (l Layout) Row(is state.Issue, cursor bool) string {
 	if cursor {
 		mark = paint(toneBusy, cursorMark)
 	}
-	plain := truncate(sanitize(is.Title), l.titleW)
+	plain := truncate(textsafe.Line(is.Title), l.titleW)
 	title := plain
 	if cursor {
 		title = lipgloss.NewStyle().Bold(true).Render(plain)
@@ -169,19 +170,4 @@ func truncate(s string, width int) string {
 		return ""
 	}
 	return out
-}
-
-// sanitize drops the control characters of a text that came from outside, so
-// it can not move the cursor or recolor the terminal. A newline or a tab
-// becomes a space: a row is one line.
-func sanitize(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n' || r == '\t':
-			return ' '
-		case unicode.IsControl(r):
-			return -1
-		}
-		return r
-	}, s)
 }

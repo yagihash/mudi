@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/yagihash/mudi/internal/textsafe"
+
 	"github.com/yagihash/mudi/internal/result"
 )
 
@@ -60,15 +62,10 @@ type LineTimes map[int64]time.Time
 const maxText = 400
 
 // oneLine makes outside text safe and one line: control characters are
-// dropped (result.Sanitize), newlines and tabs become spaces, runs of spaces
+// dropped (textsafe.Line), newlines and tabs become spaces, runs of spaces
 // collapse, and the result is cut to maxText characters.
 func oneLine(s string) string {
-	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' {
-			return ' '
-		}
-		return r
-	}, result.Sanitize(s))), " ")
+	s = strings.Join(strings.Fields(textsafe.Line(s)), " ")
 	if utf8.RuneCountInString(s) > maxText {
 		s = string([]rune(s)[:maxText]) + "…"
 	}

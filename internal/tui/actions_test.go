@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 // fakeActions records what the screen asked for.
@@ -304,5 +305,24 @@ func TestNoActionsMeansEnterAndOAreInert(t *testing.T) {
 	}
 	if _, cmd := press(m, "o"); cmd != nil {
 		t.Error("o did something without Actions")
+	}
+}
+
+func TestOutsideTextNeverReachesTheScreenWithControlOrDirectionCharacters(t *testing.T) {
+	is := []state.Issue{{Number: 1, Title: "evil\x1b[31m\u202etitle\u2066", URL: "https://example.test/1"}}
+	f := &fakeActions{err: errors.New("boom\x1b[31m\u202e\u2066bad")}
+	m := load(t, New(listOf(is, nil), Options{MaxSessions: 3, Actions: f}))
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 14})
+	m = next.(Model)
+	m, cmd := special(m, tea.KeyEnter)
+	m = settle(t, m, cmd)
+	got := strip(m.render())
+	if !strings.Contains(got, "title") || !strings.Contains(got, "boom") {
+		t.Fatalf("screen lacks the text:\n%s", got)
+	}
+	for _, r := range got {
+		if r != '\n' && textsafe.IsUnsafe(r) {
+			t.Errorf("screen has %U:\n%q", r, got)
+		}
 	}
 }

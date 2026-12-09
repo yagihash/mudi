@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/yagihash/mudi/internal/textsafe"
+
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
@@ -153,7 +155,7 @@ func (m Model) updateInput(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 // with returns the input with s typed at the end, without control characters.
 func (in *input) with(s string) *input {
 	next := *in
-	next.text = append(in.text[:len(in.text):len(in.text)], []rune(sanitize(s))...)
+	next.text = append(in.text[:len(in.text):len(in.text)], []rune(textsafe.Line(s))...)
 	return &next
 }
 

@@ -13,8 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yagihash/mudi/internal/textsafe"
+
 	"github.com/yagihash/mudi/internal/config"
-	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/workspace"
 )
@@ -53,7 +54,7 @@ func checkSessionID(id string) error {
 	if id == "" {
 		return errors.New("done: empty session id")
 	}
-	if strings.ContainsFunc(id, result.IsUnsafeRune) {
+	if strings.ContainsFunc(id, textsafe.IsUnsafe) {
 		return errors.New("done: session id has control characters")
 	}
 	return nil

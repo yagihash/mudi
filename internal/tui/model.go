@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yagihash/mudi/internal/textsafe"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/yagihash/mudi/internal/config"
@@ -169,7 +171,7 @@ func inScreenOrder(issues []state.Issue) []state.Issue {
 	return out
 }
 
-func oneLine(s string) string { return strings.Join(strings.Fields(sanitize(s)), " ") }
+func oneLine(s string) string { return strings.Join(strings.Fields(textsafe.Line(s)), " ") }
 
 // View draws the list.
 func (m Model) View() tea.View {

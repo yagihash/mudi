@@ -13,7 +13,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"unicode"
+
+	"github.com/yagihash/mudi/internal/textsafe"
 
 	"github.com/BurntSushi/toml"
 )
@@ -154,9 +155,8 @@ func Parse(data []byte) (Config, error) {
 }
 
 // checkText rejects free text that could not be shown safely on a terminal or
-// in a prompt: control characters other than newline and tab, and Unicode
-// bidirectional formatting characters (U+202A–U+202E, U+2066–U+2069), which
-// can make text read differently from how it is stored. It rejects rather
+// in a prompt: the characters textsafe.IsUnsafe reports (control characters
+// and the bidirectional formatting characters), except newline and tab. It rejects rather
 // than strips, so a stray byte in config.toml is reported instead of
 // silently changing the value.
 func checkText(s string) error {
@@ -164,8 +164,7 @@ func checkText(s string) error {
 		if r == '\n' || r == '\t' {
 			continue
 		}
-		if unicode.IsControl(r) || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) ||
-			r == 0x200E || r == 0x200F || r == 0x061C {
+		if textsafe.IsUnsafe(r) {
 			return fmt.Errorf("contains control or direction-changing character %U", r)
 		}
 	}

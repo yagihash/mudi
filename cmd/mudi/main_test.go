@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yagihash/mudi/internal/textsafe"
+
 	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/result"
@@ -147,7 +149,7 @@ func TestSessionFailureIsPrintedWithoutControlCharacters(t *testing.T) {
 	}
 	got := errOut.String()
 	for _, r := range got {
-		if r != '\n' && r != '\t' && result.IsUnsafeRune(r) {
+		if r != '\n' && r != '\t' && textsafe.IsUnsafe(r) {
 			t.Errorf("stderr holds %U: %q", r, got)
 		}
 	}

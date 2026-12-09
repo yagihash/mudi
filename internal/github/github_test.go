@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yagihash/mudi/internal/textsafe"
+
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/github/githubtest"
@@ -68,13 +70,13 @@ func TestListIssues(t *testing.T) {
 		{
 			// go-gh already turns escapes and the like into inert text such as
 			// "^[" and "^G"; what it leaves (newline, tab, CR, VT) is removed
-			// here, except newline and tab in the body.
+			// here; newline and tab stay in the body and become a space in a title.
 			"control characters are removed; newline and tab stay in the body",
 			[]githubtest.Issue{{Number: 1, Title: "a\x1b[31mb\nc\rd\ve", Body: "x\x07y\nz\tw\r\v", URL: "https://github.com/o/r/issues/1", SubIssues: []githubtest.SubIssue{
 				{Number: 2, Title: "s\nt\x1b", State: githubtest.IssueOpen},
 			}}},
-			[]state.Issue{{Number: 1, Title: "a^[[31mbcde", Body: "x^Gy\nz\tw", URL: "https://github.com/o/r/issues/1", SubIssues: []state.SubIssue{
-				{Number: 2, Title: "st^["},
+			[]state.Issue{{Number: 1, Title: "a^[[31mb cde", Body: "x^Gy\nz\tw", URL: "https://github.com/o/r/issues/1", SubIssues: []state.SubIssue{
+				{Number: 2, Title: "s t^["},
 			}}},
 		},
 	}
@@ -178,5 +180,19 @@ func TestListIssuesBrokenResponse(t *testing.T) {
 				t.Errorf("err = %q, want it to contain %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestErrorTextHasNoDirectionCharacters(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetRaw(githubtest.OpIssueList, `{"data":{"search":{"nodes":[{"__typename":"Issue","number":7,"title":"t","body":"b","url":"https://evil.example/\u202ex\u001b[31m"}]}}}`)
+	_, err := client(t, fake).ListIssues(context.Background(), repo, "")
+	if err == nil {
+		t.Fatal("no error")
+	}
+	for _, r := range err.Error() {
+		if textsafe.IsUnsafe(r) {
+			t.Errorf("error %q has %U", err, r)
+		}
 	}
 }

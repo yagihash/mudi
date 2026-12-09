@@ -10,10 +10,11 @@ import (
 	"os"
 	"runtime/debug"
 
+	"github.com/yagihash/mudi/internal/textsafe"
+
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/launch"
-	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/runner"
 )
 
@@ -92,19 +93,19 @@ func runSession(args []string, stderr io.Writer, newGitHub func() (runner.Publis
 		return 2
 	}
 	if o.GitHub, err = newGitHub(); err != nil {
-		fmt.Fprintf(stderr, "mudi: %s\n", result.Sanitize(err.Error()))
+		fmt.Fprintf(stderr, "mudi: %s\n", textsafe.Multiline(err.Error()))
 		return 1
 	}
 	rec, err := runner.Run(context.Background(), o)
 	if err != nil {
-		fmt.Fprintf(stderr, "mudi: %s\n", result.Sanitize(err.Error()))
+		fmt.Fprintf(stderr, "mudi: %s\n", textsafe.Multiline(err.Error()))
 		if errors.Is(err, runner.ErrAlreadyRunning) {
 			return 3
 		}
 		return 1
 	}
 	if rec.Error() != "" {
-		fmt.Fprintf(stderr, "mudi: session failed: %s\n", result.Sanitize(rec.Error()))
+		fmt.Fprintf(stderr, "mudi: session failed: %s\n", textsafe.Multiline(rec.Error()))
 		return 1
 	}
 	return 0
