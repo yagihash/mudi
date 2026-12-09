@@ -20,6 +20,7 @@ func ReadIssue(dataDir string, repo config.Repo, n int) (state.Session, error) {
 // place that does this.
 //
 //   - no record: NotStarted
+//   - Queued: Queued (waiting for a free slot)
 //   - Running, or Finished (the result is not written yet) with a live
 //     runner: Running
 //   - Written with a question: NeedsInput; with done: Ended
@@ -36,6 +37,8 @@ func Read(worktree string) (state.Session, error) {
 		return state.NotStarted(), nil
 	}
 	switch rec.State {
+	case session.Queued:
+		return state.Queued(), nil
 	case session.Running, session.Finished:
 		if rec.Busy() {
 			return state.Running(), nil
