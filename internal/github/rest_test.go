@@ -269,6 +269,7 @@ func TestCreateSubIssueSkipsIssueLinkedElsewhere(t *testing.T) {
 	// ... and then linked to parent 2 by someone else.
 	stray := fake.Created()[0].Number
 	fake.SetParent(2, stray)
+	// The REST list does not tell parents (the fake sends no parent_issue_url).
 	var urls []string
 	for range 2 {
 		u, err := c.CreateSubIssue(ctx, repo, 1, "k", "t", "b")

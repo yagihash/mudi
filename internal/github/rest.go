@@ -91,7 +91,6 @@ func (c *Client) AddLabels(ctx context.Context, repo config.Repo, n int, labels 
 		return fmt.Errorf("label issue #%d of %s: %w", n, repo, err)
 	}
 	// Label names are case-insensitive on GitHub.
-	// Label names are case-insensitive on GitHub.
 	var have []string
 	for _, l := range resp {
 		if l.Name == nil {
@@ -179,8 +178,6 @@ type issueRef struct {
 	Number  *int    `json:"number"`
 	HTMLURL *string `json:"html_url"`
 	Body    *string `json:"body"`
-	// ParentURL is set when the issue is already a sub-issue of some issue.
-	ParentURL *string `json:"parent_issue_url"`
 }
 
 // ref checks an issue of a REST response and returns its id and URL. A
@@ -199,12 +196,9 @@ func (n issueRef) ref() (id int64, url string, err error) {
 
 func (n issueRef) hasMark(mark string) bool { return n.Body != nil && strings.Contains(*n.Body, mark) }
 
-func (n issueRef) hasParent() bool { return n.ParentURL != nil && *n.ParentURL != "" }
-
 // findMarked reads the pages of a REST list of issues and returns the first
-// that carries mark. With unlinked, an issue that already has a parent is
-// skipped.
-func (c *Client) findMarked(ctx context.Context, path, mark string, unlinked bool) (*issueRef, error) {
+// that carries mark and for which accept is true.
+func (c *Client) findMarked(ctx context.Context, path, mark string, accept func(issueRef) (bool, error)) (*issueRef, error) {
 	var found *issueRef
 	err := c.getPages(ctx, path, func(page json.RawMessage) error {
 		var nodes []issueRef
@@ -212,7 +206,14 @@ func (c *Client) findMarked(ctx context.Context, path, mark string, unlinked boo
 			return fmt.Errorf("bad issue list: %w", err)
 		}
 		for _, n := range nodes {
-			if found == nil && n.hasMark(mark) && !(unlinked && n.hasParent()) {
+			if found != nil || !n.hasMark(mark) {
+				continue
+			}
+			ok, err := accept(n)
+			if err != nil {
+				return err
+			}
+			if ok {
 				n := n
 				found = &n
 			}
@@ -220,6 +221,36 @@ func (c *Client) findMarked(ctx context.Context, path, mark string, unlinked boo
 		return nil
 	})
 	return found, err
+}
+
+// parentQuery asks for the parent of an issue. The REST issue list does not
+// always tell it (parent_issue_url), so the parent is read from GraphQL.
+var parentQuery = fmt.Sprintf(`query %s($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) { parent { number } }
+  }
+}`, OpIssueParent)
+
+// isOrphan reports whether issue n of repo is nobody's sub-issue.
+func (c *Client) isOrphan(ctx context.Context, repo config.Repo, n issueRef) (bool, error) {
+	if n.Number == nil {
+		return false, fmt.Errorf("an issue has no number")
+	}
+	var resp struct {
+		Repository *struct {
+			Issue *struct {
+				Parent *struct{ Number *int }
+			}
+		}
+	}
+	vars := map[string]any{"owner": repo.Owner, "name": repo.Name, "number": *n.Number}
+	if err := c.gql.DoWithContext(ctx, parentQuery, vars, &resp); err != nil {
+		return false, fmt.Errorf("read the parent of issue #%d: %w", *n.Number, err)
+	}
+	if resp.Repository == nil || resp.Repository.Issue == nil {
+		return false, fmt.Errorf("issue #%d: the response has no issue", *n.Number)
+	}
+	return resp.Repository.Issue.Parent == nil, nil
 }
 
 // CreateSubIssue makes sure that issue parent of repo has a sub-issue with
@@ -247,7 +278,7 @@ func (c *Client) createSubIssue(ctx context.Context, repo config.Repo, parent in
 	if err != nil {
 		return "", err
 	}
-	subs, err := c.findMarked(ctx, fmt.Sprintf("repos/%s/issues/%d/sub_issues", repo, parent), mark, false)
+	subs, err := c.findMarked(ctx, fmt.Sprintf("repos/%s/issues/%d/sub_issues", repo, parent), mark, func(issueRef) (bool, error) { return true, nil })
 	if err != nil {
 		return "", fmt.Errorf("read sub-issues: %w", err)
 	}
@@ -259,7 +290,7 @@ func (c *Client) createSubIssue(ctx context.Context, repo config.Repo, parent in
 	if err != nil {
 		return "", err
 	}
-	orphan, err := c.findMarked(ctx, fmt.Sprintf("repos/%s/issues?state=open&creator=%s", repo, url.QueryEscape(me)), mark, true)
+	orphan, err := c.findMarked(ctx, fmt.Sprintf("repos/%s/issues?state=open&creator=%s", repo, url.QueryEscape(me)), mark, func(n issueRef) (bool, error) { return c.isOrphan(ctx, repo, n) })
 	if err != nil {
 		return "", fmt.Errorf("look for an unlinked issue: %w", err)
 	}

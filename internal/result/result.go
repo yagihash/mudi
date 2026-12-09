@@ -170,6 +170,10 @@ func (r raw) rejectForeign() error {
 		"pr_urls":    r.PRURLs != nil,
 	}
 	for field, has := range present {
+		// "plan": false only says this is not a plan; it is harmless anywhere.
+		if field == "plan" && r.Plan != nil && !*r.Plan {
+			continue
+		}
 		if has && !slices.Contains(owned, field) {
 			return fmt.Errorf("result: status %s does not take %s", r.Status, field)
 		}

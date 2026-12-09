@@ -29,6 +29,7 @@ func TestFromStream(t *testing.T) {
 		asst(tool("Edit", `{"file_path":"/a/b.go"}`), tool("Write", `{"file_path":"/a/c.go"}`), tool("NotebookEdit", `{"notebook_path":"/a/n.ipynb"}`)),
 		asst(tool("Bash", `{"command":"go test ./..."}`), tool("Bash", `{"command":"gh pr list"}`), tool("Bash", `{"command":"ghost --x"}`)),
 		asst(`{"type":"text","text":"hello"}`, tool("TodoWrite", `{}`)),
+		asst(tool("Read", `{}`), tool("Bash", `{"command":"  "}`), tool("Grep", `{"pattern":" "}`), tool("Edit", `{"file_path":""}`)),
 		`{"type":"user","message":{"content":[{"type":"tool_result","content":"x"}]}}`,
 		`not json at all`,
 		`{"type":"mystery"}`,

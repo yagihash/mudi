@@ -117,7 +117,7 @@ func TestParseRejectsForeignValues(t *testing.T) {
 		"sub_issues with pr_urls":  `{"status":"sub_issues","sub_issues":[{"title":"t","body":"b"}],"pr_urls":[]}`,
 		"done with question":       `{"status":"done","outcome":"unclear","question":"q"}`,
 		"done with plan":           `{"status":"done","outcome":"unclear","plan":true}`,
-		"sub_issues with plan":     `{"status":"sub_issues","sub_issues":[{"title":"t","body":"b"}],"plan":false}`,
+		"sub_issues with plan":     `{"status":"sub_issues","sub_issues":[{"title":"t","body":"b"}],"plan":true}`,
 		"done with sub_issues":     `{"status":"done","outcome":"unclear","sub_issues":[]}`,
 		"unknown field":            `{"status":"question","question":"q","extra":1}`,
 		"trailing data":            `{"status":"question","question":"q"} {}`,

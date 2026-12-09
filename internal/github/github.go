@@ -35,6 +35,9 @@ const (
 // by it.
 const OpIssueList = "MudiIssueList"
 
+// OpIssueParent is the name of the query that reads an issue's parent.
+const OpIssueParent = "MudiIssueParent"
+
 var issueListQuery = fmt.Sprintf(`query %s($q: String!) {
   search(type: ISSUE, query: $q, first: %d) {
     nodes {
@@ -261,11 +264,11 @@ func (n *prNode) pr() (state.PR, error) {
 	if n.URL == nil {
 		return state.PR{}, fmt.Errorf("a pull request has no url")
 	}
-	if n.State == nil || n.Merged == nil {
-		return state.PR{}, fmt.Errorf("pull request %s: no state", *n.URL)
-	}
 	if err := checkURL(*n.URL); err != nil {
 		return state.PR{}, fmt.Errorf("pull request: %w", err)
+	}
+	if n.State == nil || n.Merged == nil {
+		return state.PR{}, fmt.Errorf("pull request %s: no state", *n.URL)
 	}
 	pr := state.PR{URL: *n.URL}
 	switch {
@@ -276,7 +279,7 @@ func (n *prNode) pr() (state.PR, error) {
 	case *n.State == "CLOSED":
 		pr.State = state.PRClosed
 	default:
-		return state.PR{}, fmt.Errorf("pull request %s: unknown state %q", *n.URL, *n.State)
+		return state.PR{}, fmt.Errorf("pull request %s: unknown state %q", *n.URL, stripControl(*n.State, false))
 	}
 	return pr, nil
 }
