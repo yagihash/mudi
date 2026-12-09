@@ -20,7 +20,8 @@ import (
 )
 
 // ErrAlreadyRunning is returned when the worktree's record says a session is
-// already running; no second claude is started.
+// running and its runner process is alive (a Running record whose runner died
+// is stale and is taken over); no second claude is started.
 var ErrAlreadyRunning = errors.New("runner: a session is already running in this worktree")
 
 // Options describes one run.
@@ -59,7 +60,7 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 	if err != nil {
 		return session.Record{}, err
 	}
-	if hasPrev && prev.State == session.Running {
+	if hasPrev && prev.State == session.Running && session.Alive(prev.PID) {
 		return session.Record{}, ErrAlreadyRunning
 	}
 	sessionID := ""
@@ -75,7 +76,7 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 	}
 
 	outPath := session.OutputPath(o.Worktree)
-	rec := session.Record{State: session.Running, SessionID: sessionID, OutputFile: outPath}
+	rec := session.Record{State: session.Running, PID: os.Getpid(), SessionID: sessionID, OutputFile: outPath}
 	if err := session.Save(o.Worktree, rec); err != nil {
 		return session.Record{}, err
 	}

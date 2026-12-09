@@ -61,7 +61,7 @@ func TestSessionSubcommand(t *testing.T) {
 	}
 
 	// A record that says "running" blocks a second run.
-	if err := session.Save(wt, session.Record{State: session.Running, OutputFile: session.OutputPath(wt)}); err != nil {
+	if err := session.Save(wt, session.Record{State: session.Running, PID: os.Getpid(), OutputFile: session.OutputPath(wt)}); err != nil {
 		t.Fatal(err)
 	}
 	if code := run(args, &out, &errOut); code != 3 {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime/debug"
 
+	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
 )
@@ -47,9 +48,9 @@ func version() string {
 }
 
 // sessionCommand is the internal subcommand that runs one claude session in
-// the foreground. mudi starts it itself; it is not meant to be typed and is
-// left out of the usage.
-const sessionCommand = "__session"
+// the foreground. mudi starts it itself (launch.Start); it is not meant to be
+// typed and is left out of the usage.
+const sessionCommand = launch.SessionCommand
 
 func runSession(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet(sessionCommand, flag.ContinueOnError)
