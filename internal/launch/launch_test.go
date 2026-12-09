@@ -56,9 +56,10 @@ func mudi(t *testing.T) string {
 // prints line and exits. It returns the gate path; open it with release.
 func fakeClaude(t *testing.T, line string) (gate string) {
 	t.Helper()
+	stopRunners(t)
 	dir := t.TempDir()
 	gate = filepath.Join(dir, "gate")
-	script := "#!/bin/sh\nwhile [ ! -e '" + gate + "' ]; do sleep 0.02; done\nprintf '%s\\n' '" + line + "'\n"
+	script := "#!/bin/sh\ni=0; while [ ! -e '" + gate + "' ] && [ $i -lt 1500 ]; do sleep 0.02; i=$((i+1)); done\nprintf '%s\\n' '" + line + "'\n"
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +87,7 @@ func worktree(t *testing.T) string {
 // not reach the in-process fake GitHub, so it is pointed at a host nothing
 // listens on: a write fails, a session with nothing to write does not mind.
 func opts(t *testing.T, wt string, resume bool) Options {
+	stopRunners(t)
 	t.Setenv("GH_HOST", "127.0.0.1:1")
 	t.Setenv("GH_TOKEN", "x")
 	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
@@ -279,13 +281,14 @@ func TestKilledRunnerReadsBackAsEnded(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, _, _ := session.Load(wt)
-	if err := syscall.Kill(rec.PID(), syscall.SIGKILL); err != nil {
+	if err := syscall.Kill(-rec.PID(), syscall.SIGKILL); err != nil { // the group: claude is the runner's child
 		t.Fatal(err)
 	}
 	s := waitKind(t, wt, state.KindEnded)
 	if o, _ := state.OutcomeOf(s); o != state.Failed {
 		t.Errorf("outcome = %v", o)
 	}
+	reapRunners(testRoot) // the runner was killed on purpose: also stop what it started before it died
 }
 
 func TestFailedSessionReadsBackAsEnded(t *testing.T) {

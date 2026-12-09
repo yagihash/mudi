@@ -26,6 +26,7 @@ type queueEnv struct {
 
 func newQueueEnv(t *testing.T, line string) *queueEnv {
 	t.Helper()
+	stopRunners(t)
 	data, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +34,7 @@ func newQueueEnv(t *testing.T, line string) *queueEnv {
 	dir := t.TempDir()
 	script := "#!/bin/sh\n" +
 		"{ printf 'arg %s\\n' \"$@\"; printf 'call %s\\n' \"$(basename \"$PWD\")\"; } >> '" + filepath.Join(dir, "calls") + "'\n" +
-		"while [ ! -e '" + dir + "/gate-'\"$(basename \"$PWD\")\" ]; do sleep 0.02; done\n" +
+		"i=0; while [ ! -e '" + dir + "/gate-'\"$(basename \"$PWD\")\" ] && [ $i -lt 1500 ]; do sleep 0.02; i=$((i+1)); done\n" +
 		"printf '%s\\n' '" + line + "'\n"
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -42,6 +43,13 @@ func newQueueEnv(t *testing.T, line string) *queueEnv {
 	t.Setenv("GH_TOKEN", "x")
 	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// A test that does not end every session lets them end here, so no claude is left waiting.
+	t.Cleanup(func() {
+		gates, _ := filepath.Glob(filepath.Join(data, "worktrees", "o", "r", "issue-*"))
+		for _, g := range gates {
+			os.WriteFile(filepath.Join(dir, "gate-"+filepath.Base(g)), nil, 0o644)
+		}
+	})
 	return &queueEnv{t: t, data: data, dir: dir, clock: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)}
 }
 
