@@ -261,3 +261,41 @@ func IssueWorktrees(dataDir string, repo config.Repo) ([]IssueWorktree, error) {
 	sort.Slice(items, func(i, j int) bool { return items[i].Number < items[j].Number })
 	return items, nil
 }
+
+// RemoveWorktree deletes the worktree of issue n of repo, with everything
+// inside it (the clones under repos/ and the session records), and drops its
+// registration from mudi's clone of repo. It is safe to repeat and settles on
+// "no worktree" from any half-removed state: nothing there, a registration
+// with no directory, a directory with no registration, or a partly deleted one.
+//
+// The caller must make sure no session of this issue is running: this function
+// does not check, and deletes the files out from under it.
+//
+// EnsureWorktree makes detached worktrees, so there is no branch of the issue
+// to delete; creating the worktree again afterwards starts from scratch.
+// Registrations of other issues whose directories are already gone may be
+// pruned as a side effect; EnsureWorktree re-creates over those anyway.
+func RemoveWorktree(ctx context.Context, dataDir string, repo config.Repo, n int) error {
+	if n <= 0 {
+		return fmt.Errorf("workspace: invalid issue number %d", n)
+	}
+	path := WorktreePath(dataDir, repo, n)
+	root := filepath.Join(dataDir, "worktrees")
+	if rel, err := filepath.Rel(root, path); err != nil || !filepath.IsLocal(rel) {
+		return fmt.Errorf("workspace: %s is outside %s", path, root)
+	}
+	if err := os.RemoveAll(path); err != nil {
+		return fmt.Errorf("workspace: %w", err)
+	}
+	clonePath := ClonePath(dataDir, repo)
+	if !isGitRepo(ctx, clonePath) {
+		return nil
+	}
+	if _, registered, err := findWorktree(ctx, clonePath, path); err != nil || !registered {
+		return err
+	}
+	// prune skips locked entries (an interrupted add leaves one).
+	_, _ = git(ctx, clonePath, "worktree", "unlock", path)
+	_, err := git(ctx, clonePath, "worktree", "prune")
+	return err
+}

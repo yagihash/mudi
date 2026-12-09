@@ -325,3 +325,147 @@ func TestEnsureCloneNonGitDirExplainsFix(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func newIssueWorktree(t *testing.T, data string, n int) (clone, wt string) {
+	t.Helper()
+	ctx := context.Background()
+	clone, err := EnsureClone(ctx, data, testRepo, bareRemote(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, err = EnsureWorktree(ctx, clone, data, testRepo, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return clone, wt
+}
+
+func registered(t *testing.T, clone, wt string) bool {
+	t.Helper()
+	_, ok, err := findWorktree(context.Background(), clone, wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
+func TestRemoveWorktree(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	clone, wt := newIssueWorktree(t, data, 7)
+	inner := filepath.Join(wt, "repos", "x", "y")
+	if err := os.MkdirAll(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(t, inner, "init", "-q")
+	if err := os.MkdirAll(filepath.Join(wt, ".mudi"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, ".mudi", "session.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 0; i < 2; i++ { // the second call finds nothing to do
+		if err := RemoveWorktree(ctx, data, testRepo, 7); err != nil {
+			t.Fatalf("call %d: %v", i+1, err)
+		}
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("worktree still there: %v", err)
+	}
+	if strings.Contains(run(t, clone, "worktree", "list"), "issue-7") {
+		t.Error("worktree still listed")
+	}
+
+	again, err := EnsureWorktree(ctx, clone, data, testRepo, 7)
+	if err != nil || again != wt {
+		t.Fatalf("recreate: %q, %v", again, err)
+	}
+	if !registered(t, clone, wt) {
+		t.Error("recreated worktree not registered")
+	}
+}
+
+func TestRemoveWorktreeNothingThere(t *testing.T) {
+	data := t.TempDir()
+	if err := RemoveWorktree(context.Background(), data, testRepo, 3); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoveWorktreeRegistrationOnly(t *testing.T) {
+	data := t.TempDir()
+	clone, wt := newIssueWorktree(t, data, 4)
+	other := filepath.Join(data, "keep")
+	if err := os.Mkdir(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveWorktree(context.Background(), data, testRepo, 4); err != nil {
+		t.Fatal(err)
+	}
+	if registered(t, clone, wt) {
+		t.Error("registration remains")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("unrelated directory touched: %v", err)
+	}
+}
+
+func TestRemoveWorktreeDirectoryOnly(t *testing.T) {
+	data := t.TempDir()
+	if _, err := EnsureClone(context.Background(), data, testRepo, bareRemote(t)); err != nil {
+		t.Fatal(err)
+	}
+	wt := WorktreePath(data, testRepo, 5)
+	if err := os.MkdirAll(filepath.Join(wt, "repos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveWorktree(context.Background(), data, testRepo, 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("directory remains: %v", err)
+	}
+}
+
+func TestRemoveWorktreeHalfRemoved(t *testing.T) {
+	data := t.TempDir()
+	clone, wt := newIssueWorktree(t, data, 6)
+	if err := os.Remove(filepath.Join(wt, ".git")); err != nil { // checkout partly gone
+		t.Fatal(err)
+	}
+	if err := RemoveWorktree(context.Background(), data, testRepo, 6); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) || registered(t, clone, wt) {
+		t.Error("not fully removed")
+	}
+}
+
+func TestRemoveWorktreeLeavesOtherIssues(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	clone, wt1 := newIssueWorktree(t, data, 1)
+	wt2, err := EnsureWorktree(ctx, clone, data, testRepo, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveWorktree(ctx, data, testRepo, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt2); err != nil || !registered(t, clone, wt2) || registered(t, clone, wt1) {
+		t.Errorf("issue 2 disturbed: %v", err)
+	}
+}
+
+func TestRemoveWorktreeRejectsBadNumber(t *testing.T) {
+	data := t.TempDir()
+	for _, n := range []int{0, -1} {
+		if err := RemoveWorktree(context.Background(), data, testRepo, n); err == nil {
+			t.Errorf("n=%d accepted", n)
+		}
+	}
+}
