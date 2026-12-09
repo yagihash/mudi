@@ -326,3 +326,53 @@ func TestOutsideTextNeverReachesTheScreenWithControlOrDirectionCharacters(t *tes
 		}
 	}
 }
+
+func TestFailedSendReopensTheInputWithTheTypedText(t *testing.T) {
+	for _, tc := range []struct {
+		issue         int
+		prompt, verb  string
+		call, message string
+	}{
+		{3, "Answer #3: ", "answer", `Answer(3,"yes please")`, "Could not send the answer for #3: boom"},
+		{4, "Request fix for #4: ", "fix request", `RequestFix(4,"yes please")`, "Could not send the fix request for #4: boom"},
+	} {
+		f := &fakeActions{err: errors.New("boom\x1b[31m\nmore")}
+		m := moveTo(newActing(t, f), tc.issue)
+		m, _ = special(m, tea.KeyEnter)
+		m = typeText(m, "yes please")
+		m, cmd := special(m, tea.KeyEnter)
+		m = settle(t, m, cmd)
+		if m.input == nil || string(m.input.text) != "yes please" || m.input.number != tc.issue {
+			t.Fatalf("%s: input = %+v", tc.verb, m.input)
+		}
+		if strings.ContainsAny(m.msg, "\x1b\n") || !strings.HasPrefix(m.msg, tc.message) {
+			t.Errorf("%s: message = %q", tc.verb, m.msg)
+		}
+		if got := m.render(); !strings.Contains(got, "yes please") {
+			t.Errorf("%s: view lacks the typed text", tc.verb)
+		}
+		// enter again sends the same text to an Actions that works
+		f.err = nil
+		m, cmd = special(m, tea.KeyEnter)
+		m = settle(t, m, cmd)
+		if got := strings.Join(f.calls, ","); got != tc.call+","+tc.call {
+			t.Errorf("%s: calls = %s", tc.verb, got)
+		}
+		if m.input != nil || !strings.HasPrefix(lastMessage(m), "Sent the "+tc.verb) {
+			t.Errorf("%s: input=%v message=%q", tc.verb, m.input, lastMessage(m))
+		}
+	}
+}
+
+func TestEscAfterFailedSendDropsTheText(t *testing.T) {
+	f := &fakeActions{err: errors.New("boom")}
+	m := moveTo(newActing(t, f), 3)
+	m, _ = special(m, tea.KeyEnter)
+	m = typeText(m, "no")
+	m, cmd := special(m, tea.KeyEnter)
+	m = settle(t, m, cmd)
+	m, _ = special(m, tea.KeyEscape)
+	if m.input != nil {
+		t.Error("input still open after esc")
+	}
+}

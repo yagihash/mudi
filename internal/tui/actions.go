@@ -33,10 +33,14 @@ type Actions interface {
 }
 
 // actedMsg is the result of Start, Answer, RequestFix or Retry. text is the
-// message to show when err is nil.
+// message to show when err is nil. When a send fails, reopen is the input to
+// open again with what the user typed, and failed is the start of the error
+// message.
 type actedMsg struct {
-	text string
-	err  error
+	text   string
+	err    error
+	reopen *input
+	failed string
 }
 
 // openedMsg is the result of Open.
@@ -106,7 +110,10 @@ func (m Model) act(working string, op func() (string, error)) (Model, tea.Cmd) {
 func (m Model) acted(msg actedMsg) (Model, tea.Cmd) {
 	m.busy = false
 	if msg.err != nil {
-		m.msg, m.msgTone = oneLine(msg.err.Error()), toneAttention
+		m.msg, m.msgTone = oneLine(msg.failed+msg.err.Error()), toneAttention
+		if msg.reopen != nil {
+			m.input = msg.reopen
+		}
 	} else {
 		m.msg, m.msgTone = msg.text, toneMuted
 	}
@@ -169,14 +176,18 @@ func (m Model) send() (Model, tea.Cmd) {
 	}
 	m.input = nil
 	acts, n := m.opts.Actions, in.number
+	send, done, failed := acts.RequestFix, "Sent the fix request", "Could not send the fix request"
 	if in.action == state.ActionAnswer {
-		return m.act("sending…", func() (string, error) {
-			return fmt.Sprintf("Sent the answer for #%d.", n), acts.Answer(context.Background(), n, text)
-		})
+		send, done, failed = acts.Answer, "Sent the answer", "Could not send the answer"
 	}
-	return m.act("sending…", func() (string, error) {
-		return fmt.Sprintf("Sent the fix request for #%d.", n), acts.RequestFix(context.Background(), n, text)
-	})
+	m.busy = true
+	m.msg, m.msgTone = "sending…", toneMuted
+	return m, func() tea.Msg {
+		if err := send(context.Background(), n, text); err != nil {
+			return actedMsg{err: err, reopen: in, failed: fmt.Sprintf("%s for #%d: ", failed, n)}
+		}
+		return actedMsg{text: fmt.Sprintf("%s for #%d.", done, n)}
+	}
 }
 
 // inputLine draws the input on the message line. When the text is wider than
