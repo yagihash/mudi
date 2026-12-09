@@ -39,6 +39,12 @@ func Refresh(ctx context.Context) bool {
 	return v
 }
 
+// WithRefresh returns ctx marked as the context of a read the user asked for
+// with r (see Refresh). The model sets it itself; a test of a Lister uses it.
+func WithRefresh(ctx context.Context) context.Context {
+	return context.WithValue(ctx, refreshKey{}, true)
+}
+
 // tickMsg is the timer of the periodic read.
 type tickMsg struct{}
 
@@ -115,7 +121,7 @@ func (m Model) read(kind loadKind) tea.Cmd {
 	return func() tea.Msg {
 		ctx := context.Background()
 		if kind == loadManual {
-			ctx = context.WithValue(ctx, refreshKey{}, true)
+			ctx = WithRefresh(ctx)
 		}
 		issues, err := list(ctx)
 		return loadedMsg{issues: issues, err: err, kind: kind}
