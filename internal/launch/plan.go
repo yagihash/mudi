@@ -59,7 +59,7 @@ func (q Queue) resumePlan(n int, o Options, prompt string) (bool, error) {
 	if !stoppedWithPlan(rec, ok) {
 		return false, ErrNotAPlan
 	}
-	o.Prompt, o.Resume, o.Answer = prompt, true, true
+	o.Prompt, o.Mode = prompt, session.ModeAnswer
 	return q.begin(n, o)
 }
 

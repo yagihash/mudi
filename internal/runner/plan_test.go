@@ -65,7 +65,7 @@ func TestFailedPlanWriteIsRetriedWithoutClaudeOrDoubling(t *testing.T) {
 	if err != nil || rec.State() != session.Finished || rec.Error() == "" {
 		t.Fatalf("%+v, %v", rec, err)
 	}
-	o.Resume = true
+	o.Mode = session.ModeResume
 	if rec, err = Run(context.Background(), o); err != nil || rec.State() != session.Written {
 		t.Fatalf("%+v, %v", rec, err)
 	}
@@ -83,7 +83,7 @@ func TestAnswerToAPlanWritesNothingToGitHub(t *testing.T) {
 	if _, err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	o.Resume, o.Prompt = true, "B"
+	o.Mode, o.Prompt = session.ModeResume, "B"
 	if rec, err := Run(context.Background(), o); err != nil || rec.State() != session.Written {
 		t.Fatal(rec, err)
 	}

@@ -26,7 +26,7 @@ func TestRoundTrip(t *testing.T) {
 		{state: Failed, outputFile: out, err: "boom"},
 		{state: Rejected, sessionID: "s1", outputFile: out},
 		{state: Queued, outputFile: out, queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "go", SystemPrompt: "sp"}},
-		{state: Queued, sessionID: "s1", outputFile: out, queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "the answer", SystemPrompt: "sp", Model: "opus", Resume: true}},
+		{state: Queued, sessionID: "s1", outputFile: out, queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "the answer", SystemPrompt: "sp", Model: "opus", Mode: ModeResume}},
 	}
 	for _, want := range cases {
 		if err := Save(wt, want); err != nil {
@@ -139,12 +139,12 @@ func TestQueuedRecordShapes(t *testing.T) {
 	out := OutputPath(wt)
 	q := &QueuedRun{At: time.Now(), Prompt: "go"}
 	bad := []Record{
-		{state: Queued, outputFile: out},                                                          // no queue data
-		{state: Running, pid: 1, outputFile: out, queued: q},                                      // queue data on running
-		{state: Queued, pid: 1, outputFile: out, queued: q},                                       // pid on queued
-		{state: Queued, outputFile: out, queued: &QueuedRun{Prompt: "go"}},                        // no time
-		{state: Queued, outputFile: out, queued: &QueuedRun{At: q.At}},                            // no prompt
-		{state: Queued, outputFile: out, queued: &QueuedRun{At: q.At, Prompt: "x", Resume: true}}, // resume without session id
+		{state: Queued, outputFile: out},                                                              // no queue data
+		{state: Running, pid: 1, outputFile: out, queued: q},                                          // queue data on running
+		{state: Queued, pid: 1, outputFile: out, queued: q},                                           // pid on queued
+		{state: Queued, outputFile: out, queued: &QueuedRun{Prompt: "go"}},                            // no time
+		{state: Queued, outputFile: out, queued: &QueuedRun{At: q.At}},                                // no prompt
+		{state: Queued, outputFile: out, queued: &QueuedRun{At: q.At, Prompt: "x", Mode: ModeResume}}, // resume without session id
 	}
 	for i, r := range bad {
 		if err := Save(wt, r); err == nil {
@@ -163,7 +163,7 @@ func TestFailureCarriesItsEndTimeAndAnswerNumber(t *testing.T) {
 	if f.EndedAt().Before(before) || f.EndedAt().After(time.Now().Add(time.Second)) {
 		t.Fatalf("EndedAt = %v", f.EndedAt())
 	}
-	f, err = f.ForAnswer(3)
+	f, err = NewFailedForAnswer("s", OutputPath(wt), "boom", 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,8 +181,8 @@ func TestFailureCarriesItsEndTimeAndAnswerNumber(t *testing.T) {
 	if !w.EndedAt().IsZero() {
 		t.Error("a written record has an end time")
 	}
-	if _, err := w.ForAnswer(1); err == nil {
-		t.Error("a written record was marked for an answer")
+	if _, err := NewRunningForAnswer(0, "s", OutputPath(wt), 1); err == nil {
+		t.Error("a running record without a pid was made")
 	}
 }
 

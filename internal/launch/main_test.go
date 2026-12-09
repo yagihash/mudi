@@ -43,6 +43,9 @@ func TestMain(m *testing.M) {
 
 // runnerGroups lists the process groups of the runners recorded under root that
 // are still alive. A runner is a session leader, so its pid is its group id.
+// Only a record that is busy (a live runner works on it) and whose pid really
+// leads its own group counts: the pid of a finished session may be reused by an
+// unrelated process, which must never be signalled.
 func runnerGroups(root string) []int {
 	var out []int
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -50,12 +53,19 @@ func runnerGroups(root string) []int {
 			return nil
 		}
 		wt := filepath.Dir(filepath.Dir(p))
-		if rec, ok, _ := session.Load(wt); ok && rec.PID() > 0 && syscall.Kill(-rec.PID(), 0) == nil {
+		if rec, ok, _ := session.Load(wt); ok && rec.Busy() && isGroupLeader(rec.PID()) && syscall.Kill(-rec.PID(), 0) == nil {
 			out = append(out, rec.PID())
 		}
 		return nil
 	})
 	return out
+}
+
+// isGroupLeader reports whether pid leads its own process group, as a runner
+// (started with Setsid) does.
+func isGroupLeader(pid int) bool {
+	pgid, err := syscall.Getpgid(pid)
+	return err == nil && pgid == pid
 }
 
 var (

@@ -18,6 +18,7 @@ import (
 	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/runner"
+	"github.com/yagihash/mudi/internal/session"
 )
 
 // versionStamp is set at build time by a release (-ldflags "-X main.versionStamp=1.2.3").
@@ -87,12 +88,14 @@ func runSession(args []string, stderr io.Writer, newGitHub func() (runner.Publis
 	fs.StringVar(&o.Prompt, "prompt", "", "instruction for claude")
 	fs.StringVar(&o.SystemPrompt, "system-prompt", "", "text for --append-system-prompt")
 	fs.StringVar(&o.Model, "model", "", "model; omitted when empty")
-	fs.BoolVar(&o.Resume, "resume", false, "continue the recorded session")
-	fs.BoolVar(&o.Answer, "answer", false, "the prompt is the user's answer (with -resume)")
+	var resume, answer bool
+	fs.BoolVar(&resume, "resume", false, "continue the recorded session")
+	fs.BoolVar(&answer, "answer", false, "the prompt is the user's answer (with -resume)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return 2
 	}
-	if o.Answer && !o.Resume {
+	var err error
+	if o.Mode, err = session.NewMode(resume, answer); err != nil {
 		fmt.Fprintf(stderr, "mudi: %s: -answer needs -resume\n", sessionCommand)
 		return 2
 	}
@@ -100,7 +103,6 @@ func runSession(args []string, stderr io.Writer, newGitHub func() (runner.Publis
 		fmt.Fprintf(stderr, "mudi: %s needs -worktree, -prompt, -repo and -issue\n", sessionCommand)
 		return 2
 	}
-	var err error
 	if o.Repo, err = config.ParseRepo(repo); err != nil {
 		fmt.Fprintf(stderr, "mudi: %v\n", err)
 		return 2

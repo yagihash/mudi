@@ -129,7 +129,7 @@ func TestFailedWriteIsKeptAndRetriedWithoutClaude(t *testing.T) {
 
 	// Running again writes what is left and does not run claude (launch.Retry
 	// asks to resume, since there is a session id).
-	o.Resume = true
+	o.Mode = session.ModeResume
 	rec, err = Run(context.Background(), o)
 	if err != nil || rec.State() != session.Written || rec.Error() != "" {
 		t.Fatalf("%+v, %v", rec, err)
@@ -170,7 +170,7 @@ func TestDoneAfterReworkIsAnotherComment(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakeClaude(t, []string{initLine, doneLine("", "second")}, 0)
-	o.Resume = true
+	o.Mode = session.ModeResume
 	if _, err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestSubIssueFailureIsRetriedWithoutDoublingAnything(t *testing.T) {
 		t.Fatalf("claude ran %d times", claudeCalls(dir))
 	}
 
-	o.Resume = true
+	o.Mode = session.ModeResume
 	rec, err = Run(context.Background(), o)
 	if err != nil || rec.State() != session.Written {
 		t.Fatalf("retry: %+v, %v", rec, err)

@@ -129,7 +129,7 @@ func TestResumeUsesRecordedSessionID(t *testing.T) {
 	argsFile, _ := fakeClaude(t, []string{initLine, resultDone}, 0)
 	fake := githubtest.New(t, "o/r")
 	fake.SetIssues(githubtest.Issue{Number: 7})
-	rec, err := Run(context.Background(), Options{Worktree: wt, Prompt: "my answer", SystemPrompt: "s", Resume: true, Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake)})
+	rec, err := Run(context.Background(), Options{Worktree: wt, Prompt: "my answer", SystemPrompt: "s", Mode: session.ModeResume, Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestResumeUsesRecordedSessionID(t *testing.T) {
 func TestResumeWithoutSessionFails(t *testing.T) {
 	wt := worktree(t)
 	argsFile, _ := fakeClaude(t, []string{resultQuestion}, 0)
-	if _, err := Run(context.Background(), Options{Worktree: wt, Resume: true}); err == nil {
+	if _, err := Run(context.Background(), Options{Worktree: wt, Mode: session.ModeResume}); err == nil {
 		t.Fatal("want error")
 	}
 	if _, err := os.Stat(argsFile); err == nil {
@@ -211,10 +211,10 @@ func TestRunningRecordBlocksSecondRun(t *testing.T) {
 	if err := session.Save(wt, running); err != nil {
 		t.Fatal(err)
 	}
-	for _, resume := range []bool{false, true} {
-		_, err := Run(context.Background(), Options{Worktree: wt, Resume: resume})
+	for _, mode := range []session.Mode{session.ModeFresh, session.ModeResume} {
+		_, err := Run(context.Background(), Options{Worktree: wt, Mode: mode})
 		if !errors.Is(err, ErrAlreadyRunning) {
-			t.Errorf("resume=%v: err = %v, want ErrAlreadyRunning", resume, err)
+			t.Errorf("mode=%v: err = %v, want ErrAlreadyRunning", mode, err)
 		}
 	}
 	if _, err := os.Stat(argsFile); err == nil {

@@ -45,21 +45,21 @@ func (a Actions) Instruction(n int) string {
 	return fmt.Sprintf("Handle issue https://%s/%s/issues/%d.", a.host(), a.Queue.Repo, n)
 }
 
-func (a Actions) options(prompt string, resume, answer bool) launch.Options {
+func (a Actions) options(prompt string, mode session.Mode) launch.Options {
 	return launch.Options{Options: runner.Options{
-		Prompt: prompt, SystemPrompt: a.SystemPrompt, Model: a.Model, Resume: resume, Answer: answer,
+		Prompt: prompt, SystemPrompt: a.SystemPrompt, Model: a.Model, Mode: mode,
 	}}
 }
 
 // Start begins a session for issue number; queued is true when the limit made
 // it wait for a free slot.
 func (a Actions) Start(_ context.Context, number int) (bool, error) {
-	return a.Queue.Begin(number, a.options(a.Instruction(number), false, false))
+	return a.Queue.Begin(number, a.options(a.Instruction(number), session.ModeFresh))
 }
 
 // Answer continues the session of number with the user's answer.
 func (a Actions) Answer(_ context.Context, number int, text string) error {
-	_, err := a.Queue.Begin(number, a.options(text, true, true))
+	_, err := a.Queue.Begin(number, a.options(text, session.ModeAnswer))
 	return err
 }
 
@@ -74,7 +74,7 @@ func (a Actions) RequestFix(ctx context.Context, number int, text string) error 
 // again from the first instruction (launch.Retry resumes when it can).
 func (a Actions) Retry(_ context.Context, number int) error {
 	wt := workspace.WorktreePath(a.Queue.DataDir, a.Queue.Repo, number)
-	prompt, answer := a.Instruction(number), false
+	prompt, mode := a.Instruction(number), session.ModeFresh
 	rec, ok, err := session.Load(wt)
 	if err != nil {
 		return err
@@ -86,11 +86,11 @@ func (a Actions) Retry(_ context.Context, number int) error {
 		}
 		for _, an := range answers {
 			if an.Seq == rec.AnswerSeq() {
-				prompt, answer = an.Text, true
+				prompt, mode = an.Text, session.ModeAnswer
 			}
 		}
 	}
-	o := a.options(prompt, false, answer)
+	o := a.options(prompt, mode)
 	o.Worktree, o.Repo, o.Issue, o.Exe = wt, a.Queue.Repo, number, a.Queue.Exe
 	return launch.Retry(o)
 }

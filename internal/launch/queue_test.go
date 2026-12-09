@@ -62,7 +62,7 @@ func (e *queueEnv) queue(max int) Queue {
 
 func (e *queueEnv) begin(q Queue, n int, prompt string, resume bool) bool {
 	e.t.Helper()
-	queued, err := q.Begin(n, Options{Options: runner.Options{Prompt: prompt, SystemPrompt: "sp", Resume: resume}})
+	queued, err := q.Begin(n, Options{Options: runner.Options{Prompt: prompt, SystemPrompt: "sp", Mode: modeOf(resume)}})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestResumeWithoutSessionIsNotQueued(t *testing.T) {
 	e := newQueueEnv(t, done)
 	q := e.queue(1)
 	e.begin(q, 2, "go", false)
-	if _, err := q.Begin(1, Options{Options: runner.Options{Prompt: "a", SystemPrompt: "sp", Resume: true}}); err == nil {
+	if _, err := q.Begin(1, Options{Options: runner.Options{Prompt: "a", SystemPrompt: "sp", Mode: session.ModeResume}}); err == nil {
 		t.Error("queued a resume that has nothing to resume")
 	}
 	if e.kind(1) != state.KindNotStarted {
