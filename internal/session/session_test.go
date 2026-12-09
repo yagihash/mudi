@@ -18,6 +18,7 @@ func TestRoundTrip(t *testing.T) {
 		{State: Running, PID: 42, OutputFile: out},
 		{State: Running, PID: 42, SessionID: "s1", OutputFile: out},
 		{State: Written, SessionID: "s1", OutputFile: out, Result: result.Question{Text: "which one?"}},
+		{State: Written, SessionID: "s1", OutputFile: out, Result: result.Question{Text: "the plan", Plan: true}},
 		{State: Finished, PID: 42, SessionID: "s1", OutputFile: out, Result: result.Question{Text: "which one?"}},
 		{State: Finished, SessionID: "s1", OutputFile: out, Error: "write failed", Result: result.Question{Text: "q"}},
 		{State: Finished, SessionID: "s1", OutputFile: out, Result: result.SubIssues{Issues: []result.SubIssue{{Title: "a", Body: "b"}}}},
