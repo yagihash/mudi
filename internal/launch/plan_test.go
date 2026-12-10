@@ -126,6 +126,15 @@ func TestRejectEndsWithoutClaudeAndTwiceIsTheSame(t *testing.T) {
 			t.Errorf("record = %+v", rec)
 		}
 	}
+	// Start returns only once the runner has replaced the record with its own,
+	// so a Reject that started anything would not have left the Rejected record
+	// above; and a started runner leaves the output file, a started claude the
+	// calls file, at once. None of them exists, however late a start could be.
+	for _, p := range []string{session.OutputPath(e.wt(1)), filepath.Join(e.dir, "calls")} {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s exists after Reject (err = %v): claude was started", p, err)
+		}
+	}
 	if c := e.calls(); len(c) != 0 {
 		t.Errorf("claude was run: %v", c)
 	}

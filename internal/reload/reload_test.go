@@ -3,6 +3,7 @@ package reload_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,14 +113,18 @@ func newWorld(t *testing.T) *world {
 func (w *world) waitNoneBusy() {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		busy := false
+		var busy []string
 		wts, _ := workspace.IssueWorktrees(w.data, repo)
 		for _, wt := range wts {
 			if rec, ok, _ := session.Load(wt.Path); ok && rec.Busy() {
-				busy = true
+				busy = append(busy, fmt.Sprintf("#%d (%s)", wt.Number, rec.State()))
 			}
 		}
-		if !busy || time.Now().After(deadline) {
+		if len(busy) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			w.t.Errorf("sessions still busy after 10s: %s", strings.Join(busy, ", "))
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

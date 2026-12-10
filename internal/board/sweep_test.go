@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -331,8 +332,15 @@ func TestSweepWaitsForAStartAndKeepsItsWorktree(t *testing.T) {
 	swept := make(chan error, 1)
 	err = launch.WithLock(wt, func() error {
 		go func() { swept <- board.Sweep(ctx, data, repo, got) }()
-		// Whether the sweep has reached the lock yet or not, it reads the record
-		// under the lock, after this function: it must see the started session.
+		// Wait until the sweep is blocked in flock on the lock this function
+		// holds: only then is the record written, so the sweep can only see the
+		// started session by having waited for the lock.
+		waitBlockedOnLock(t)
+		select {
+		case err := <-swept:
+			t.Errorf("sweep returned while the start held the lock: %v", err)
+		default:
+		}
 		q, err := session.NewQueued("sid", "out", session.QueuedRun{At: time.Now(), Prompt: "go", SystemPrompt: "sp"})
 		if err != nil {
 			return err
@@ -388,4 +396,18 @@ func mustEnded(t *testing.T, o state.Outcome) state.Session {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// waitBlockedOnLock waits until a goroutine of the process is blocked in the
+// flock of the launch lock, which the goroutine dump shows from outside.
+func waitBlockedOnLock(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	buf := make([]byte, 1<<20)
+	for !strings.Contains(string(buf[:runtime.Stack(buf, true)]), "syscall.Flock") {
+		if time.Now().After(deadline) {
+			t.Fatal("the sweep never blocked on the lock")
+		}
+		runtime.Gosched()
+	}
 }
