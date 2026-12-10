@@ -1,7 +1,6 @@
 package launch
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -201,7 +200,7 @@ func TestQueuedResumeKeepsTheAnswerAndSessionID(t *testing.T) {
 	e := newQueueEnv(t, done)
 	q := e.queue(1)
 	// Issue 1 asked a question in an earlier session.
-	rec := mk(t)(session.NewWriteFailed("sess-1", session.OutputPath(e.wt(1)), mustResult(t, question), "not written"))
+	rec := mk(t)(session.NewWritten("sess-1", session.OutputPath(e.wt(1)), mustResult(t, question)))
 	if err := session.Save(e.wt(1), rec); err != nil {
 		t.Fatal(err)
 	}
@@ -276,14 +275,14 @@ func TestRetryKeepsToTheLimit(t *testing.T) {
 	}
 }
 
-func TestRetryAtTheLimitKeepsWhatTheRetryNeeds(t *testing.T) {
+func TestRetryAtTheLimitWaitsAndKeepsWhatTheRetryNeeds(t *testing.T) {
 	e := newQueueEnv(t, done)
 	q := e.queue(1)
 	e.begin(q, 1, "go", false)
 	o := Options{Options: runner.Options{Prompt: "again", SystemPrompt: "sp"}}
 
-	// An answer run that failed is not queued (the queued record would lose
-	// the answer's number), and the limit still holds.
+	// A failed answer run waits for a slot like any other start, and keeps the
+	// answer's number: the answers file already holds it.
 	fa, err := session.NewFailedForAnswer("sid", session.OutputPath(e.wt(2)), "boom", mustAnswer(t, 1, "yes"))
 	if err != nil {
 		t.Fatal(err)
@@ -292,11 +291,29 @@ func TestRetryAtTheLimitKeepsWhatTheRetryNeeds(t *testing.T) {
 	if err := session.Save(e.wt(2), fa); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.Retry(2, o); !errors.Is(err, ErrAtLimit) {
-		t.Fatalf("Retry of a failed answer at the limit: err = %v, want ErrAtLimit", err)
+	if err := session.AppendAnswer(e.wt(2), session.Answer{Seq: 1, At: time.Now(), Text: "yes"}); err != nil {
+		t.Fatal(err)
 	}
-	if got, _, _ := session.Load(e.wt(2)); got.State() != session.Failed || got.AnswerSeq() != 1 {
-		t.Errorf("record changed: %v seq %d", got.State(), got.AnswerSeq())
+	oa := Options{Options: runner.Options{Prompt: "yes", SystemPrompt: "sp", Mode: session.ModeAnswer}}
+	if queued, err := q.Retry(2, oa); err != nil || !queued {
+		t.Fatalf("Retry of a failed answer at the limit = %v, %v; want queued", queued, err)
+	}
+	got, _, _ := session.Load(e.wt(2))
+	run, ok := got.Queued()
+	if got.State() != session.Queued || !ok || run.Answer.Seq() != 1 || run.Answer.Text() != "yes" || !run.Mode.Answers() || run.Prompt != "yes" {
+		t.Fatalf("record = %v, queued run %+v", got.State(), run)
+	}
+	e.finish(1)
+	if started, err := q.Fill(); err != nil || len(started) != 1 || started[0] != e.wt(2) {
+		t.Fatalf("Fill = %v, %v", started, err)
+	}
+	e.finish(2)
+	waitKind(t, e.wt(2), state.KindEnded)
+	if !strings.Contains(e.callLog(), "arg yes\n") {
+		t.Errorf("the answer was not sent again:\n%s", e.callLog())
+	}
+	if answers, _ := session.LoadAnswers(e.wt(2)); len(answers) != 1 {
+		t.Errorf("answers = %+v, want the one answer kept once", answers)
 	}
 
 	// A result that was not written is written again, without claude.
@@ -314,7 +331,38 @@ func TestRetryAtTheLimitKeepsWhatTheRetryNeeds(t *testing.T) {
 	if got, _, _ := session.Load(e.wt(3)); got.State() == session.Queued {
 		t.Error("the unwritten result was queued")
 	}
-	if c := e.calls(); len(c) > 1 {
+	if c := e.calls(); len(c) > 2 {
 		t.Errorf("claude was started for the unwritten result: %v", c)
 	}
+}
+
+func TestAWorktreeLockDoesNotHoldUpTheQueueOfOtherIssues(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(3)
+	inside, release := make(chan struct{}), make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		_ = WithLock(e.wt(1), func() error { // a sweep removing a worktree
+			close(inside)
+			<-release
+			return nil
+		})
+	}()
+	<-inside
+	began := make(chan error, 1)
+	go func() {
+		_, err := q.Begin(2, Options{Options: runner.Options{Prompt: "go", SystemPrompt: "sp"}})
+		began <- err
+	}()
+	select {
+	case err := <-began:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("Begin of another issue waited for the lock of issue 1")
+	}
+	close(release)
+	<-finished
 }

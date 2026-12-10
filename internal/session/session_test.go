@@ -253,3 +253,26 @@ func TestRetryMode(t *testing.T) {
 		}
 	}
 }
+
+func TestQueuedRunKeepsTheAnswerItWasRetriedFor(t *testing.T) {
+	wt := t.TempDir()
+	run := QueuedRun{At: time.Now(), Prompt: "yes", Mode: ModeAnswer, Answer: mustAnswer(t, 2, "yes")}
+	rec, err := NewQueued("s", OutputPath(wt), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(wt, rec); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := Load(wt)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if a := got.Answer(); a.Seq() != 2 || a.Text() != "yes" {
+		t.Errorf("answer = %+v", a)
+	}
+	run.Mode = ModeResume
+	if _, err := NewQueued("s", OutputPath(wt), run); err == nil {
+		t.Error("a queued run that does not answer was given an answer")
+	}
+}

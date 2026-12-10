@@ -26,6 +26,12 @@ import (
 // the foreground (see Args for its flags).
 const SessionCommand = "__session"
 
+// ErrRejected is returned when something is started over a record of a plan
+// the user rejected: that session is ended, and nothing resumes it.
+var ErrRejected = errors.New("launch: the plan was rejected; the session is not started again")
+
+var errNothingToResume = errors.New("launch: nothing to resume: the worktree has no recorded session id")
+
 // ErrQueued is returned by Start when the worktree's session waits in the
 // queue: starting it is the queue's job (Queue.Fill), which keeps to the limit
 // of sessions running at once. Start does not take the place from the queue.
@@ -85,12 +91,12 @@ func retryMode(o Options) (Options, error) {
 }
 
 // WithLock runs fn while holding what Start and the queue hold when they act
-// on worktree: the process-wide queue mutex and the worktree's launch.lock.
-// Anything that must not race with a start (such as removing the worktree)
-// reads the record and acts inside fn.
+// on worktree: its launch.lock. Anything that must not race with a start (such
+// as removing the worktree) reads the record and acts inside fn. It does not
+// take the queue's process-wide mutex, which counts the running sessions of
+// every issue: a slow fn (removing a worktree) must not keep Begin and Fill of
+// the other issues waiting.
 func WithLock(worktree string, fn func() error) error {
-	mu.Lock()
-	defer mu.Unlock()
 	if err := os.MkdirAll(session.Dir(worktree), 0o755); err != nil {
 		return fmt.Errorf("launch: %w", err)
 	}
@@ -114,12 +120,40 @@ const startTimeout = 10 * time.Second
 func Start(o Options) error { return start(o, false) }
 
 // start is Start; fromQueue says the queue is starting a session it holds, the
-// only case that may start over a queued record. It is the one place that
-// decides what a start does to a queued session.
+// only case that may start over a queued record. It takes the worktree's lock
+// and reads the record under it.
 func start(o Options, fromQueue bool) error {
+	if err := o.check(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(session.Dir(o.Worktree), 0o755); err != nil {
+		return fmt.Errorf("launch: %w", err)
+	}
+	unlock, err := lock(o.Worktree)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	prev, hasPrev, err := session.Load(o.Worktree)
+	if err != nil {
+		return err
+	}
+	return startLocked(o, prev, hasPrev, fromQueue)
+}
+
+// check says whether o holds what a start needs.
+func (o Options) check() error {
 	if o.Worktree == "" || o.Prompt == "" || o.Repo == (config.Repo{}) || o.Issue <= 0 {
 		return errors.New("launch: worktree, prompt, repo and issue are required")
 	}
+	return nil
+}
+
+// startLocked is start with the worktree's lock held and prev its record. It
+// is the one place that decides what a start does to the record it finds: a
+// live runner is not started over, a queued session only by the queue, a
+// rejected plan not at all, and a run that resumes needs a session id.
+func startLocked(o Options, prev session.Record, hasPrev, fromQueue bool) error {
 	exe := o.Exe
 	if exe == "" {
 		var err error
@@ -130,27 +164,17 @@ func start(o Options, fromQueue bool) error {
 	if _, err := exec.LookPath("claude"); err != nil {
 		return fmt.Errorf("launch: %w", err)
 	}
-	if err := os.MkdirAll(session.Dir(o.Worktree), 0o755); err != nil {
-		return fmt.Errorf("launch: %w", err)
-	}
-	unlock, err := lock(o.Worktree)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-
-	prev, hasPrev, err := session.Load(o.Worktree)
-	if err != nil {
-		return err
-	}
 	if hasPrev && prev.Busy() {
 		return runner.ErrAlreadyRunning
 	}
 	if hasPrev && prev.State() == session.Queued && !fromQueue {
 		return ErrQueued
 	}
+	if hasPrev && prev.State() == session.Rejected {
+		return ErrRejected
+	}
 	if o.Mode.Resumes() && (!hasPrev || prev.SessionID() == "") {
-		return errors.New("launch: nothing to resume: the worktree has no recorded session id")
+		return errNothingToResume
 	}
 
 	before := touch(o.Worktree)

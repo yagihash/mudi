@@ -7,7 +7,6 @@ import (
 
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
-	"github.com/yagihash/mudi/internal/workspace"
 )
 
 // ApprovalPrompt is what mudi says to a session whose plan the user approved.
@@ -48,57 +47,35 @@ func (q Queue) Revise(n int, o Options, text string) (queued bool, err error) {
 	return q.resumePlan(n, o, RevisePrefix+text)
 }
 
+// resumePlan resumes the plan of issue n with prompt as the user's answer. It
+// looks at the record under the worktree's lock, so a rejection by another
+// mudi process in between is seen.
 func (q Queue) resumePlan(n int, o Options, prompt string) (bool, error) {
-	mu.Lock()
-	defer mu.Unlock()
-	wt := workspace.WorktreePath(q.DataDir, q.Repo, n)
-	rec, ok, err := session.Load(wt)
-	if err != nil {
-		return false, err
-	}
-	if !stoppedWithPlan(rec, ok) {
-		return false, ErrNotAPlan
-	}
-	o.Prompt, o.Mode = prompt, session.ModeAnswer
-	return q.begin(n, o)
+	return q.act(n, func(prev session.Record, hasPrev bool) (Options, error) {
+		if !stoppedWithPlan(prev, hasPrev) {
+			return o, ErrNotAPlan
+		}
+		o.Prompt, o.Mode = prompt, session.ModeAnswer
+		return o, nil
+	})
 }
 
 // Reject ends the plan of issue n: claude is not run, nothing is written to
 // GitHub, and the record becomes Rejected. Rejecting a rejected plan again
 // changes nothing.
 func (q Queue) Reject(n int) error {
-	mu.Lock()
-	defer mu.Unlock()
-	wt := workspace.WorktreePath(q.DataDir, q.Repo, n)
-	rec, ok, err := session.Load(wt)
-	if err != nil {
-		return err
-	}
-	if ok && rec.State() == session.Rejected {
-		return nil
-	}
-	if !stoppedWithPlan(rec, ok) {
-		return ErrNotAPlan
-	}
-	unlock, err := lock(wt)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	// Look again under the lock: a start may have run since.
-	rec, ok, err = session.Load(wt)
-	if err != nil {
-		return err
-	}
-	if ok && rec.State() == session.Rejected {
-		return nil
-	}
-	if !stoppedWithPlan(rec, ok) {
-		return ErrNotAPlan
-	}
-	rej, err := session.NewRejected(rec.SessionID(), rec.OutputFile())
-	if err != nil {
-		return fmt.Errorf("launch: %w", err)
-	}
-	return session.Save(wt, rej)
+	_, err := q.locked(n, func(wt string, rec session.Record, ok bool) (bool, error) {
+		if ok && rec.State() == session.Rejected {
+			return false, nil
+		}
+		if !stoppedWithPlan(rec, ok) {
+			return false, ErrNotAPlan
+		}
+		rej, err := session.NewRejected(rec.SessionID(), rec.OutputFile())
+		if err != nil {
+			return false, fmt.Errorf("launch: %w", err)
+		}
+		return false, session.Save(wt, rej)
+	})
+	return err
 }
