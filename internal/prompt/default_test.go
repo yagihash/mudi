@@ -21,6 +21,7 @@ func TestDefaultCoversEveryBehavior(t *testing.T) {
 		"pr skill":                    "/pr",
 		"no writes to the issue repo": "管理用リポジトリには書き込まない",
 		"japanese":                    "日本語",
+		"no browser":                  "ブラウザは開きません",
 		"no summary comment":          "まとめのコメントは書きません",
 	}
 	for name, want := range cases {
