@@ -216,7 +216,7 @@ func TestQueuedResumeKeepsTheAnswerAndSessionID(t *testing.T) {
 	}
 	waitKind(t, e.wt(1), state.KindRunning)
 	e.waitCalls(2)
-	if log := e.callLog(); !strings.Contains(log, "arg --resume\narg sess-1\narg use option B\n") {
+	if log := e.callLog(); !strings.Contains(log, "arg --resume\narg sess-1\narg --\narg use option B\n") {
 		t.Errorf("claude args = %q, want --resume sess-1 and the answer", log)
 	}
 }

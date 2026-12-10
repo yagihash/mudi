@@ -163,7 +163,7 @@ func TestFailureCarriesItsEndTimeAndAnswerNumber(t *testing.T) {
 	if f.EndedAt().Before(before) || f.EndedAt().After(time.Now().Add(time.Second)) {
 		t.Fatalf("EndedAt = %v", f.EndedAt())
 	}
-	f, err = NewFailedForAnswer("s", OutputPath(wt), "boom", 3)
+	f, err = NewFailedForAnswer("s", OutputPath(wt), "boom", 3, "x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestFailureCarriesItsEndTimeAndAnswerNumber(t *testing.T) {
 	if !w.EndedAt().IsZero() {
 		t.Error("a written record has an end time")
 	}
-	if _, err := NewRunningForAnswer(0, "s", OutputPath(wt), 1); err == nil {
+	if _, err := NewRunningForAnswer(0, "s", OutputPath(wt), 1, "x"); err == nil {
 		t.Error("a running record without a pid was made")
 	}
 }

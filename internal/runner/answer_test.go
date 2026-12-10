@@ -57,7 +57,7 @@ func TestSameAnswerTwiceInARowIsTwoAnswers(t *testing.T) {
 	}
 	// The second answer's run died before it wrote its answer.
 	dead := mk(t)(session.NewRunning(deadPid(t), "sess-1", out))
-	if err := session.Save(wt, mk(t)(session.NewRunningForAnswer(dead.PID(), dead.SessionID(), dead.OutputFile(), 2))); err != nil {
+	if err := session.Save(wt, mk(t)(session.NewRunningForAnswer(dead.PID(), dead.SessionID(), dead.OutputFile(), 2, "x"))); err != nil {
 		t.Fatal(err)
 	}
 	fakeClaude(t, []string{initLine, resultQuestion}, 0)
@@ -81,7 +81,7 @@ func TestRetriedAnswerIsRecordedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := mk(t)(session.NewFailed("sess-1", session.OutputPath(wt), "boom"))
-	if err := session.Save(wt, mk(t)(session.NewFailedForAnswer(failed.SessionID(), failed.OutputFile(), failed.Error(), 2))); err != nil {
+	if err := session.Save(wt, mk(t)(session.NewFailedForAnswer(failed.SessionID(), failed.OutputFile(), failed.Error(), 2, "x"))); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

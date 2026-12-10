@@ -71,7 +71,7 @@ func TestStartRecordsQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantArgs := []string{"-p", "--verbose", "--output-format", "stream-json", "--permission-mode", "auto",
-		"--json-schema", result.Schema(), "--append-system-prompt", "be nice", "do it"}
+		"--json-schema", result.Schema(), "--append-system-prompt", "be nice", "--", "do it"}
 	// printf '%s\n' prints the schema's own newlines too, so compare joined.
 	if got := strings.Join(readArgs(t, argsFile), "\n"); got != strings.Join(wantArgs, "\n") {
 		t.Errorf("args = %q\nwant %q", got, strings.Join(wantArgs, "\n"))
@@ -245,4 +245,28 @@ func ghClient(t *testing.T, fake *githubtest.Server) *github.Client {
 		t.Fatal(err)
 	}
 	return c
+}
+
+func TestPromptsStartingWithADashReachClaudeAsOnePositionalArgument(t *testing.T) {
+	for _, prompt := range []string{"- option A", "--foo", "-p", "--", "-"} {
+		for _, resume := range []bool{false, true} {
+			args := Args(Options{SystemPrompt: "s", Model: "m"}, prompt, resume, "sess-1")
+			i := indexOf(args, "--")
+			if i != len(args)-2 || args[i+1] != prompt {
+				t.Errorf("Args(%q, resume=%v) = %q, want \"--\" then the prompt last", prompt, resume, args)
+			}
+		}
+	}
+}
+
+func TestDashPromptIsDeliveredByTheRunner(t *testing.T) {
+	wt := worktree(t)
+	argsFile, _ := fakeClaude(t, []string{initLine, resultQuestion}, 0)
+	if _, err := Run(context.Background(), Options{Worktree: wt, Prompt: "--foo bar", SystemPrompt: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	args := readArgs(t, argsFile)
+	if n := len(args); n < 2 || args[n-2] != "--" || args[n-1] != "--foo bar" {
+		t.Errorf("args = %q", args)
+	}
 }

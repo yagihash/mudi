@@ -553,7 +553,7 @@ func TestRetryInstructionIsNotAnAnswerButAnAnswerIs(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitRecord(t, wt, session.Written)
-		if err := session.Save(wt, mk(t)(session.NewFailedForAnswer("sess-1", session.OutputPath(wt), "boom", 1))); err != nil {
+		if err := session.Save(wt, mk(t)(session.NewFailedForAnswer("sess-1", session.OutputPath(wt), "boom", 1, "x"))); err != nil {
 			t.Fatal(err)
 		}
 	}

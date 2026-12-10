@@ -197,7 +197,7 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 	}
 	b, _ := os.ReadFile(calls)
 	got := string(b)
-	for _, want := range []string{"--model m-x", "--append-system-prompt USERS-PROMPT", "Handle issue https://github.com/o/r/issues/1.", "--resume s1 B"} {
+	for _, want := range []string{"--model m-x", "--append-system-prompt USERS-PROMPT", "Handle issue https://github.com/o/r/issues/1.", "--resume s1 -- B"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("claude calls lack %q:\n%s", want, got)
 		}
@@ -289,7 +289,7 @@ func TestScreenApprovesAPlanEndToEnd(t *testing.T) {
 			p.send(tea.KeyPressMsg{Code: 'r', Text: "r"})
 			t.Logf("reloaded:\n%s", p.until("Done (1)", "commented"))
 		})
-	if !strings.Contains(calls, "--resume s1 "+launch.ApprovalPrompt) {
+	if !strings.Contains(calls, "--resume s1 -- "+launch.ApprovalPrompt) {
 		t.Errorf("claude calls:\n%s", calls)
 	}
 }
