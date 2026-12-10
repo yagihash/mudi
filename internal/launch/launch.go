@@ -67,20 +67,47 @@ func Args(o runner.Options) []string {
 // an answer again as the same answer (the log keeps one line for it), and an
 // answer needs a recorded session to continue; a fresh start has none.
 func Retry(o Options) error {
-	rec, ok, err := session.Load(o.Worktree)
+	o, err := retryMode(o)
 	if err != nil {
 		return err
+	}
+	return Start(o)
+}
+
+// retryMode decides o.Mode for running the failed session of o.Worktree again.
+func retryMode(o Options) (Options, error) {
+	rec, ok, err := session.Load(o.Worktree)
+	if err != nil {
+		return o, err
 	}
 	if ok && rec.SessionID() != "" {
 		if !o.Mode.Resumes() {
 			o.Mode = session.ModeResume
 		}
 	} else if o.Mode.Answers() {
-		return errors.New("launch: nothing to answer: the worktree has no recorded session id")
+		return o, errors.New("launch: nothing to answer: the worktree has no recorded session id")
 	} else {
 		o.Mode = session.ModeFresh
 	}
-	return Start(o)
+	return o, nil
+}
+
+// WithLock runs fn while holding what Start and the queue hold when they act
+// on worktree: the process-wide queue mutex and the worktree's launch.lock.
+// Anything that must not race with a start (such as removing the worktree)
+// reads the record and acts inside fn.
+func WithLock(worktree string, fn func() error) error {
+	mu.Lock()
+	defer mu.Unlock()
+	if err := os.MkdirAll(session.Dir(worktree), 0o755); err != nil {
+		return fmt.Errorf("launch: %w", err)
+	}
+	unlock, err := lock(worktree)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return fn()
 }
 
 // startTimeout bounds how long Start waits for the runner to record itself.

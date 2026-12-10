@@ -249,3 +249,27 @@ func TestBeginOnARunningIssueIsNotQueued(t *testing.T) {
 		t.Errorf("kind = %v, calls = %v", e.kind(1), e.calls())
 	}
 }
+
+func TestRetryKeepsToTheLimit(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(1)
+	e.begin(q, 1, "go", false)
+	queued, err := q.Retry(2, Options{Options: runner.Options{Prompt: "again", SystemPrompt: "sp", Mode: modeOf(false)}})
+	if err != nil || !queued {
+		t.Fatalf("Retry at the limit = %v, %v; want queued", queued, err)
+	}
+	if e.kind(1) != state.KindRunning || e.kind(2) != state.KindQueued {
+		t.Fatalf("kinds = %v %v", e.kind(1), e.kind(2))
+	}
+	e.finish(1)
+	queued, err = q.Retry(2, Options{Options: runner.Options{Prompt: "again", SystemPrompt: "sp", Mode: modeOf(false)}})
+	if err != nil || !queued {
+		t.Fatalf("Retry of a queued issue = %v, %v; want still queued", queued, err)
+	}
+	if started, err := q.Fill(); err != nil || len(started) != 1 || started[0] != e.wt(2) {
+		t.Fatalf("Fill = %v, %v", started, err)
+	}
+	if c := e.waitCalls(2); len(c) != 2 {
+		t.Errorf("claude started %v, want 2 times", c)
+	}
+}

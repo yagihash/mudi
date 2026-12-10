@@ -50,6 +50,19 @@ func (q Queue) Begin(n int, o Options) (queued bool, err error) {
 	return q.begin(n, o)
 }
 
+// Retry runs the failed session of issue n again like Begin starts one: it
+// waits in the queue when Max sessions already run. o.Mode is decided as
+// Retry does. o.Worktree is ignored.
+func (q Queue) Retry(n int, o Options) (queued bool, err error) {
+	mu.Lock()
+	defer mu.Unlock()
+	o.Worktree = workspace.WorktreePath(q.DataDir, q.Repo, n)
+	if o, err = retryMode(o); err != nil {
+		return false, err
+	}
+	return q.begin(n, o)
+}
+
 // begin is Begin with mu held.
 func (q Queue) begin(n int, o Options) (queued bool, err error) {
 	o.Worktree = workspace.WorktreePath(q.DataDir, q.Repo, n)
