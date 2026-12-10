@@ -56,7 +56,7 @@ func (m Model) counts() string {
 // messageLines is the message, or the lines of the open input.
 func (m Model) messageLines() []string {
 	if m.input != nil {
-		return m.inputLines(m.input)
+		return m.inputBlock(m.input)
 	}
 	return []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(paint(m.msgTone, m.msg))}
 }
@@ -92,9 +92,6 @@ func key(k string) string { return lipgloss.NewStyle().Bold(true).Render(k) }
 func (m Model) keyLine() string {
 	if m.input != nil {
 		line := key("enter") + " send  " + key("esc") + " cancel"
-		if m.input.err != "" {
-			line += "  " + paint(toneAttention, m.input.err)
-		}
 		return lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(line)
 	}
 	line := strings.Join([]string{

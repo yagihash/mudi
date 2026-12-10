@@ -122,6 +122,9 @@ type Model struct {
 	width, height int
 	msg           string
 	msgTone       tone
+	// op is the message of the last operation. A reload the user asks for
+	// while it is on the line is added to it instead of replacing it.
+	op string
 }
 
 // New returns the list screen that reads its issues with list.
@@ -228,7 +231,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "o":
 			return m.open()
 		case "r":
-			m.msg, m.msgTone = "reloading…", toneMuted
+			m = m.reloadMsg("reloading…")
 			return m.load(loadManual)
 		}
 	}
@@ -271,12 +274,25 @@ func (m Model) loaded(msg loadedMsg) (Model, tea.Cmd) {
 			m.msg = ""
 		}
 	case msg.kind == loadManual:
-		m.msg, m.msgTone = fmt.Sprintf("reloaded: %d issues", len(m.issues)), toneMuted
+		m = m.reloadMsg(fmt.Sprintf("reloaded: %d issues", len(m.issues)))
 	default:
 		m.msg = ""
 	}
 	return m.refreshLog()
 }
+
+// reloadMsg shows what the reload says. While the message of an operation is
+// on the line it stays, and the reload follows it.
+func (m Model) reloadMsg(text string) Model {
+	if m.op != "" && (m.msg == m.op || strings.HasPrefix(m.msg, m.op+opSep)) {
+		m.msg = m.op + opSep + text
+		return m
+	}
+	m.msg, m.msgTone = text, toneMuted
+	return m
+}
+
+const opSep = "  ·  "
 
 // inScreenOrder groups issues by state.SectionOf, in the order of
 // state.Sections, and keeps the given order inside a section.
