@@ -14,7 +14,6 @@ import (
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/tui"
-	"github.com/yagihash/mudi/internal/workspace"
 )
 
 const (
@@ -45,6 +44,9 @@ type Reloader struct {
 	mu     sync.Mutex
 	issues []state.Issue
 	at     time.Time
+	// readAt is when the read that issues came from was started (at is when
+	// it ended).
+	readAt time.Time
 	have   bool
 }
 
@@ -66,7 +68,7 @@ func (r *Reloader) Load(ctx context.Context) ([]state.Issue, error) {
 	if _, err := r.Queue.Fill(); err != nil {
 		errs = append(errs, err)
 	}
-	remote, fresh, err := r.remote(ctx, tui.Refresh(ctx))
+	remote, fresh, readAt, err := r.remote(ctx, tui.Refresh(ctx))
 	if err != nil {
 		errs = append(errs, err)
 	}
@@ -74,21 +76,27 @@ func (r *Reloader) Load(ctx context.Context) ([]state.Issue, error) {
 	// Sweep removes a worktree for good, and what puts an issue in Done
 	// instead of In review (its sub-issues) comes from GitHub, which a run
 	// changes just before its record ends. So Sweep only gets issues GitHub
-	// was read for in this Load: when the issues are older and something would
-	// be swept, GitHub is read again first, and when that fails nothing is
-	// swept (the next Load tries again).
-	if !fresh && err == nil && r.wouldSweep(issues) {
-		if remote, fresh, err = r.remote(ctx, true); err != nil {
-			errs = append(errs, err)
-		} else {
-			issues, listErr = board.List(ctx, fixed(remote), r.Queue.DataDir, r.Queue.Repo, r.Query)
+	// was read for in this Load, and only the ones whose record is older than
+	// that read. When the issues are older than a record that would be swept,
+	// GitHub is read again first, and when that fails nothing is swept (the
+	// next Load tries again). A read made after every record is not repeated:
+	// a Done issue whose sweep keeps failing does not make every Load read
+	// GitHub.
+	if !fresh && err == nil {
+		p, perr := board.PendingSweeps(r.Queue.DataDir, r.Queue.Repo, issues)
+		if perr == nil && p.Newer(readAt) {
+			if remote, fresh, readAt, err = r.remote(ctx, true); err != nil {
+				errs = append(errs, err)
+			} else {
+				issues, listErr = board.List(ctx, fixed(remote), r.Queue.DataDir, r.Queue.Repo, r.Query)
+			}
 		}
 	}
 	if listErr != nil {
 		errs = append(errs, listErr)
 	}
 	if fresh {
-		if err := board.Sweep(ctx, r.Queue.DataDir, r.Queue.Repo, issues); err != nil {
+		if err := board.SweepRead(ctx, r.Queue.DataDir, r.Queue.Repo, issues, readAt); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -96,39 +104,22 @@ func (r *Reloader) Load(ctx context.Context) ([]state.Issue, error) {
 }
 
 // remote returns the issues of GitHub, read again when force is set or the
-// last read is older than GitHubEvery; fresh says it was read just now. On a
-// failed read it returns the last good one (if any) with the error.
-func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue, fresh bool, err error) {
+// last read is older than GitHubEvery; fresh says it was read just now, and
+// readAt is when the read these issues came from was started. On a failed
+// read it returns the last good one (if any) with the error.
+func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue, fresh bool, readAt time.Time, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.have && !force && r.now().Sub(r.at) < r.GitHubEvery {
-		return r.issues, false, nil
+		return r.issues, false, r.readAt, nil
 	}
+	started := r.now()
 	issues, err = r.GitHub.ListIssues(ctx, r.Queue.Repo, r.Query)
 	if err != nil {
-		return r.issues, false, err
+		return r.issues, false, r.readAt, err
 	}
-	r.issues, r.at, r.have = issues, r.now(), true
-	return issues, true, nil
-}
-
-// wouldSweep says whether a Done issue still has a worktree, which Sweep
-// would remove.
-func (r *Reloader) wouldSweep(issues []state.Issue) bool {
-	wts, err := workspace.IssueWorktrees(r.Queue.DataDir, r.Queue.Repo)
-	if err != nil {
-		return false
-	}
-	have := make(map[int]bool, len(wts))
-	for _, w := range wts {
-		have[w.Number] = true
-	}
-	for _, is := range issues {
-		if have[is.Number] && state.SectionOf(is) == state.Done {
-			return true
-		}
-	}
-	return false
+	r.issues, r.at, r.readAt, r.have = issues, r.now(), started, true
+	return issues, true, started, nil
 }
 
 // fixed is a board.Lister that returns issues already read.

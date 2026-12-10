@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/yagihash/mudi/internal/config"
@@ -32,25 +33,79 @@ import (
 // issues must come from List, so that their Session matches the records under
 // dataDir. Issues that are no longer listed (closed ones) are not swept.
 func Sweep(ctx context.Context, dataDir string, repo config.Repo, issues []state.Issue) error {
-	wts, err := workspace.IssueWorktrees(dataDir, repo)
+	return SweepRead(ctx, dataDir, repo, issues, time.Time{})
+}
+
+// SweepRead is Sweep for issues read from GitHub from readAt on. What puts an
+// issue in Done instead of In review (its sub-issues) comes from GitHub, which
+// a run changes just before its record ends, so an issue whose record was
+// written after readAt may still have the sub-issues of before the run: it is
+// left for a later sweep, which Pending.Newer tells to read GitHub again for.
+// A zero readAt puts no bound.
+func SweepRead(ctx context.Context, dataDir string, repo config.Repo, issues []state.Issue, readAt time.Time) error {
+	p, err := PendingSweeps(dataDir, repo, issues)
 	if err != nil {
 		return err
+	}
+	var errs []error
+	for _, c := range p.items {
+		if !readAt.IsZero() && c.recorded.After(readAt) {
+			continue
+		}
+		if err := sweepOne(ctx, dataDir, repo, c.issue, c.worktree); err != nil {
+			errs = append(errs, fmt.Errorf("issue #%d: %w", c.issue.Number, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Pending is the issues a sweep would remove the worktree of: those in Done
+// that still have one. It is the one place that decides this, for Sweep and
+// for whoever asks whether a sweep is due.
+type Pending struct{ items []pendingItem }
+
+type pendingItem struct {
+	issue    state.Issue
+	worktree string
+	// recorded is when the session record of the worktree was last written;
+	// zero when it has none.
+	recorded time.Time
+}
+
+// PendingSweeps lists the issues of issues that Sweep would act on.
+func PendingSweeps(dataDir string, repo config.Repo, issues []state.Issue) (Pending, error) {
+	wts, err := workspace.IssueWorktrees(dataDir, repo)
+	if err != nil {
+		return Pending{}, err
 	}
 	have := make(map[int]string, len(wts))
 	for _, w := range wts {
 		have[w.Number] = w.Path
 	}
-	var errs []error
+	var p Pending
 	for _, is := range issues {
 		path, ok := have[is.Number]
 		if !ok || state.SectionOf(is) != state.Done {
 			continue
 		}
-		if err := sweepOne(ctx, dataDir, repo, is, path); err != nil {
-			errs = append(errs, fmt.Errorf("issue #%d: %w", is.Number, err))
+		item := pendingItem{issue: is, worktree: path}
+		if fi, err := os.Stat(session.Path(path)); err == nil {
+			item.recorded = fi.ModTime()
+		}
+		p.items = append(p.items, item)
+	}
+	return p, nil
+}
+
+// Newer reports whether a pending issue has a record written after t, so that
+// issues read from GitHub at t may not show what its run did there.
+func (p Pending) Newer(t time.Time) bool {
+	for _, c := range p.items {
+		if c.recorded.After(t) {
+			return true
 		}
 	}
-	return errors.Join(errs...)
+	return false
 }
 
 func sweepOne(ctx context.Context, dataDir string, repo config.Repo, is state.Issue, worktree string) error {

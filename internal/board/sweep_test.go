@@ -351,3 +351,40 @@ func TestSweepWaitsForAStartAndKeepsItsWorktree(t *testing.T) {
 		t.Errorf("a Done record was written: %v %v", ok, err)
 	}
 }
+
+func TestSweepReadLeavesARecordWrittenAfterTheRead(t *testing.T) {
+	data := t.TempDir()
+	clone := t.TempDir()
+	git(t, clone, "clone", "-q", bareRemote(t), "r")
+	clone = filepath.Join(clone, "r")
+	rec, err := session.NewWritten("sid", "out", result.Done{Outcome: result.Commented})
+	wt := worktreeWith(t, data, clone, 1, rec, err)
+	issues := []state.Issue{{Number: 1, Session: mustEnded(t, state.Commented)}}
+
+	before := time.Now().Add(-time.Hour)
+	p, err := board.PendingSweeps(data, repo, issues)
+	if err != nil || !p.Newer(before) {
+		t.Fatalf("Newer = %v, %v; want true", p.Newer(before), err)
+	}
+	if err := board.SweepRead(context.Background(), data, repo, issues, before); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(wt) {
+		t.Fatal("a worktree whose record is newer than the read was removed")
+	}
+	if err := board.SweepRead(context.Background(), data, repo, issues, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if exists(wt) {
+		t.Error("a worktree whose record is older than the read was kept")
+	}
+}
+
+func mustEnded(t *testing.T, o state.Outcome) state.Session {
+	t.Helper()
+	s, err := state.Ended(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}

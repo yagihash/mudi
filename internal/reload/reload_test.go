@@ -15,6 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/yagihash/mudi/internal/actions"
+	"github.com/yagihash/mudi/internal/board"
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/done"
 	"github.com/yagihash/mudi/internal/github"
@@ -409,5 +410,76 @@ func TestNothingIsSweptWhenGitHubCannotBeReadFresh(t *testing.T) {
 	}
 	if _, err := os.Stat(wt); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the Done issue was not swept once GitHub could be read: %v", err)
+	}
+}
+
+// afterRead is a GitHub whose read is followed by hook, as a run that ends
+// while the list is being read.
+type afterRead struct {
+	board.Lister
+	hook func()
+}
+
+func (a afterRead) ListIssues(ctx context.Context, r config.Repo, q string) ([]state.Issue, error) {
+	issues, err := a.Lister.ListIssues(ctx, r, q)
+	if err == nil && a.hook != nil {
+		a.hook()
+	}
+	return issues, err
+}
+
+func TestARecordWrittenDuringTheReadIsNotSweptOnItsSubIssues(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	var wt string
+	r := w.reloader(3, time.Hour)
+	r.GitHub = afterRead{Lister: w.gh, hook: func() {
+		// The run creates a sub-issue and ends, after GitHub was read.
+		w.fake.SetIssues(githubtest.Issue{Number: 1, Title: "issue 1", URL: "https://github.com/o/r/issues/1",
+			SubIssues: []githubtest.SubIssue{{Number: 2, Title: "sub", State: githubtest.IssueOpen}}})
+		time.Sleep(30 * time.Millisecond) // the record is later than the read's start by more than the file system's time grain
+		wt = w.endedWithPRs(1)
+	}}
+	for i := 0; i < 2; i++ {
+		if _, err := r.Load(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(wt); err != nil {
+			t.Fatalf("load %d: the worktree of an issue in review was removed: %v", i+1, err)
+		}
+	}
+	if n := len(w.fake.Searches()); n != 2 {
+		t.Errorf("GitHub was searched %d times, want 2 (the second Load read it again for the newer record)", n)
+	}
+}
+
+func TestADoneIssueThatCannotBeSweptDoesNotForceGitHubReads(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	r := w.reloader(3, time.Hour)
+	if _, err := r.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	wt := w.endedWithPRs(1)
+	// The Done record can not be written: a file is where its directory goes.
+	donePath := workspace.DonePath(w.data, repo, 1)
+	if err := os.MkdirAll(filepath.Dir(filepath.Dir(donePath)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Dir(donePath), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Load(context.Background()); err == nil { // the forced read, and the sweep that fails
+		t.Fatal("the failed sweep was not reported")
+	}
+	for i := 0; i < 5; i++ {
+		_, _ = r.Load(context.Background())
+	}
+	if n := len(w.fake.Searches()); n != 2 {
+		t.Errorf("GitHub was searched %d times, want 2 (one forced read, none after it)", n)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("the worktree is gone: %v", err)
 	}
 }
