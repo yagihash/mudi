@@ -90,6 +90,30 @@ func (q Queue) Retry(n int, o Options) (queued bool, err error) {
 	return q.begin(n, o)
 }
 
+// FixHeading introduces the user's words in the first instruction of a session
+// that starts over to make changes to existing pull requests.
+const FixHeading = "The user asks for these changes to the existing pull requests:"
+
+// Fix carries out the user's request for changes on issue n. It is the one
+// place that decides how: a worktree whose record has a session id continues
+// that session with text (as an answer); otherwise (the worktree was cleaned
+// up after Done) a new session starts from o.Prompt, the first instruction,
+// with text added after FixHeading. It waits in the queue like Begin.
+func (q Queue) Fix(n int, o Options, text string) (queued bool, err error) {
+	mu.Lock()
+	defer mu.Unlock()
+	rec, ok, err := session.Load(workspace.WorktreePath(q.DataDir, q.Repo, n))
+	if err != nil {
+		return false, err
+	}
+	if ok && rec.SessionID() != "" {
+		o.Prompt, o.Mode = text, session.ModeAnswer
+	} else {
+		o.Prompt, o.Mode = o.Prompt+"\n\n"+FixHeading+"\n"+text, session.ModeFresh
+	}
+	return q.begin(n, o)
+}
+
 // begin is Begin with mu held.
 func (q Queue) begin(n int, o Options) (queued bool, err error) {
 	o.Worktree = workspace.WorktreePath(q.DataDir, q.Repo, n)

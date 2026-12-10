@@ -63,10 +63,13 @@ func (a Actions) Answer(_ context.Context, number int, text string) error {
 	return err
 }
 
-// RequestFix continues the session of number with what the user wants changed.
-// It is the user's words like an answer, so the Session log shows it as one.
-func (a Actions) RequestFix(ctx context.Context, number int, text string) error {
-	return a.Answer(ctx, number, text)
+// RequestFix asks for the changes text describes. The session is continued
+// with the words like an answer when it can be; one whose worktree was cleaned
+// up starts over with the first instruction and the words (launch.Queue.Fix
+// decides).
+func (a Actions) RequestFix(_ context.Context, number int, text string) error {
+	_, err := a.Queue.Fix(number, a.options(a.Instruction(number), session.ModeFresh), text)
+	return err
 }
 
 // Approve resumes the plan of number with the fixed approval sentence.
