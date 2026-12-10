@@ -38,7 +38,9 @@ type Reloader struct {
 	// GitHubEvery is how long a read of GitHub is reused; 0 means every Load
 	// reads it.
 	GitHubEvery time.Duration
-	// Now is the clock; nil means time.Now.
+	// Now is the clock that decides only how long a read of GitHub is reused
+	// (GitHubEvery); nil means time.Now. It does not time readAt, which is
+	// the wall clock, the clock of the record files' times; see Load.
 	Now func() time.Time
 
 	mu     sync.Mutex

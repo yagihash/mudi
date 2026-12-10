@@ -482,6 +482,46 @@ func TestStartRefusesAQueuedSessionAndFillStartsIt(t *testing.T) {
 	waitRecord(t, wt, session.Written)
 }
 
+func TestRetryOfAQueuedSessionKeepsTheRecordAndStartsNothing(t *testing.T) {
+	wt := worktree(t)
+	gate := fakeClaude(t, done)
+	at := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	rec := mk(t)(session.NewQueued("", session.OutputPath(wt), session.QueuedRun{At: at, Prompt: "go", SystemPrompt: "sp", Mode: session.ModeFresh}))
+	if err := session.Save(wt, rec); err != nil {
+		t.Fatal(err)
+	}
+	o := opts(t, wt, false)
+	data := t.TempDir()
+	repo := config.Repo{Owner: "o", Name: "r"}
+	link := workspace.WorktreePath(data, repo, 7)
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(wt, link); err != nil {
+		t.Fatal(err)
+	}
+	// Twice: asking again for what is queued changes nothing either.
+	for i := 0; i < 2; i++ {
+		queued, err := Queue{DataDir: data, Repo: repo, Max: 100, Exe: o.Exe}.Retry(7, o)
+		if err != nil || !queued {
+			t.Fatalf("Retry of a queued record = %v, %v; want queued", queued, err)
+		}
+	}
+	got, _, err := session.Load(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, ok := got.Queued()
+	if got.State() != session.Queued || !ok || !run.At.Equal(at) || run.Prompt != "go" {
+		t.Errorf("the queued record changed: state %v, run %+v", got.State(), run)
+	}
+	// Let a claude that was wrongly started finish, then see it left nothing.
+	release(t, gate)
+	if _, err := os.Stat(session.OutputPath(wt)); err == nil {
+		t.Errorf("claude ran: %s exists", session.OutputPath(wt))
+	}
+}
+
 // An earlier run left an error in the record. A runner that dies before it
 // touches the record must not be taken for one that recorded its failure.
 func TestRunnerDyingBeforeTheRecordIsAStartFailureNotTheOldError(t *testing.T) {

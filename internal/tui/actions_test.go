@@ -427,14 +427,14 @@ func TestFixRefusedForAQueuedIssueSaysSoAndKeepsTheText(t *testing.T) {
 	m, cmd := special(m, tea.KeyEnter)
 	m = settle(t, m, cmd)
 	screen := strip(m.render())
-	if !strings.Contains(screen, "already queued; text not sent") || !strings.Contains(screen, "change it") {
+	if !strings.Contains(screen, "a different request is already queued for this issue") || !strings.Contains(screen, "change it") {
 		t.Errorf("screen lacks the message or the kept text:\n%s", screen)
 	}
 	if m.input == nil || string(m.input.text) != "change it" {
 		t.Errorf("input = %+v, want the text kept", m.input)
 	}
 	m, _ = special(m, tea.KeyEscape)
-	if got := lastMessage(m); got != "Could not send the fix request for #4: already queued; text not sent" {
+	if got := lastMessage(m); got != "Could not send the fix request for #4: a different request is already queued for this issue" {
 		t.Errorf("message line = %q", got)
 	}
 }

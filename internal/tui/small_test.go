@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -158,5 +159,34 @@ func TestReloadAfterAnOperationKeepsBothMessages(t *testing.T) {
 	m = settleModel(m, cmd)
 	if got := strip(m.render()); strings.Count(got, "reloaded") != 1 || !strings.Contains(got, "Started a session for #2") {
 		t.Errorf("a second reload:\n%s", got)
+	}
+}
+
+// The reload's words follow a failed operation's message in the plain color:
+// only the operation's own words are the attention color.
+func TestReloadAfterAFailedOperationIsNotPaintedAsAttention(t *testing.T) {
+	f := &fakeActions{err: errors.New("boom")}
+	m := moveTo(newActing(t, f), 2)
+	m, cmd := special(m, tea.KeyEnter)
+	next, read := m.Update(cmd()) // the operation fails; its read is running
+	m = next.(Model)
+	m = settleModel(m, read)
+	m, cmd = press(m, "r")
+	m = settleModel(m, cmd)
+	raw := m.render()
+	const attention, muted = "38;5;220", "38;5;244"
+	i := strings.Index(raw, "boom")
+	j := strings.Index(raw, "reloaded: ")
+	if i < 0 || j < 0 {
+		t.Fatalf("screen lacks the failure or the reload:\n%s", raw)
+	}
+	if !strings.Contains(raw[:i], attention) {
+		t.Errorf("the failure is not in the attention color:\n%q", raw)
+	}
+	// The color that is in effect where the reload's words start is the last
+	// one set before them.
+	before := raw[:j]
+	if k := strings.LastIndex(before, "\x1b["); k < 0 || !strings.Contains(before[k:], muted) {
+		t.Errorf("the reload is not in the muted color:\n%q", raw)
 	}
 }

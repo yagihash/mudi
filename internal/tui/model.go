@@ -121,6 +121,9 @@ type Model struct {
 	width, height int
 	msg           string
 	msgTone       tone
+	// msgTail is the end of msg that a reload added after the message of an
+	// operation; messageText paints it apart from the rest.
+	msgTail string
 	// op is the message of the last operation. A reload the user asks for
 	// while it is on the line is added to it instead of replacing it.
 	op string
@@ -286,11 +289,21 @@ func (m Model) loaded(msg loadedMsg) (Model, tea.Cmd) {
 // on the line it stays, and the reload follows it.
 func (m Model) reloadMsg(text string) Model {
 	if m.op != "" && (m.msg == m.op || strings.HasPrefix(m.msg, m.op+opSep)) {
-		m.msg = m.op + opSep + text
+		m.msg, m.msgTail = m.op+opSep+text, opSep+text
 		return m
 	}
-	m.msg, m.msgTone = text, toneMuted
+	m.msg, m.msgTone, m.msgTail = text, toneMuted, ""
 	return m
+}
+
+// messageText is the message painted: in the tone of the message, except what
+// the reload added after an operation's message (msgTail), which is muted
+// whatever the operation's tone is.
+func (m Model) messageText() string {
+	if m.msgTail != "" && strings.HasSuffix(m.msg, m.msgTail) {
+		return paint(m.msgTone, strings.TrimSuffix(m.msg, m.msgTail)) + paint(toneMuted, m.msgTail)
+	}
+	return paint(m.msgTone, m.msg)
 }
 
 const opSep = "  ·  "
