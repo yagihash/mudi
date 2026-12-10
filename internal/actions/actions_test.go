@@ -411,3 +411,72 @@ func TestRevisePlanAndApproveResumeTheSession(t *testing.T) {
 		t.Error("approved a session that is not stopped with a plan")
 	}
 }
+
+func TestRequestFixAfterCleanupStartsANewSessionWithTheInstructionAndTheWords(t *testing.T) {
+	e := newEnv(t)
+	e.output(done)
+	a := e.actions(3)
+	// No worktree and no record: what is left after a Done issue was cleaned up.
+	if err := a.RequestFix(context.Background(), 7, "also rename x"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(7, state.KindEnded)
+	// Asking again finds the session the first request started and continues
+	// it: nothing starts over, and there is still one worktree.
+	if err := a.RequestFix(context.Background(), 7, "also rename x"); err != nil {
+		t.Fatal(err)
+	}
+	waitCalls(t, e, 2)
+	want := "Handle issue https://github.com/o/r/issues/7.  " + launch.FixHeading + " also rename x"
+	c := e.calls()
+	if strings.Contains(c[0], "--resume") || !strings.HasSuffix(strings.TrimSpace(c[0]), "-- "+want) {
+		t.Errorf("first call = %q, want a fresh start ending in %q", c[0], want)
+	}
+	if !strings.HasSuffix(strings.TrimSpace(c[1]), "--resume sess-1 -- also rename x") {
+		t.Errorf("second call = %q", c[1])
+	}
+	wts, err := workspace.IssueWorktrees(e.data, a.Queue.Repo)
+	if err != nil || len(wts) != 1 {
+		t.Errorf("worktrees = %v, %v", wts, err)
+	}
+	if answers, _ := session.LoadAnswers(workspace.WorktreePath(e.data, a.Queue.Repo, 7)); len(answers) != 1 || answers[0].Text != "also rename x" {
+		t.Errorf("answers = %+v; only the user's words belong in the log", answers)
+	}
+}
+
+func TestRequestFixAfterCleanupWaitsForASlotThenStartsFresh(t *testing.T) {
+	e := newEnv(t)
+	e.output(done)
+	a := e.actions(1)
+	if _, err := a.Start(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(1, state.KindEnded)
+	wt1 := workspace.WorktreePath(e.data, a.Queue.Repo, 1)
+	rec, err := session.NewRunning(os.Getpid(), "sess-1", session.OutputPath(wt1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(wt1, rec); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if q, err := a.Queue.Fix(2, a.options(a.Instruction(2), session.ModeFresh), "change it"); err != nil || !q {
+			t.Fatalf("Fix #%d = %v, %v; want queued", i, q, err)
+		}
+	}
+	if k := e.read(2).Kind(); k != state.KindQueued {
+		t.Fatalf("issue 2 = %v, want queued", k)
+	}
+	if err := os.Remove(session.Path(wt1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Queue.Fill(); err != nil {
+		t.Fatal(err)
+	}
+	waitCalls(t, e, 2)
+	c := e.calls()
+	if strings.Contains(c[1], "--resume") || !strings.Contains(c[1], launch.FixHeading+" change it") {
+		t.Errorf("calls = %q", c)
+	}
+}
