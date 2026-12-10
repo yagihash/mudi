@@ -348,6 +348,12 @@ func (w *world) endedWithPRs(n int) string {
 	if err := session.Save(wt, rec); err != nil {
 		w.t.Fatal(err)
 	}
+	// Set the record's time itself: the file system's own may be coarser than
+	// the time a read started, which would make the record look older.
+	now := time.Now()
+	if err := os.Chtimes(session.Path(wt), now, now); err != nil {
+		w.t.Fatal(err)
+	}
 	return wt
 }
 
@@ -437,7 +443,6 @@ func TestARecordWrittenDuringTheReadIsNotSweptOnItsSubIssues(t *testing.T) {
 		// The run creates a sub-issue and ends, after GitHub was read.
 		w.fake.SetIssues(githubtest.Issue{Number: 1, Title: "issue 1", URL: "https://github.com/o/r/issues/1",
 			SubIssues: []githubtest.SubIssue{{Number: 2, Title: "sub", State: githubtest.IssueOpen}}})
-		time.Sleep(30 * time.Millisecond) // the record is later than the read's start by more than the file system's time grain
 		wt = w.endedWithPRs(1)
 	}}
 	for i := 0; i < 2; i++ {
@@ -460,7 +465,6 @@ func TestADoneIssueThatCannotBeSweptDoesNotForceGitHubReads(t *testing.T) {
 	if _, err := r.Load(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(30 * time.Millisecond)
 	wt := w.endedWithPRs(1)
 	// The Done record can not be written: a file is where its directory goes.
 	donePath := workspace.DonePath(w.data, repo, 1)

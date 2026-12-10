@@ -23,8 +23,9 @@ const FileName = "system-prompt.md"
 // Load returns the system prompt passed with --append-system-prompt: the
 // content of system-prompt.md in the directory of the config file configPath
 // when it exists, otherwise the default. It is the only place that chooses.
-// A file that cannot be read, or is empty or is not valid text (NUL, invalid UTF-8), is an error; mudi does not fall
-// back to the default behind the user's back.
+// A file that cannot be read, or is empty or is not valid text (NUL, invalid
+// UTF-8), is an error; mudi does not fall back to the default behind the
+// user's back.
 func Load(configPath string) (string, error) {
 	path := filepath.Join(filepath.Dir(configPath), FileName)
 	data, err := os.ReadFile(path)

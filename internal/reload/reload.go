@@ -113,7 +113,9 @@ func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue
 	if r.have && !force && r.now().Sub(r.at) < r.GitHubEvery {
 		return r.issues, false, r.readAt, nil
 	}
-	started := r.now()
+	// readAt is compared with the records' file times, which are the wall
+	// clock's, so it does not come from the replaceable r.Now.
+	started := time.Now()
 	issues, err = r.GitHub.ListIssues(ctx, r.Queue.Repo, r.Query)
 	if err != nil {
 		return r.issues, false, r.readAt, err

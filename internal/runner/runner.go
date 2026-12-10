@@ -126,13 +126,14 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 }
 
 // answerRun (the zero session.AnswerRun is a run that is not for an answer: an
-// instruction, or the automatic continuation after sub-issues) numbers o.Prompt, the user's answer. It gets the number of the
-// answer a run that did not get to its end was started for (the record says
-// that run failed or stopped midway: a Running record whose runner is gone)
-// when that answer is recorded with these same words: the log then keeps one
-// "you" line. Otherwise it is the next number, so the same words after a run
-// that ended with a result (a new round), or after a run that died before it
-// recorded its answer, are an answer of their own.
+// instruction, or the automatic continuation after sub-issues) numbers
+// o.Prompt, the user's answer. It gets the number of the answer a run that
+// did not get to its end was started for (the record says that run failed or
+// stopped midway: a Running record whose runner is gone) when that answer is
+// recorded with these same words: the log then keeps one "you" line.
+// Otherwise it is the next number, so the same words after a run that ended
+// with a result (a new round), or after a run that died before it recorded its
+// answer, are an answer of their own.
 func (o Options) answerRun(prev session.Record, hasPrev bool) (session.AnswerRun, error) {
 	answers, err := session.LoadAnswers(o.Worktree)
 	if err != nil {
