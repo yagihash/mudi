@@ -2,6 +2,8 @@ package launch
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"sort"
 	"sync"
 	"time"
@@ -15,10 +17,6 @@ import (
 // separate mudi processes is not attempted: mudi is a personal tool and one
 // instance is opened at a time, so the limit is only exact for one process.
 var mu sync.Mutex
-
-// ErrAtLimit is returned by Queue.Retry when the session can not wait in the
-// queue without losing what its retry needs and Max sessions already run.
-var ErrAtLimit = errors.New("launch: the limit of sessions running at once is reached; try again when one ends")
 
 // Queue starts the sessions of the issues of one management repository,
 // keeping at most Max `claude -p` sessions running at once; the rest wait
@@ -49,45 +47,18 @@ func (q Queue) now() time.Time {
 // a session that is already running returns runner.ErrAlreadyRunning.
 // o.Worktree is ignored: it is the issue's worktree.
 func (q Queue) Begin(n int, o Options) (queued bool, err error) {
-	mu.Lock()
-	defer mu.Unlock()
-	return q.begin(n, o)
+	return q.act(n, func(session.Record, bool) (Options, error) { return o, nil })
 }
 
 // Retry runs the failed session of issue n again like Begin starts one: it
-// waits in the queue when Max sessions already run. o.Mode is decided as
-// Retry does. o.Worktree is ignored.
+// waits in the queue when Max sessions already run, keeping the answer it was
+// run for. o.Mode is decided by session.RetryMode. o.Worktree is ignored.
 func (q Queue) Retry(n int, o Options) (queued bool, err error) {
-	mu.Lock()
-	defer mu.Unlock()
-	o.Worktree = workspace.WorktreePath(q.DataDir, q.Repo, n)
-	o.Repo, o.Issue, o.Exe = q.Repo, n, q.Exe
-	if o, err = retryMode(o); err != nil {
-		return false, err
-	}
-	// Queueing replaces the record with a queued one that keeps only the
-	// session id, so a record whose retry needs more than that is not queued.
-	if prev, ok, err := session.Load(o.Worktree); err != nil {
-		return false, err
-	} else if ok && !live(prev) && prev.State() != session.Queued {
-		if prev.State() == session.Finished {
-			// A result that was not written: the runner writes it again
-			// without running claude, so it takes no slot for long.
-			return false, Start(o)
-		}
-		if prev.AnswerSeq() > 0 {
-			// The run of an answer needs the answer's number and words.
-			running, err := q.running()
-			if err != nil {
-				return false, err
-			}
-			if running >= q.Max {
-				return false, ErrAtLimit
-			}
-			return false, Start(o)
-		}
-	}
-	return q.begin(n, o)
+	return q.act(n, func(prev session.Record, hasPrev bool) (Options, error) {
+		var err error
+		o.Mode, err = session.RetryMode(prev, hasPrev, o.Mode)
+		return o, err
+	})
 }
 
 // FixHeading introduces the user's words in the first instruction of a session
@@ -100,50 +71,90 @@ const FixHeading = "The user asks for these changes to the existing pull request
 // up after Done) a new session starts from o.Prompt, the first instruction,
 // with text added after FixHeading. It waits in the queue like Begin.
 func (q Queue) Fix(n int, o Options, text string) (queued bool, err error) {
-	mu.Lock()
-	defer mu.Unlock()
-	rec, ok, err := session.Load(workspace.WorktreePath(q.DataDir, q.Repo, n))
-	if err != nil {
-		return false, err
-	}
-	if ok && rec.SessionID() != "" {
-		o.Prompt, o.Mode = text, session.ModeAnswer
-	} else {
-		o.Prompt, o.Mode = o.Prompt+"\n\n"+FixHeading+"\n"+text, session.ModeFresh
-	}
-	return q.begin(n, o)
+	return q.act(n, func(prev session.Record, hasPrev bool) (Options, error) {
+		if hasPrev && prev.SessionID() != "" {
+			o.Prompt, o.Mode = text, session.ModeAnswer
+		} else {
+			o.Prompt, o.Mode = o.Prompt+"\n\n"+FixHeading+"\n"+text, session.ModeFresh
+		}
+		return o, nil
+	})
 }
 
-// begin is Begin with mu held.
-func (q Queue) begin(n int, o Options) (queued bool, err error) {
-	o.Worktree = workspace.WorktreePath(q.DataDir, q.Repo, n)
-	o.Repo, o.Issue = q.Repo, n
-	o.Exe = q.Exe
-	prev, hasPrev, err := session.Load(o.Worktree)
+// locked runs fn with what decides the session of issue n held: mu (the count
+// of running sessions is this process's) and the worktree's launch.lock (the
+// record is any mudi process's). It reads the record once, here, and fn acts
+// on that reading.
+func (q Queue) locked(n int, fn func(worktree string, prev session.Record, hasPrev bool) (bool, error)) (bool, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	wt := workspace.WorktreePath(q.DataDir, q.Repo, n)
+	if err := os.MkdirAll(session.Dir(wt), 0o755); err != nil {
+		return false, fmt.Errorf("launch: %w", err)
+	}
+	unlock, err := lock(wt)
 	if err != nil {
 		return false, err
 	}
-	if hasPrev && prev.State() == session.Queued {
+	defer unlock()
+	prev, hasPrev, err := session.Load(wt)
+	if err != nil {
+		return false, err
+	}
+	return fn(wt, prev, hasPrev)
+}
+
+// act is what every way of starting a session of issue n goes through: decide
+// says, from the record read under the locks, what to start (it may refuse),
+// and place starts it or queues it.
+func (q Queue) act(n int, decide func(prev session.Record, hasPrev bool) (Options, error)) (bool, error) {
+	return q.locked(n, func(wt string, prev session.Record, hasPrev bool) (bool, error) {
+		o, err := decide(prev, hasPrev)
+		if err != nil {
+			return false, err
+		}
+		o.Worktree, o.Repo, o.Issue, o.Exe = wt, q.Repo, n, q.Exe
+		return q.place(o, prev, hasPrev)
+	})
+}
+
+// place starts o or queues it, whichever the record and the limit say. It is
+// the one place that decides this, for every way of starting.
+func (q Queue) place(o Options, prev session.Record, hasPrev bool) (queued bool, err error) {
+	if err := o.check(); err != nil {
+		return false, err
+	}
+	switch {
+	case hasPrev && prev.State() == session.Queued:
 		return true, nil
+	case hasPrev && live(prev), hasPrev && prev.State() == session.Finished:
+		// A live session of this issue is not queued: the start reports it. A
+		// result that was not written is written again without claude, so it
+		// takes no slot for long and queueing it would lose the result.
+		return false, startLocked(o, prev, hasPrev, false)
+	}
+	if hasPrev && prev.State() == session.Rejected {
+		return false, ErrRejected
 	}
 	running, err := q.running()
 	if err != nil {
 		return false, err
 	}
-	if running < q.Max || (hasPrev && live(prev)) {
-		// A live session of this issue is not queued: Start reports it.
-		return false, Start(o)
+	if running < q.Max {
+		return false, startLocked(o, prev, hasPrev, false)
+	}
+	if o.Mode.Resumes() && (!hasPrev || prev.SessionID() == "") {
+		return false, errNothingToResume
+	}
+	run := session.QueuedRun{At: q.now(), Prompt: o.Prompt, SystemPrompt: o.SystemPrompt, Model: o.Model, Mode: o.Mode}
+	if o.Mode.Answers() {
+		run.Answer = prev.Answer() // zero without a record
 	}
 	sessionID := ""
 	if hasPrev {
 		sessionID = prev.SessionID()
 	}
-	if o.Mode.Resumes() && sessionID == "" {
-		return false, errors.New("launch: nothing to resume: the worktree has no recorded session id")
-	}
-	rec, err := session.NewQueued(sessionID, session.OutputPath(o.Worktree), session.QueuedRun{
-		At: q.now(), Prompt: o.Prompt, SystemPrompt: o.SystemPrompt, Model: o.Model, Mode: o.Mode,
-	})
+	rec, err := session.NewQueued(sessionID, session.OutputPath(o.Worktree), run)
 	if err != nil {
 		return false, err
 	}

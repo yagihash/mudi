@@ -58,6 +58,11 @@ type QueuedRun struct {
 	// Mode says whether the run continues the record's SessionID and whether
 	// Prompt is the user's answer to the session's question.
 	Mode Mode
+	// Answer is the answer a retried run was started for, kept so the run
+	// that leaves the queue numbers the answer as the failed one did (the
+	// zero AnswerRun when the run is not a retry of an answer). It needs a
+	// Mode that answers.
+	Answer AnswerRun
 }
 
 // Mode is how a run starts: from the beginning, continuing the recorded
@@ -268,6 +273,16 @@ func (r Record) EndedAt() time.Time { return r.endedAt }
 // started for; 0 when it was not started for an answer.
 func (r Record) AnswerSeq() int { return r.answerSeq }
 
+// Answer is the answer the run this record is about was started for: the
+// answer of a Running or Failed record, or the one a queued retry keeps. The
+// zero AnswerRun when there is none.
+func (r Record) Answer() AnswerRun {
+	if r.queued != nil {
+		return r.queued.Answer
+	}
+	return AnswerRun{seq: r.answerSeq, text: r.answerText}
+}
+
 // AnswerText is the words of that answer.
 func (r Record) AnswerText() string { return r.answerText }
 
@@ -300,6 +315,8 @@ type storedQueued struct {
 	Model        string    `json:"model,omitempty"`
 	Resume       bool      `json:"resume,omitempty"`
 	Answer       bool      `json:"answer,omitempty"`
+	AnswerSeq    int       `json:"answer_seq,omitempty"`
+	AnswerText   string    `json:"answer_text,omitempty"`
 }
 
 func (r Record) validate() error {
@@ -309,7 +326,7 @@ func (r Record) validate() error {
 	switch r.state {
 	case Queued:
 		q := r.queued
-		if r.pid != 0 || r.result != nil || r.err != "" || q.At.IsZero() || q.Prompt == "" || (q.Mode.Resumes() && r.sessionID == "") {
+		if r.pid != 0 || r.result != nil || r.err != "" || q.At.IsZero() || q.Prompt == "" || (q.Mode.Resumes() && r.sessionID == "") || (q.Answer.seq > 0 && !q.Mode.Answers()) {
 			return errors.New("session: a queued record needs a time and a prompt (and a session id to resume, for a run that resumes), and no pid, result or error")
 		}
 	case Running:
@@ -362,7 +379,7 @@ func Save(worktree string, r Record) error {
 		s.EndedAt = &at
 	}
 	if q := r.queued; q != nil {
-		s.Queued = &storedQueued{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Mode.Resumes(), Answer: q.Mode.Answers()}
+		s.Queued = &storedQueued{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Mode.Resumes(), Answer: q.Mode.Answers(), AnswerSeq: q.Answer.seq, AnswerText: q.Answer.text}
 	}
 	if r.result != nil {
 		b, err := encodeResult(r.result)
@@ -419,7 +436,13 @@ func Load(worktree string) (r Record, ok bool, err error) {
 		if err != nil {
 			return Record{}, false, fmt.Errorf("session: corrupt record %s: %w", Path(worktree), err)
 		}
-		r.queued = &QueuedRun{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Mode: mode}
+		var ans AnswerRun
+		if q.AnswerSeq != 0 || q.AnswerText != "" {
+			if ans, err = NewAnswerRun(q.AnswerSeq, q.AnswerText); err != nil {
+				return Record{}, false, fmt.Errorf("session: corrupt record %s: %w", Path(worktree), err)
+			}
+		}
+		r.queued = &QueuedRun{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Mode: mode, Answer: ans}
 	}
 	if len(s.Result) > 0 {
 		res, err := result.Parse(s.Result)

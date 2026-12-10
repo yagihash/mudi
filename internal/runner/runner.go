@@ -144,9 +144,9 @@ func (o Options) answerRun(prev session.Record, hasPrev bool) (session.AnswerRun
 			next = a.Seq + 1
 		}
 	}
-	if hasPrev && prev.AnswerSeq() > 0 {
+	if hasPrev && prev.Answer().Seq() > 0 {
 		for _, a := range answers {
-			if a.Seq == prev.AnswerSeq() && a.Text == o.Prompt {
+			if a.Seq == prev.Answer().Seq() && a.Text == o.Prompt {
 				return session.NewAnswerRun(a.Seq, o.Prompt)
 			}
 		}

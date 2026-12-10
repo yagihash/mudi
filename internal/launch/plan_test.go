@@ -172,3 +172,66 @@ func TestPlanOperationsRefuseAnythingButAPlan(t *testing.T) {
 		t.Errorf("claude was run: %v", c)
 	}
 }
+
+func TestApproveAfterAnotherProcessRejectedDoesNotResume(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(2)
+	e.stopWith(1, result.Question{Text: "plan", Plan: true})
+	wt := e.wt(1)
+
+	// Another mudi process holds the worktree's lock and rejects the plan
+	// while this one is deciding to approve it.
+	locked, release := make(chan struct{}), make(chan struct{})
+	go func() {
+		_ = WithLock(wt, func() error {
+			close(locked)
+			<-release
+			rej, err := session.NewRejected("sess-1", session.OutputPath(wt))
+			if err != nil {
+				return err
+			}
+			return session.Save(wt, rej)
+		})
+	}()
+	<-locked
+	errc := make(chan error, 1)
+	go func() { _, err := q.Approve(1, planOpts()); errc <- err }()
+	select {
+	case err := <-errc:
+		t.Fatalf("Approve did not wait for the lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	if err := <-errc; !errors.Is(err, ErrNotAPlan) {
+		t.Fatalf("Approve err = %v, want ErrNotAPlan", err)
+	}
+	if rec, _, _ := session.Load(wt); rec.State() != session.Rejected {
+		t.Errorf("record = %v, want it to stay rejected", rec.State())
+	}
+	if c := e.calls(); len(c) != 0 {
+		t.Errorf("claude was run: %v", c)
+	}
+}
+
+func TestNothingStartsOverARejectedPlan(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(2)
+	e.stopWith(1, result.Question{Text: "plan", Plan: true})
+	if err := q.Reject(1); err != nil {
+		t.Fatal(err)
+	}
+	for name, o := range map[string]Options{
+		"fresh":  {Options: runner.Options{Prompt: "go", SystemPrompt: "sp"}},
+		"answer": {Options: runner.Options{Prompt: "yes", SystemPrompt: "sp", Mode: session.ModeAnswer}},
+	} {
+		if _, err := q.Begin(1, o); !errors.Is(err, ErrRejected) {
+			t.Errorf("%s: Begin err = %v, want ErrRejected", name, err)
+		}
+		if _, err := q.Retry(1, o); !errors.Is(err, ErrRejected) {
+			t.Errorf("%s: Retry err = %v, want ErrRejected", name, err)
+		}
+	}
+	if rec, _, _ := session.Load(e.wt(1)); rec.State() != session.Rejected {
+		t.Errorf("record = %v", rec.State())
+	}
+}
