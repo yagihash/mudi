@@ -163,7 +163,7 @@ func TestFailureCarriesItsEndTimeAndAnswerNumber(t *testing.T) {
 	if f.EndedAt().Before(before) || f.EndedAt().After(time.Now().Add(time.Second)) {
 		t.Fatalf("EndedAt = %v", f.EndedAt())
 	}
-	f, err = NewFailedForAnswer("s", OutputPath(wt), "boom", 3, "x")
+	f, err = NewFailedForAnswer("s", OutputPath(wt), "boom", mustAnswer(t, 3, "x"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestFailureCarriesItsEndTimeAndAnswerNumber(t *testing.T) {
 	if !w.EndedAt().IsZero() {
 		t.Error("a written record has an end time")
 	}
-	if _, err := NewRunningForAnswer(0, "s", OutputPath(wt), 1, "x"); err == nil {
+	if _, err := NewRunningForAnswer(0, "s", OutputPath(wt), AnswerRun{}); err == nil {
 		t.Error("a running record without a pid was made")
 	}
 }
@@ -200,5 +200,56 @@ func TestAppendAnswerIsIdempotentByNumber(t *testing.T) {
 	}
 	if err := AppendAnswer(wt, Answer{At: at, Text: "x"}); err == nil {
 		t.Error("an answer without a number was recorded")
+	}
+}
+
+func mustAnswer(t *testing.T, seq int, text string) AnswerRun {
+	t.Helper()
+	a, err := NewAnswerRun(seq, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestNewAnswerRunNeedsNumberAndWords(t *testing.T) {
+	for _, c := range []struct {
+		seq  int
+		text string
+	}{{0, "x"}, {-1, "x"}, {1, ""}} {
+		if _, err := NewAnswerRun(c.seq, c.text); err == nil {
+			t.Errorf("NewAnswerRun(%d, %q) succeeded", c.seq, c.text)
+		}
+	}
+}
+
+func TestRetryMode(t *testing.T) {
+	withID, err := NewFailed("s", "out", "boom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	noID, err := NewFailed("", "out", "boom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		rec  Record
+		ok   bool
+		in   Mode
+		want Mode
+		err  bool
+	}{
+		{"session id resumes", withID, true, ModeFresh, ModeResume, false},
+		{"session id keeps an answer", withID, true, ModeAnswer, ModeAnswer, false},
+		{"no session id starts over", noID, true, ModeResume, ModeFresh, false},
+		{"no record starts over", Record{}, false, ModeFresh, ModeFresh, false},
+		{"an answer without a session id", noID, true, ModeAnswer, Mode{}, true},
+		{"an answer without a record", Record{}, false, ModeAnswer, Mode{}, true},
+	} {
+		got, err := RetryMode(c.rec, c.ok, c.in)
+		if (err != nil) != c.err || got != c.want {
+			t.Errorf("%s: got %v, %v", c.name, got, err)
+		}
 	}
 }

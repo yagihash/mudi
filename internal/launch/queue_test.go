@@ -284,7 +284,7 @@ func TestRetryAtTheLimitKeepsWhatTheRetryNeeds(t *testing.T) {
 
 	// An answer run that failed is not queued (the queued record would lose
 	// the answer's number), and the limit still holds.
-	fa, err := session.NewFailedForAnswer("sid", session.OutputPath(e.wt(2)), "boom", 1, "yes")
+	fa, err := session.NewFailedForAnswer("sid", session.OutputPath(e.wt(2)), "boom", mustAnswer(t, 1, "yes"))
 	if err != nil {
 		t.Fatal(err)
 	}

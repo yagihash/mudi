@@ -87,6 +87,26 @@ func NewMode(resume, answer bool) (Mode, error) {
 	return Mode{resume: resume, answer: answer}, nil
 }
 
+// RetryMode decides the Mode for running the failed session recorded in rec
+// again (ok is false when there is no record). m is what the caller asked for:
+// an answer to run again as the same answer, or not. It resumes the recorded
+// session when the record has a session id, and starts from the beginning
+// otherwise; an answer needs a recorded session to continue, so m asking for
+// one without it is an error. It is the one place that decides this.
+func RetryMode(rec Record, ok bool, m Mode) (Mode, error) {
+	switch {
+	case ok && rec.SessionID() != "":
+		if !m.Resumes() {
+			return ModeResume, nil
+		}
+		return m, nil
+	case m.Answers():
+		return Mode{}, errors.New("session: nothing to answer: the worktree has no recorded session id")
+	default:
+		return ModeFresh, nil
+	}
+}
+
 // Resumes says the run continues the recorded session.
 func (m Mode) Resumes() bool { return m.resume }
 
@@ -133,6 +153,28 @@ func NewQueued(sessionID, outputFile string, q QueuedRun) (Record, error) {
 	return checked(Record{state: Queued, sessionID: sessionID, outputFile: outputFile, queued: &q})
 }
 
+// AnswerRun is the user's answer a run is started for: its number (1 or more) in
+// the answers file and its words. The zero value is no answer. Both parts
+// exist or neither does, which NewAnswerRun sees to.
+type AnswerRun struct {
+	seq  int
+	text string
+}
+
+// NewAnswerRun is answer number seq of the answers file, with its words.
+func NewAnswerRun(seq int, text string) (AnswerRun, error) {
+	if seq < 1 || text == "" {
+		return AnswerRun{}, errors.New("session: an answer has a number (1 or more) and words")
+	}
+	return AnswerRun{seq: seq, text: text}, nil
+}
+
+// Seq is the answer's number; 0 for no answer.
+func (a AnswerRun) Seq() int { return a.seq }
+
+// Text is the answer's words.
+func (a AnswerRun) Text() string { return a.text }
+
 // NewRunning is a session whose runner, process pid, started claude. The
 // session id may be empty until claude prints one.
 func NewRunning(pid int, sessionID, outputFile string) (Record, error) {
@@ -171,17 +213,16 @@ func NewRejected(sessionID, outputFile string) (Record, error) {
 	return checked(Record{state: Rejected, sessionID: sessionID, outputFile: outputFile})
 }
 
-// NewRunningForAnswer is NewRunning for a run started for answer number seq
-// (1 or more) of the answers file, so a retry can tell whether that answer is
-// already recorded.
-func NewRunningForAnswer(pid int, sessionID, outputFile string, seq int, text string) (Record, error) {
-	return checked(Record{state: Running, pid: pid, sessionID: sessionID, outputFile: outputFile, answerSeq: seq, answerText: text})
+// NewRunningForAnswer is NewRunning for a run started for a, so a retry can
+// tell whether that answer is already recorded.
+func NewRunningForAnswer(pid int, sessionID, outputFile string, a AnswerRun) (Record, error) {
+	return checked(Record{state: Running, pid: pid, sessionID: sessionID, outputFile: outputFile, answerSeq: a.seq, answerText: a.text})
 }
 
-// NewFailedForAnswer is NewFailed for a run started for answer number seq.
-// Only Running and Failed records say which answer they are for.
-func NewFailedForAnswer(sessionID, outputFile, msg string, seq int, text string) (Record, error) {
-	return checked(Record{state: Failed, sessionID: sessionID, outputFile: outputFile, err: msg, endedAt: time.Now().UTC(), answerSeq: seq, answerText: text})
+// NewFailedForAnswer is NewFailed for a run started for a. Only Running and
+// Failed records say which answer they are for.
+func NewFailedForAnswer(sessionID, outputFile, msg string, a AnswerRun) (Record, error) {
+	return checked(Record{state: Failed, sessionID: sessionID, outputFile: outputFile, err: msg, endedAt: time.Now().UTC(), answerSeq: a.seq, answerText: a.text})
 }
 
 func checked(r Record) (Record, error) {

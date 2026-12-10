@@ -96,7 +96,7 @@ func runSession(args []string, stderr io.Writer, newGitHub func() (runner.Publis
 	}
 	var err error
 	if o.Mode, err = session.NewMode(resume, answer); err != nil {
-		fmt.Fprintf(stderr, "mudi: %s: -answer needs -resume\n", sessionCommand)
+		fmt.Fprintf(stderr, "mudi: %s: %s\n", sessionCommand, textsafe.Line(err.Error()))
 		return 2
 	}
 	if o.Worktree == "" || o.Prompt == "" || repo == "" || o.Issue <= 0 {

@@ -112,7 +112,7 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 		}
 		sessionID = prev.SessionID()
 	}
-	var answer answerRun
+	var answer session.AnswerRun
 	if o.Mode.Answers() {
 		if answer, err = o.answerRun(prev, hasPrev); err != nil {
 			return session.Record{}, err
@@ -125,25 +125,18 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 	return o.deliver(ctx, rec)
 }
 
-// answerRun is the user's answer a run is started for: its number in the
-// answers file and its text. The zero value is a run that is not for an
-// answer (an instruction, or the automatic continuation after sub-issues).
-type answerRun struct {
-	seq  int
-	text string
-}
-
-// answerRun numbers o.Prompt, the user's answer. It gets the number of the
+// answerRun (the zero session.AnswerRun is a run that is not for an answer: an
+// instruction, or the automatic continuation after sub-issues) numbers o.Prompt, the user's answer. It gets the number of the
 // answer a run that did not get to its end was started for (the record says
 // that run failed or stopped midway: a Running record whose runner is gone)
 // when that answer is recorded with these same words: the log then keeps one
 // "you" line. Otherwise it is the next number, so the same words after a run
 // that ended with a result (a new round), or after a run that died before it
 // recorded its answer, are an answer of their own.
-func (o Options) answerRun(prev session.Record, hasPrev bool) (answerRun, error) {
+func (o Options) answerRun(prev session.Record, hasPrev bool) (session.AnswerRun, error) {
 	answers, err := session.LoadAnswers(o.Worktree)
 	if err != nil {
-		return answerRun{}, err
+		return session.AnswerRun{}, err
 	}
 	next := 1
 	for _, a := range answers {
@@ -154,11 +147,11 @@ func (o Options) answerRun(prev session.Record, hasPrev bool) (answerRun, error)
 	if hasPrev && prev.AnswerSeq() > 0 {
 		for _, a := range answers {
 			if a.Seq == prev.AnswerSeq() && a.Text == o.Prompt {
-				return answerRun{seq: a.Seq, text: o.Prompt}, nil
+				return session.NewAnswerRun(a.Seq, o.Prompt)
 			}
 		}
 	}
-	return answerRun{seq: next, text: o.Prompt}, nil
+	return session.NewAnswerRun(next, o.Prompt)
 }
 
 // maxSubIssueRounds bounds how many times one run creates sub-issues and
@@ -226,7 +219,7 @@ func (o Options) resumeWithSubIssues(ctx context.Context, rec session.Record, su
 		}
 		urls = append(urls, u)
 	}
-	next, err := o.runClaude(ctx, subIssuesPrompt(urls), true, rec.SessionID(), answerRun{})
+	next, err := o.runClaude(ctx, subIssuesPrompt(urls), true, rec.SessionID(), session.AnswerRun{})
 	if err != nil {
 		return session.Record{}, err
 	}
@@ -294,17 +287,17 @@ func markKey(kind string, parts ...string) string {
 // leaves no answer, and a run for an answer already written does not write it
 // again. A start that is not a resume begins a new
 // session, so the answers and times of the old one are dropped with its output.
-func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sessionID string, answer answerRun) (session.Record, error) {
+func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sessionID string, answer session.AnswerRun) (session.Record, error) {
 	claude, err := exec.LookPath("claude")
 	if err != nil {
 		return session.Record{}, fmt.Errorf("runner: %w", err)
 	}
 	outPath := session.OutputPath(o.Worktree)
 	running := func(id string) (session.Record, error) {
-		if answer.seq == 0 {
+		if answer.Seq() == 0 {
 			return session.NewRunning(os.Getpid(), id, outPath)
 		}
-		return session.NewRunningForAnswer(os.Getpid(), id, outPath, answer.seq, answer.text)
+		return session.NewRunningForAnswer(os.Getpid(), id, outPath, answer)
 	}
 	rec, err := running(sessionID)
 	if err != nil {
@@ -316,8 +309,8 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	fail := func(msg string) (session.Record, error) {
 		var failed session.Record
 		var err error
-		if answer.seq > 0 {
-			failed, err = session.NewFailedForAnswer(rec.SessionID(), outPath, msg, answer.seq, answer.text)
+		if answer.Seq() > 0 {
+			failed, err = session.NewFailedForAnswer(rec.SessionID(), outPath, msg, answer)
 		} else {
 			failed, err = session.NewFailed(rec.SessionID(), outPath, msg)
 		}
@@ -351,8 +344,8 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	if err != nil {
 		return fail("output file: " + err.Error())
 	}
-	if answer.seq > 0 {
-		if err := session.AppendAnswer(o.Worktree, session.Answer{Seq: answer.seq, At: time.Now().UTC(), Text: answer.text}); err != nil {
+	if answer.Seq() > 0 {
+		if err := session.AppendAnswer(o.Worktree, session.Answer{Seq: answer.Seq(), At: time.Now().UTC(), Text: answer.Text()}); err != nil {
 			return fail("record answer: " + err.Error())
 		}
 	}

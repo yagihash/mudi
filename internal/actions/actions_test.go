@@ -316,7 +316,7 @@ func TestRetryOfAnAnswerThatNeverReachedTheLogSendsItAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A run for answer 1 that failed before answers.jsonl got the answer.
-	failed, err := session.NewFailedForAnswer(prev.SessionID(), prev.OutputFile(), "record answer: disk full", 1, "- use option B")
+	failed, err := session.NewFailedForAnswer(prev.SessionID(), prev.OutputFile(), "record answer: disk full", mustAnswer(t, 1, "- use option B"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,5 +499,33 @@ func TestRequestFixAfterCleanupWaitsForASlotThenStartsFresh(t *testing.T) {
 	c := e.calls()
 	if strings.Contains(c[1], "--resume") || !strings.Contains(c[1], launch.FixHeading+" change it") {
 		t.Errorf("calls = %q", c)
+	}
+}
+
+func mustAnswer(t *testing.T, seq int, text string) session.AnswerRun {
+	t.Helper()
+	a, err := session.NewAnswerRun(seq, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestSpawnReapsTheProcess(t *testing.T) {
+	cmd := exec.Command("true")
+	done, err := spawn(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the process was not waited for")
+	}
+	if cmd.ProcessState == nil || !cmd.ProcessState.Exited() {
+		t.Error("the process was not reaped")
+	}
+	if _, err := spawn(exec.Command("/nonexistent/opener")); err == nil {
+		t.Error("a command that can not start was reported as started")
 	}
 }
