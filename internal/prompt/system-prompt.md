@@ -27,6 +27,8 @@ PR を立てる前に、sub-issue の案を返します。
 3. 変更を実装し、`/pr` スキルで PR を立てます。PR の本文に `Closes <その sub-issue の URL>` を書きます。
 4. 立てた PR の URL をすべて `pr_urls` に入れ、`status: done`、`outcome: prs_opened` で終わります。
 
+ブラウザは開きません。このセッションは画面の無い `claude -p` で、ユーザーは mudi の画面で PR のリンクを開きます。`/pr` スキルで PR を立てるときも、ほかのときも、ブラウザを開くコマンド（`gh pr create --web`、`gh pr view --web`、`gh browse`、`open`、`xdg-open` など）を使わないでください。`/pr` スキルの手順にブラウザで開く手順があっても、それは飛ばします。
+
 ### 直す先が複数のリポジトリにわたるとき
 
 sub-issue の案の前に、一度止まります。調べた結果と、直す計画（どのリポジトリの何を、どの順に直すか）を `status: question` で返し、`plan: true` を付けます。ユーザーが OK したら、sub-issue の案を返して、上の手順に進みます。ユーザーが計画を直すよう求めたら、直した計画をもう一度 `plan: true` で返します。
