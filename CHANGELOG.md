@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.1.1](https://github.com/yagihash/mudi/compare/v0.1.0...v0.1.1) - 2026-12-10
+
+### Bug Fixes
+- fix: keep the typed revision text when RevisePlan fails by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/88
+- fix: pass the prompt after -- and refuse to retry an unrecorded answer by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/87
+- fix: keep Retry to max_sessions and stop sweep removing a just-started worktree by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/90
+- fix: start a new session for a fix request after cleanup by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/91
+
 ## [v0.1.0](https://github.com/yagihash/mudi/compare/v0.0.1...v0.1.0) - 2026-12-10
 
 ### Features
