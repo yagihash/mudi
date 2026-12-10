@@ -80,16 +80,8 @@ func retryMode(o Options) (Options, error) {
 	if err != nil {
 		return o, err
 	}
-	if ok && rec.SessionID() != "" {
-		if !o.Mode.Resumes() {
-			o.Mode = session.ModeResume
-		}
-	} else if o.Mode.Answers() {
-		return o, errors.New("launch: nothing to answer: the worktree has no recorded session id")
-	} else {
-		o.Mode = session.ModeFresh
-	}
-	return o, nil
+	o.Mode, err = session.RetryMode(rec, ok, o.Mode)
+	return o, err
 }
 
 // WithLock runs fn while holding what Start and the queue hold when they act

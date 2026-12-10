@@ -134,5 +134,21 @@ func systemOpen(u string) error {
 	if runtime.GOOS == "darwin" {
 		name = "open"
 	}
-	return exec.Command(name, u).Start()
+	_, err := spawn(exec.Command(name, u))
+	return err
+}
+
+// spawn starts cmd and does not wait for it. A goroutine reaps the process
+// when it ends, so a finished opener does not stay a zombie until mudi exits;
+// the returned channel is closed once it has been reaped.
+func spawn(cmd *exec.Cmd) (<-chan struct{}, error) {
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	return done, nil
 }
