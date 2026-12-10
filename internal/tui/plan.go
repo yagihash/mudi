@@ -159,13 +159,15 @@ func (m Model) updatePlan(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "pgup":
 		scroll(p.scroll - page)
 	case "a":
-		return m.planOperation("approving…", nil, func(acts Actions, n int) (string, error) {
-			return fmt.Sprintf("Approved the plan for #%d.", n), acts.Approve(context.Background(), n)
-		})
+		return m.planOperation(func(acts Actions, n int) actedMsg {
+			err := acts.Approve(context.Background(), n)
+			return actedMsg{text: fmt.Sprintf("Approved the plan for #%d.", n), err: err}
+		}, "approving…")
 	case "x":
-		return m.planOperation("rejecting…", nil, func(acts Actions, n int) (string, error) {
-			return fmt.Sprintf("Rejected the plan for #%d.", n), acts.Reject(context.Background(), n)
-		})
+		return m.planOperation(func(acts Actions, n int) actedMsg {
+			err := acts.Reject(context.Background(), n)
+			return actedMsg{text: fmt.Sprintf("Rejected the plan for #%d.", n), err: err}
+		}, "rejecting…")
 	case "enter":
 		if !m.busy {
 			next := *p
@@ -176,63 +178,51 @@ func (m Model) updatePlan(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// planOperation runs op for the issue of the plan screen and goes back to the
-// list, where the message of the operation is shown.
-// When reopen is not nil and op fails, the plan screen is opened again with
-// that input, so what the user typed is not lost.
-func (m Model) planOperation(working string, reopen *input, op func(acts Actions, n int) (string, error)) (Model, tea.Cmd) {
-	if m.busy || m.opts.Actions == nil {
-		return m, nil
-	}
+// planOperation runs op for the issue of the plan screen through act and goes
+// back to the list, where the message of the operation is shown.
+func (m Model) planOperation(op func(acts Actions, n int) actedMsg, working string) (Model, tea.Cmd) {
 	acts, n := m.opts.Actions, m.plan.number
-	view := *m.plan
-	m.plan = nil
-	m, cmd := m.act(working, func() (string, error) { return op(acts, n) })
-	if reopen != nil {
-		view.input = reopen
-		inner := cmd
-		cmd = func() tea.Msg {
-			msg := inner()
-			if a, ok := msg.(actedMsg); ok && a.err != nil {
-				a.reopenPlan = &view
-				a.failed = fmt.Sprintf("Could not send the revision request for #%d: ", n)
-				return a
-			}
-			return msg
-		}
+	next, cmd := m.act(working, func() actedMsg { return op(acts, n) })
+	if cmd != nil {
+		next.plan = nil
 	}
-	return m, cmd
+	return next, cmd
 }
 
-// updatePlanInput handles a key while the input of the changes is open.
+// updatePlanInput handles a key while the input of the changes is open. When
+// the revision fails, the plan screen is opened again with the typed text, so
+// it is not lost.
 func (m Model) updatePlanInput(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	p := m.plan
-	in := p.input
-	switch msg.String() {
-	case "ctrl+c":
+	in, k := p.input.press(msg)
+	switch k {
+	case keyQuit:
 		return m, tea.Quit
-	case "esc":
+	case keyCancel:
 		next := *p
 		next.input = nil
 		m.plan = &next
-	case "backspace":
-		if n := len(in.text); n > 0 {
-			next := *p
-			typed := *in
-			typed.text = in.text[: n-1 : n-1]
-			next.input = &typed
-			m.plan = &next
-		}
-	case "enter":
+	case keySubmit:
 		text := strings.TrimSpace(string(in.text))
 		if text == "" {
 			return m, nil
 		}
-		return m.planOperation("sending…", in, func(acts Actions, n int) (string, error) {
-			return fmt.Sprintf("Sent the revision request for #%d.", n), acts.RevisePlan(context.Background(), n, text)
+		view := *p
+		acts, n := m.opts.Actions, p.number
+		next, cmd := m.act("sending…", func() actedMsg {
+			if err := acts.RevisePlan(context.Background(), n, text); err != nil {
+				return actedMsg{err: err, reopenPlan: &view, failed: fmt.Sprintf("Could not send the revision request for #%d: ", n)}
+			}
+			return actedMsg{text: fmt.Sprintf("Sent the revision request for #%d.", n)}
 		})
+		if cmd != nil {
+			next.plan = nil
+		}
+		return next, cmd
 	default:
-		m.plan = p.typed(msg.Text)
+		next := *p
+		next.input = in
+		m.plan = &next
 	}
 	return m, nil
 }

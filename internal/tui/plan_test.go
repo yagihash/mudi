@@ -228,3 +228,48 @@ func TestPlanRevisionFailureReopensThePlanWithTheTypedText(t *testing.T) {
 		t.Errorf("control character on screen:\n%q", got)
 	}
 }
+
+func TestPlanRevisionTextIsSanitizedBeforeItIsSent(t *testing.T) {
+	f := &fakeActions{}
+	m := planModel(t, "the plan", f)
+	m, _ = press(m, "enter")
+	m = typeText(m, "split\x1b[31m it")
+	next, _ := m.Update(tea.PasteMsg{Content: " up\x07‮"})
+	m = next.(Model)
+	m, cmd := special(m, tea.KeyEnter)
+	settle(t, m, cmd)
+	if want := `RevisePlan(47,"split[31m it up")`; strings.Join(f.calls, ",") != want {
+		t.Errorf("calls = %q, want %s", f.calls, want)
+	}
+}
+
+func TestPlanBackspaceClearsTheErrorLikeTheList(t *testing.T) {
+	f := &fakeActions{err: errors.New("boom")}
+	m := planModel(t, "the plan", f)
+	m, _ = press(m, "enter")
+	m = typeText(m, "abc")
+	m, cmd := special(m, tea.KeyEnter)
+	m = settle(t, m, cmd)
+	if m.plan == nil || m.plan.input.err == "" {
+		t.Fatalf("no error on the reopened input: %+v", m.plan)
+	}
+	m, _ = special(m, tea.KeyBackspace)
+	if m.plan.input.err != "" || string(m.plan.input.text) != "ab" {
+		t.Errorf("input after backspace = %+v", m.plan.input)
+	}
+}
+
+func TestPlanApproveAndRejectFailuresGoBackToTheListWithoutAnInput(t *testing.T) {
+	for _, k := range []string{"a", "x"} {
+		f := &fakeActions{err: errors.New("boom")}
+		m := planModel(t, "the plan", f)
+		m, cmd := press(m, k)
+		m = settle(t, m, cmd)
+		if m.plan != nil || m.input != nil {
+			t.Errorf("%s: plan = %+v, input = %+v", k, m.plan, m.input)
+		}
+		if got := strip(m.render()); !strings.Contains(got, "boom") || !strings.Contains(got, "fresh") {
+			t.Errorf("%s: list:\n%s", k, got)
+		}
+	}
+}
