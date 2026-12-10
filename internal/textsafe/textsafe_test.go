@@ -48,7 +48,7 @@ func TestIsUnsafe(t *testing.T) {
 	}
 }
 
-func FuzzSanitize(f *testing.F) {
+func FuzzMultilineAndLine(f *testing.F) {
 	for _, s := range []string{"", "a\x1bb", "x‮y", "a\nb\tc", "日本語"} {
 		f.Add(s)
 	}

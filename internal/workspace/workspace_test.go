@@ -536,6 +536,13 @@ func TestEnsureWorktreeLockedAndGoneExplainsUnlock(t *testing.T) {
 func TestGitRunsUntranslated(t *testing.T) {
 	t.Setenv("LC_ALL", "de_DE.UTF-8")
 	t.Setenv("LANGUAGE", "de")
+	// The test means something only where git can speak German.
+	probe := exec.Command("git", "rev-parse", "--git-dir")
+	probe.Dir = t.TempDir()
+	probe.Env = append(os.Environ(), "GIT_CEILING_DIRECTORIES="+filepath.Dir(probe.Dir))
+	if out, _ := probe.CombinedOutput(); strings.Contains(string(out), "not a git repository") {
+		t.Skip("git has no German translation (or the de_DE locale is missing) here, so it would be English anyway")
+	}
 	ctx, data, clone := setup(t)
 	wt, err := EnsureWorktree(ctx, clone, data, testRepo, 9)
 	if err != nil {

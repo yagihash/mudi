@@ -7,13 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yagihash/mudi/internal/textsafe"
-
 	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 func TestVersion(t *testing.T) {

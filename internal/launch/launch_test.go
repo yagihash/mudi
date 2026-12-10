@@ -16,6 +16,7 @@ import (
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
 	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/testgate"
 	"github.com/yagihash/mudi/internal/workspace"
 )
 
@@ -59,7 +60,7 @@ func fakeClaude(t *testing.T, line string) (gate string) {
 	stopRunners(t)
 	dir := t.TempDir()
 	gate = filepath.Join(dir, "gate")
-	script := "#!/bin/sh\ni=0; while [ ! -e '" + gate + "' ] && [ $i -lt 1500 ]; do sleep 0.02; i=$((i+1)); done\nprintf '%s\\n' '" + line + "'\n"
+	script := "#!/bin/sh\n" + testgate.Wait(gate) + "printf '%s\\n' '" + line + "'\n"
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -69,9 +70,7 @@ func fakeClaude(t *testing.T, line string) (gate string) {
 
 func release(t *testing.T, gate string) {
 	t.Helper()
-	if err := os.WriteFile(gate, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testgate.Release(t, gate)
 }
 
 func worktree(t *testing.T) string {
@@ -295,7 +294,7 @@ func TestKilledRunnerReadsBackAsEnded(t *testing.T) {
 	if o, _ := state.OutcomeOf(s); o != state.Failed {
 		t.Errorf("outcome = %v", o)
 	}
-	reapRunners(testRoot) // the runner was killed on purpose: also stop what it started before it died
+	reapRunners(testTempRoot(t)) // the runner was killed on purpose: also stop what it started before it died
 }
 
 func TestFailedSessionReadsBackAsEnded(t *testing.T) {

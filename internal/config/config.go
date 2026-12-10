@@ -14,9 +14,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/yagihash/mudi/internal/textsafe"
-
 	"github.com/BurntSushi/toml"
+
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 const (

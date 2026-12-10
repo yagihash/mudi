@@ -331,7 +331,8 @@ func TestSweepWaitsForAStartAndKeepsItsWorktree(t *testing.T) {
 	swept := make(chan error, 1)
 	err = launch.WithLock(wt, func() error {
 		go func() { swept <- board.Sweep(ctx, data, repo, got) }()
-		time.Sleep(200 * time.Millisecond) // the sweep is at the lock
+		// Whether the sweep has reached the lock yet or not, it reads the record
+		// under the lock, after this function: it must see the started session.
 		q, err := session.NewQueued("sid", "out", session.QueuedRun{At: time.Now(), Prompt: "go", SystemPrompt: "sp"})
 		if err != nil {
 			return err

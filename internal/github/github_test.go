@@ -6,12 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yagihash/mudi/internal/textsafe"
-
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 var repo = config.Repo{Owner: "o", Name: "r"}
@@ -154,7 +153,7 @@ func TestListIssuesBrokenResponse(t *testing.T) {
 		name, body, want string
 	}{
 		{"unknown pr state", issue(ok, "{"+withPR(`{"url":"https://github.com/o/r/pull/9","state":"DRAFT","merged":false}`)+"}"), `pull request https://github.com/o/r/pull/9: unknown state "DRAFT"`},
-		{"pr without state and a control character in the url", issue(ok, "{"+withPR(`{"url":"https://github.com/o/r/pull/9\u000b"}`)+"}"), "has control characters"},
+		{"pr without state and a control character in the url", issue(ok, "{"+withPR(`{"url":"https://github.com/o/r/pull/9\u000b"}`)+"}"), "has control or direction-changing characters"},
 		{"pr without state", issue(ok, "{"+withPR(`{"url":"https://github.com/o/r/pull/9"}`)+"}"), "pull request https://github.com/o/r/pull/9: no state"},
 		{"unknown sub-issue state", issue(ok, `{"number":8,"title":"s","state":"X","closedByPullRequestsReferences":{"totalCount":0,"nodes":[]}}`), `sub-issue #8: unknown state "X"`},
 		{"issue without title", issue(`"number":7,"body":"b","url":"https://github.com/o/r/issues/7"`, ""), "issue #7: no title"},
@@ -163,7 +162,7 @@ func TestListIssuesBrokenResponse(t *testing.T) {
 		{"sub-issue without number", issue(ok, `{"title":"s"}`), "a sub-issue has no number"},
 		{"too many sub-issues", `{"data":{"search":{"nodes":[{"__typename":"Issue",` + ok + `,"subIssuesSummary":{"total":51,"completed":0},"subIssues":{"nodes":[]}}]}}}`, "issue #7: 51 sub-issues"},
 		{"issue url not on github.com", issue(`"number":7,"title":"t","body":"b","url":"https://evil.example/x"`, ""), "is not under https://github.com/"},
-		{"issue url with a control character", issue(`"number":7,"title":"t","body":"b","url":"https://github.com/o/r/issues/7\u000b"`, ""), "has control characters"},
+		{"issue url with a control character", issue(`"number":7,"title":"t","body":"b","url":"https://github.com/o/r/issues/7\u000b"`, ""), "has control or direction-changing characters"},
 		{"pr url not on github.com", issue(ok, "{"+withPR(`{"url":"javascript:1","state":"OPEN","merged":false}`)+"}"), "is not under https://github.com/"},
 		{"hidden sub-issue", issue(ok, "null"), "read 0 of 1 sub-issues"},
 		{"more sub-issues than read", `{"data":{"search":{"nodes":[{"__typename":"Issue",` + ok + `,"subIssuesSummary":{"total":2,"completed":0},"subIssues":{"nodes":[{` + strings.Replace(withPR(""), `"totalCount":1`, `"totalCount":0`, 1) + `}]}}]}}}`, "read 1 of 2 sub-issues"},
