@@ -1,5 +1,70 @@
 # Changelog
 
+## [v0.1.0](https://github.com/yagihash/mudi/compare/v0.0.1...v0.1.0) - 2026-12-10
+
+### Features
+- feat: add mudi doctor to check gh, herdr and claude by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/7
+- feat: add GitHub client, fake GitHub and GetIssue by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/9
+- feat: add SearchIssues and issue search in the fake GitHub by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/10
+- feat: add ghauth to read the gh login token by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/11
+- feat: add label and comment operations to the GitHub client by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/12
+- feat: add sub-issue creation and listing to the GitHub client by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/13
+- feat: add the TUI issue list model by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/15
+- feat: add the issue body view and reload to the TUI by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/16
+- feat: configure which issues mudi lists via a config file by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/14
+- feat: locate or clone the local repository following ghq by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/21
+- feat: launch Claude Code for an issue in a herdr worktree by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/20
+- feat: open the issue list when mudi runs without arguments by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/22
+- feat: embed the default system prompt for Claude Code by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/23
+- feat: add handoff of an issue to Claude Code and its config keys by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/24
+- feat: start work on the selected issue from the list by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/25
+- feat(result): type claude's final JSON and add its JSON Schema by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/35
+- feat(config): load config.toml and decide the target repository by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/36
+- feat(workspace): create per-issue worktrees and the management clone idempotently by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/40
+- feat(runner): run claude -p in a worktree and record the session by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/41
+- feat(github): add labels and idempotent comments over REST by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/43
+- feat(github): create sub-issues idempotently over REST by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/44
+- feat(launch): start the runner detached and read the session state back by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/42
+- feat(runner): write a done result to the management issue by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/47
+- feat(runner): create sub-issues and resume the session with their URLs by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/48
+- feat(session): record a queued session and read it back as Queued by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/45
+- feat(launch): cap concurrent sessions and queue the rest by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/46
+- feat: let a question say it is a plan by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/53
+- feat: join listed issues with their worktree session records by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/57
+- feat: record plans and answers to them on the issue by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/54
+- feat: keep a small Done record outside the worktree and list it by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/59
+- feat(board): add Sweep to record Done and remove the worktree of Done issues by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/60
+- feat(sessionlog): turn stream-json output into Session log lines by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/61
+- feat(runner): record answers and line times; add sessionlog.Load with you by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/62
+- feat(tui): add the list model with sections, cursor, j/k/r/q by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/64
+- feat(tui): add the top line, message line and key line by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/65
+- feat(tui): add the right side with PR links and Session log / Body tabs by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/68
+- feat(tui): wire enter, the input line and o to an Actions interface by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/70
+- feat(actions): add the real screen actions and the embedded system prompt by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/72
+- feat(reload): read every few seconds, fill free slots, sweep Done by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/73
+- feat(mudi): open the screen when started without arguments by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/74
+- feat(state): tell a plan from a question, and add the Rejected outcome by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/76
+- feat(session,launch,done): record a rejected plan and read plans as plans by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/77
+- feat(launch): approve, revise and reject a plan by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/79
+- feat(prompt): let system-prompt.md in the config dir replace the default prompt by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/80
+- feat(prompt): write the default system prompt in Japanese by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/81
+- feat(tui): open the plan in a full-screen plan screen and answer it there by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/84
+### Bug Fixes
+- fix: strip control characters from issue text shown in the TUI by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/26
+- fix: use go-runewidth for TUI text width and fit tiny terminals by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/28
+- fix: run TUI loads and handoffs in a cancellable context by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/27
+- fix: tighten the hand-off to Claude Code by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/29
+- fix: small cleanups from follow-ups (extra args, search truncation, tests) by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/30
+- fix(config,workspace): harden boundary checks and worktree repair by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/50
+- fix(github): close gaps in GitHub reads and writes by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/52
+- fix(result,runner): harden boundary checks on claude's output by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/51
+- fix(launch): close gaps in runner, launch and session record by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/67
+- fix(workspace,board): close review gaps in worktree repair, removal and sweep by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/69
+- fix(tui): close small gaps of the screen found in review by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/78
+- fix(tui): reopen the input with the typed text when sending fails by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/83
+### Dependencies
+- feat(tui): build one row of the issue list (columns, widths, colors) by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/63
+
 ## [v0.0.1](https://github.com/yagihash/mudi/commits/v0.0.1) - 2026-12-08
 
 ### Features
