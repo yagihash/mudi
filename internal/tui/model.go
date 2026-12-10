@@ -201,7 +201,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m = m.opened(msg)
 	case tea.PasteMsg:
 		if m.input != nil {
-			m.input = m.input.with(msg.Content)
+			m.input = m.input.pasted(msg.Content)
 		} else if m.plan != nil && m.plan.input != nil {
 			m.plan = m.plan.typed(msg.Content)
 		}
@@ -333,7 +333,8 @@ func (m Model) render() string {
 		lines = joinColumns(lines, leftW, m.rightLines(rightW, h, limited))
 	}
 	all := append([]string{m.topLine()}, lines...)
-	all = append(all, m.messageLine(), m.keyLine())
+	all = append(all, m.messageLines()...)
+	all = append(all, m.keyLine())
 	if limited && len(all) > m.height {
 		// a terminal lower than the chrome: the last lines, key line first
 		all = all[len(all)-m.height:]
@@ -357,7 +358,7 @@ func (m Model) bodyHeight() (h int, limited bool) {
 	if m.height <= 0 {
 		return 0, false
 	}
-	return max(m.height-chromeLines, 0), true
+	return max(m.height-m.chrome(), 0), true
 }
 
 // bodyLines is a header line per section that has issues, then its rows. It

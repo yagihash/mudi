@@ -289,12 +289,52 @@ func TestPasteIsTextWithoutControlCharacters(t *testing.T) {
 	f := &fakeActions{}
 	m := moveTo(newActing(t, f), 3)
 	m, _ = special(m, tea.KeyEnter)
-	next, _ := m.Update(tea.PasteMsg{Content: "a\nb\x1b[31mc"})
+	next, _ := m.Update(tea.PasteMsg{Content: "a\nb\x1b[31mc\u202e"})
 	m = next.(Model)
 	m, cmd := special(m, tea.KeyEnter)
 	settle(t, m, cmd)
-	if got := strings.Join(f.calls, ","); got != `Answer(3,"a b[31mc")` {
+	if got := strings.Join(f.calls, ","); got != `Answer(3,"a\nb[31mc")` {
 		t.Errorf("calls = %s", got)
+	}
+}
+
+func TestPastedLineBreaksMakeAMultiLineInputAndShrinkTheList(t *testing.T) {
+	f := &fakeActions{}
+	m := moveTo(newActing(t, f), 3)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: 14})
+	m, _ = special(next.(Model), tea.KeyEnter)
+	before := strings.Split(strip(m.render()), "\n")
+	next, _ = m.Update(tea.PasteMsg{Content: "first\r\nsecond\n\tthird"})
+	m = next.(Model)
+	got := strings.Split(strip(m.render()), "\n")
+	if len(got) != len(before) {
+		t.Fatalf("height %d, was %d", len(got), len(before))
+	}
+	n := len(got)
+	if !strings.HasPrefix(got[n-4], "Answer #3: first") || strings.TrimSpace(got[n-3]) != "second" ||
+		strings.TrimSpace(got[n-2]) != "third" {
+		t.Errorf("input lines = %q", got[n-4:n-1])
+	}
+	// the top line stays, the list lost two lines
+	if got[0] != before[0] {
+		t.Errorf("top line = %q", got[0])
+	}
+	m = typeText(m, "!")
+	m, cmd := special(m, tea.KeyEnter)
+	settle(t, m, cmd)
+	if want := `Answer(3,"first\nsecond\n\tthird!")`; strings.Join(f.calls, ",") != want {
+		t.Errorf("calls = %q, want %s", f.calls, want)
+	}
+}
+
+func TestTallInputStaysWithinTheTerminal(t *testing.T) {
+	m := moveTo(newActing(t, &fakeActions{}), 3)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 8})
+	m, _ = special(next.(Model), tea.KeyEnter)
+	next, _ = m.Update(tea.PasteMsg{Content: strings.Repeat("x\n", 20) + "END"})
+	got := strings.Split(strip(next.(Model).render()), "\n")
+	if len(got) != 8 || !strings.Contains(got[len(got)-2], "END") {
+		t.Errorf("lines = %d, last input line = %q", len(got), got[len(got)-2])
 	}
 }
 

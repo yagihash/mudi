@@ -53,11 +53,12 @@ func (m Model) counts() string {
 	return strings.Join(parts, "  ")
 }
 
-func (m Model) messageLine() string {
+// messageLines is the message, or the lines of the open input.
+func (m Model) messageLines() []string {
 	if m.input != nil {
-		return m.inputLine(m.input)
+		return m.inputLines(m.input)
 	}
-	return lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(paint(m.msgTone, m.msg))
+	return []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(paint(m.msgTone, m.msg))}
 }
 
 // enterKey is the text of enter on the selected issue, decided by

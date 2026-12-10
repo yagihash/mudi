@@ -67,6 +67,7 @@ func newEnv(t *testing.T) *env {
 	dir := t.TempDir()
 	// One line per call (the JSON schema argument spans lines).
 	script := "#!/bin/sh\n{ printf 'call'; printf ' %s' \"$@\" | tr '\\n' ' '; echo; } >> '" + dir + "/calls'\n" +
+		"for a; do last=$a; done; printf %s \"$last\" > '" + dir + "/last'\n" +
 		"[ -e '" + dir + "/out' ] || exit 1\ncat '" + dir + "/out'\n"
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -204,6 +205,26 @@ func TestAnswerAndRequestFixResumeTheSessionWithTheUsersWords(t *testing.T) {
 	waitCalls(t, e, 3)
 	if c := e.calls(); !strings.Contains(c[2], "--resume sess-1 -- also rename x") {
 		t.Errorf("calls = %q", c)
+	}
+}
+
+func TestAnswerReachesClaudeWithItsLineBreaksAsTheArgumentAfterDashDash(t *testing.T) {
+	e := newEnv(t)
+	e.output(question)
+	a := e.actions(3)
+	if _, err := a.Start(context.Background(), 7); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(7, state.KindNeedsInput)
+
+	e.output(done)
+	if err := a.Answer(context.Background(), 7, "line one\n\tline two\nline three"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(7, state.KindEnded)
+	got, _ := os.ReadFile(filepath.Join(e.dir, "last"))
+	if want := "line one\n\tline two\nline three"; string(got) != want {
+		t.Errorf("last argument = %q, want %q", got, want)
 	}
 }
 
