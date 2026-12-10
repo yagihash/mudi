@@ -16,7 +16,7 @@ import (
 
 // Actions is what the screen can ask for besides reading. The model never
 // touches GitHub, a worktree or a process itself: the real implementation
-// wraps launch.Queue and launch.Retry, and a test gives a fake.
+// wraps launch.Queue, and a test gives a fake.
 type Actions interface {
 	// Start begins a session for the issue. queued is true when the limit of
 	// running sessions made it wait for a free slot.

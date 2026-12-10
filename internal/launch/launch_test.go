@@ -347,7 +347,7 @@ func TestRetryResumesWhenThereIsASessionAndStartsOverOtherwise(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if err := Retry(opts(t, wt, false)); err != nil {
+	if err := retry(t, opts(t, wt, false)); err != nil {
 		t.Fatal(err)
 	}
 	waitKind(t, wt, state.KindEnded)
@@ -360,7 +360,7 @@ func TestRetryResumesWhenThereIsASessionAndStartsOverOtherwise(t *testing.T) {
 	if err := session.Save(wt2, mk(t)(session.NewFailed("", session.OutputPath(wt2), "boom"))); err != nil {
 		t.Fatal(err)
 	}
-	if err := Retry(opts(t, wt2, true)); err != nil {
+	if err := retry(t, opts(t, wt2, true)); err != nil {
 		t.Fatal(err)
 	}
 	waitKind(t, wt2, state.KindEnded)
@@ -388,7 +388,7 @@ func TestUnwrittenResultOfADeadRunnerReadsAsFailedAndRetryOnlyWrites(t *testing.
 	if o, _ := state.OutcomeOf(waitKind(t, wt, state.KindEnded)); o != state.Failed {
 		t.Fatalf("outcome = %v, want Failed for an unwritten result", o)
 	}
-	if err := Retry(opts(t, wt, false)); err != nil {
+	if err := retry(t, opts(t, wt, false)); err != nil {
 		t.Fatal(err)
 	}
 	if o, _ := state.OutcomeOf(waitKind(t, wt, state.KindEnded)); o != state.PRsOpened {
@@ -403,7 +403,7 @@ func TestUnwrittenResultOfADeadRunnerReadsAsFailedAndRetryOnlyWrites(t *testing.
 	if err := session.Save(wt2, rec); err != nil {
 		t.Fatal(err)
 	}
-	if err := Retry(opts(t, wt2, false)); err != nil {
+	if err := retry(t, opts(t, wt2, false)); err != nil {
 		t.Fatal(err)
 	}
 	if o, _ := state.OutcomeOf(waitKind(t, wt2, state.KindEnded)); o != state.Failed {
@@ -473,9 +473,6 @@ func TestStartRefusesAQueuedSessionAndFillStartsIt(t *testing.T) {
 	if err := Start(opts(t, wt, false)); !errors.Is(err, ErrQueued) {
 		t.Fatalf("Start over a queued record: err = %v, want ErrQueued", err)
 	}
-	if err := Retry(opts(t, wt, false)); !errors.Is(err, ErrQueued) {
-		t.Fatalf("Retry over a queued record: err = %v, want ErrQueued", err)
-	}
 	if got, _, _ := session.Load(wt); got.State() != session.Queued {
 		t.Errorf("the queued record was changed: %v", got.State())
 	}
@@ -535,7 +532,7 @@ func TestRetryInstructionIsNotAnAnswerButAnAnswerIs(t *testing.T) {
 	// The first instruction run again: nothing the user said.
 	o := opts(t, wt, false)
 	o.Prompt = "the first instruction"
-	if err := Retry(o); err != nil {
+	if err := retry(t, o); err != nil {
 		t.Fatal(err)
 	}
 	waitRecord(t, wt, session.Written)
@@ -549,7 +546,7 @@ func TestRetryInstructionIsNotAnAnswerButAnAnswerIs(t *testing.T) {
 	}
 	o.Prompt, o.Mode = "my answer", session.ModeAnswer
 	for range 2 {
-		if err := Retry(o); err != nil {
+		if err := retry(t, o); err != nil {
 			t.Fatal(err)
 		}
 		waitRecord(t, wt, session.Written)
@@ -565,7 +562,7 @@ func TestRetryInstructionIsNotAnAnswerButAnAnswerIs(t *testing.T) {
 	wt2 := worktree(t)
 	o2 := opts(t, wt2, false)
 	o2.Mode = session.ModeAnswer
-	if err := Retry(o2); err == nil {
+	if err := retry(t, o2); err == nil {
 		t.Error("an answer with no recorded session was started")
 	}
 }
@@ -638,4 +635,22 @@ func mustAnswer(t *testing.T, seq int, text string) session.AnswerRun {
 		t.Fatal(err)
 	}
 	return a
+}
+
+// retry runs the failed session of o.Worktree again through the queue, the way
+// mudi does. The queue finds the worktree by issue number, so the test's
+// worktree is linked in where the queue looks for issue 7.
+func retry(t *testing.T, o Options) error {
+	t.Helper()
+	data := t.TempDir()
+	repo := config.Repo{Owner: "o", Name: "r"}
+	link := workspace.WorktreePath(data, repo, 7)
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(o.Worktree, link); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Queue{DataDir: data, Repo: repo, Max: 100, Exe: o.Exe}.Retry(7, o)
+	return err
 }

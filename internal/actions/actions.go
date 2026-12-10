@@ -91,7 +91,7 @@ func (a Actions) RevisePlan(_ context.Context, number int, text string) error {
 
 // Retry runs the failed session of number again. A session that failed while
 // working on a user's answer is run again with that answer; any other starts
-// again from the first instruction (launch.Retry resumes when it can).
+// again from the first instruction (Queue.Retry resumes when it can).
 func (a Actions) Retry(_ context.Context, number int) error {
 	wt := workspace.WorktreePath(a.Queue.DataDir, a.Queue.Repo, number)
 	prompt, mode := a.Instruction(number), session.ModeFresh
@@ -99,17 +99,17 @@ func (a Actions) Retry(_ context.Context, number int) error {
 	if err != nil {
 		return err
 	}
-	if ok && rec.AnswerSeq() > 0 {
+	if an := rec.Answer(); ok && an.Seq() > 0 {
 		answers, err := session.LoadAnswers(wt)
 		if err != nil {
 			return err
 		}
 		// The record keeps the answer's words for a run that failed before
 		// they reached the answers file; the file has them otherwise.
-		prompt, mode = rec.AnswerText(), session.ModeAnswer
-		for _, an := range answers {
-			if an.Seq == rec.AnswerSeq() {
-				prompt = an.Text
+		prompt, mode = an.Text(), session.ModeAnswer
+		for _, ans := range answers {
+			if ans.Seq == an.Seq() {
+				prompt = ans.Text
 			}
 		}
 	}
