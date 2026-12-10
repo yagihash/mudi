@@ -7,6 +7,7 @@ import (
 	"github.com/yagihash/mudi/internal/textsafe"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/yagihash/mudi/internal/state"
 )
@@ -151,26 +152,11 @@ func pad(c cell, width int) string {
 }
 
 // truncate cuts s to width display columns and marks the cut with "…". It
-// measures every candidate as a whole with lipgloss.Width, because the width
-// of a grapheme cluster (an emoji with U+FE0F, say) is not the sum of the
-// widths of its runes.
+// cuts between grapheme clusters (an emoji with U+FE0F, a ZWJ sequence), in one
+// pass over s.
 func truncate(s string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	if lipgloss.Width(s) <= width {
-		return s
-	}
-	best := 0 // byte length of the longest prefix that fits with the ellipsis
-	for i := range s {
-		if lipgloss.Width(s[:i]+ellipsis) > width {
-			break
-		}
-		best = i
-	}
-	out := s[:best] + ellipsis
-	if lipgloss.Width(out) > width { // not even the ellipsis fits
-		return ""
-	}
-	return out
+	return ansi.Truncate(s, width, ellipsis)
 }

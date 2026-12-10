@@ -66,7 +66,7 @@ type input struct {
 	action state.Action
 	text   []rune
 	// err is why the last send failed. The input hides the message line, so
-	// the key line shows it until the user changes the text.
+	// the lines under the input show it, wrapped, until the user changes the text.
 	err string
 }
 
@@ -148,6 +148,7 @@ func (m Model) acted(msg actedMsg) (Model, tea.Cmd) {
 	} else {
 		m.msg, m.msgTone = msg.text, toneMuted
 	}
+	m.op = m.msg
 	return m.load(loadAfterAction)
 }
 
@@ -243,10 +244,11 @@ func (m Model) openInput() *input {
 }
 
 // chrome is the lines around the body: the top line, the message line (a line
-// more for each line break of an open input) and the key line.
+// more for each line break of an open input, and for each line of the error of
+// a failed send) and the key line.
 func (m Model) chrome() int {
 	if in := m.openInput(); in != nil {
-		return chromeLines + in.extraLines()
+		return chromeLines + in.extraLines() + len(m.errLines(in))
 	}
 	return chromeLines
 }
@@ -290,6 +292,25 @@ func (m Model) send() (Model, tea.Cmd) {
 		next.input = nil
 	}
 	return next, cmd
+}
+
+// errLines is the error of the last failed send of in, wrapped to the width of
+// the screen; nil when there is none.
+func (m Model) errLines(in *input) []string {
+	if in.err == "" {
+		return nil
+	}
+	lines := wrap(in.err, m.rowWidth())
+	for i, l := range lines {
+		lines[i] = paint(toneAttention, l)
+	}
+	return lines
+}
+
+// inputBlock is the lines of the open input: its text, then the error of the
+// last failed send.
+func (m Model) inputBlock(in *input) []string {
+	return append(m.inputLines(in), m.errLines(in)...)
 }
 
 // inputLines draws the input on the message lines, one for each line of the
