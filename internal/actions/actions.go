@@ -24,7 +24,7 @@ type Actions struct {
 	// Host is the GitHub host of the management repository ("github.com"
 	// when empty); it is only used to name the issue in the first instruction.
 	Host string
-	// SystemPrompt is passed to every session (prompt.System()).
+	// SystemPrompt is passed to every session (prompt.Load).
 	SystemPrompt string
 	// Model is the config's model; empty means claude's default.
 	Model string

@@ -59,3 +59,11 @@ func TestLoadReportsAnUnreadableFile(t *testing.T) {
 		t.Error("Load of an unreadable file succeeded; it must not fall back to the default")
 	}
 }
+
+func TestLoadRejectsNULAndInvalidUTF8(t *testing.T) {
+	for _, text := range []string{"a\x00b", "bad \xff\xfe bytes"} {
+		if got, err := Load(configIn(t, &text)); err == nil {
+			t.Errorf("Load of %q = %q, nil; want an error", text, got)
+		}
+	}
+}

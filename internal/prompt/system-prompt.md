@@ -18,6 +18,10 @@
 
 コメントと sub-issue は日本語で書きます。PR の本文の言葉は `/pr` スキルに従います。PR を立て終えたときの、まとめのコメントは書きません（`comment` は空のままにします）。
 
+## 手直しの指示
+
+最初の指示に「The user asks for these changes to the existing pull requests:」という見出しが付いているときは、片付けたあとの手直しです。新しい PR を立てず、sub-issue の案も返さず、すでにある PR をその見出しの後ろの依頼どおりに直して push します。直し終えたら `status: done`、`outcome: prs_opened` で、直した PR の URL を `pr_urls` に入れて返します。
+
 ## PR を立てる仕事
 
 PR を立てる前に、sub-issue の案を返します。
