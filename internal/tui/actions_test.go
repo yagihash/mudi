@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/textsafe"
 )
@@ -415,6 +416,26 @@ func TestFailedSendReopensTheInputWithTheTypedText(t *testing.T) {
 		if m.input != nil || !strings.HasPrefix(lastMessage(m), "Sent the "+tc.verb) {
 			t.Errorf("%s: input=%v message=%q", tc.verb, m.input, lastMessage(m))
 		}
+	}
+}
+
+func TestFixRefusedForAQueuedIssueSaysSoAndKeepsTheText(t *testing.T) {
+	f := &fakeActions{err: launch.ErrAlreadyQueued}
+	m := moveTo(newActing(t, f), 4)
+	m, _ = special(m, tea.KeyEnter)
+	m = typeText(m, "change it")
+	m, cmd := special(m, tea.KeyEnter)
+	m = settle(t, m, cmd)
+	screen := strip(m.render())
+	if !strings.Contains(screen, "already queued; text not sent") || !strings.Contains(screen, "change it") {
+		t.Errorf("screen lacks the message or the kept text:\n%s", screen)
+	}
+	if m.input == nil || string(m.input.text) != "change it" {
+		t.Errorf("input = %+v, want the text kept", m.input)
+	}
+	m, _ = special(m, tea.KeyEscape)
+	if got := lastMessage(m); got != "Could not send the fix request for #4: already queued; text not sent" {
+		t.Errorf("message line = %q", got)
 	}
 }
 

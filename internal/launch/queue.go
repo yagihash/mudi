@@ -40,11 +40,17 @@ func (q Queue) now() time.Time {
 	return time.Now()
 }
 
+// ErrAlreadyQueued is returned when something other than what is queued is
+// asked for an issue whose session already waits in the queue. The queue keeps
+// what it has; nothing of the new request is sent.
+var ErrAlreadyQueued = errors.New("already queued; text not sent")
+
 // Begin starts (or resumes, as o.Mode says; it also says whether o.Prompt is
 // the user's answer) the session of issue n. When Max sessions already run it records
-// the request as queued instead and returns queued = true. Queueing an issue
-// that is already queued changes nothing (its time stays the first one), and
-// a session that is already running returns runner.ErrAlreadyRunning.
+// the request as queued instead and returns queued = true. Asking again for
+// what is already queued changes nothing (its time stays the first one); asking
+// for something else returns ErrAlreadyQueued. A session that is already
+// running returns runner.ErrAlreadyRunning.
 // o.Worktree is ignored: it is the issue's worktree.
 func (q Queue) Begin(n int, o Options) (queued bool, err error) {
 	return q.act(n, func(session.Record, bool) (Options, error) { return o, nil })
@@ -126,7 +132,12 @@ func (q Queue) place(o Options, prev session.Record, hasPrev bool) (queued bool,
 	}
 	switch {
 	case hasPrev && prev.State() == session.Queued:
-		return true, nil
+		// Asking for what is queued again changes nothing. Anything else is
+		// refused, not dropped: the user's words must not vanish quietly.
+		if run, _ := prev.Queued(); run.Prompt == o.Prompt && run.Mode == o.Mode {
+			return true, nil
+		}
+		return false, ErrAlreadyQueued
 	case hasPrev && live(prev), hasPrev && prev.State() == session.Finished:
 		// A live session of this issue is not queued: the start reports it. A
 		// result that was not written is written again without claude, so it

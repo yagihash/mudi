@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -173,7 +174,10 @@ func TestQueuedAreStartedOldestFirstAndQueueingTwiceKeepsTheFirstTime(t *testing
 	rec, _, _ := session.Load(e.wt(9))
 	qr0, _ := rec.Queued()
 	first := qr0.At
-	e.begin(q, 9, "other prompt", false) // again: still one entry, same time
+	e.begin(q, 9, "go", false) // again: still one entry, same time
+	if _, err := q.Begin(9, Options{Options: runner.Options{Prompt: "other prompt", SystemPrompt: "sp", Mode: modeOf(false)}}); !errors.Is(err, ErrAlreadyQueued) {
+		t.Errorf("a different request for a queued issue: err = %v, want ErrAlreadyQueued", err)
+	}
 	rec, _, _ = session.Load(e.wt(9))
 	qr, _ := rec.Queued()
 	if rec.State() != session.Queued || !qr.At.Equal(first) || qr.Prompt != "go" {
