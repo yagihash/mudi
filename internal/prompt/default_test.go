@@ -1,9 +1,10 @@
 package prompt
 
 import (
-	"github.com/yagihash/mudi/internal/launch"
 	"strings"
 	"testing"
+
+	"github.com/yagihash/mudi/internal/launch"
 )
 
 func TestDefaultCoversEveryBehavior(t *testing.T) {
