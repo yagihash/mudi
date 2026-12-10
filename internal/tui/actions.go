@@ -202,13 +202,53 @@ func (in *input) press(msg tea.KeyPressMsg) (*input, inputKey) {
 	return in.with(msg.Text), keyEdited
 }
 
-// with returns the input with s typed at the end, without control characters.
-// It is the only place text is added, for a key and for a paste.
-func (in *input) with(s string) *input {
+// with returns the input with s typed at the end, without control characters;
+// a newline or tab becomes a space, so a key never adds a line.
+func (in *input) with(s string) *input { return in.appended(textsafe.Line(s)) }
+
+// pasted returns the input with the pasted s at the end. Its newlines and tabs
+// stay, so the input grows by a line for each; the other control characters
+// are dropped. A terminal may send \r\n or \r for a line break.
+func (in *input) pasted(s string) *input {
+	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+	return in.appended(textsafe.Multiline(s))
+}
+
+// appended is the only place text is added, for a key and for a paste. s is
+// already free of control characters.
+func (in *input) appended(s string) *input {
 	next := *in
 	next.err = ""
-	next.text = append(in.text[:len(in.text):len(in.text)], []rune(textsafe.Line(s))...)
+	next.text = append(in.text[:len(in.text):len(in.text)], []rune(s)...)
 	return &next
+}
+
+// extraLines is how many lines the input is higher than one.
+func (in *input) extraLines() int {
+	n := 0
+	for _, r := range in.text {
+		if r == '\n' {
+			n++
+		}
+	}
+	return n
+}
+
+// openInput is the input the screen shows, if one is open.
+func (m Model) openInput() *input {
+	if m.plan != nil {
+		return m.plan.input
+	}
+	return m.input
+}
+
+// chrome is the lines around the body: the top line, the message line (a line
+// more for each line break of an open input) and the key line.
+func (m Model) chrome() int {
+	if in := m.openInput(); in != nil {
+		return chromeLines + in.extraLines()
+	}
+	return chromeLines
 }
 
 // updateInput handles a key while the input is open.
@@ -252,17 +292,31 @@ func (m Model) send() (Model, tea.Cmd) {
 	return next, cmd
 }
 
-// inputLine draws the input on the message line. When the text is wider than
-// the line, its end is shown, where the user types.
-func (m Model) inputLine(in *input) string {
+// inputLines draws the input on the message lines, one for each line of the
+// text. A line wider than the screen shows its end, where the user types on
+// the last one.
+func (m Model) inputLines(in *input) []string {
 	w := m.rowWidth()
 	prompt := in.prompt()
-	text := string(in.text)
-	avail := max(w-lipgloss.Width(prompt)-1, 0)
-	for lipgloss.Width(text) > avail && text != "" {
-		_, size := utf8.DecodeRuneInString(text)
-		text = text[size:]
-	}
 	caret := lipgloss.NewStyle().Reverse(true).Render(" ")
-	return lipgloss.NewStyle().MaxWidth(w).Render(paint(toneMuted, prompt) + text + caret)
+	text := strings.ReplaceAll(string(in.text), "\t", "    ")
+	parts := strings.Split(text, "\n")
+	out := make([]string, len(parts))
+	for i, part := range parts {
+		lead := ""
+		if i == 0 {
+			lead = prompt
+		}
+		avail := max(w-lipgloss.Width(lead)-1, 0)
+		for lipgloss.Width(part) > avail && part != "" {
+			_, size := utf8.DecodeRuneInString(part)
+			part = part[size:]
+		}
+		line := paint(toneMuted, lead) + part
+		if i == len(parts)-1 {
+			line += caret
+		}
+		out[i] = lipgloss.NewStyle().MaxWidth(w).Render(line)
+	}
+	return out
 }

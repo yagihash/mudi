@@ -26,7 +26,7 @@ type planView struct {
 // typed returns the view with s typed into its open input.
 func (p *planView) typed(s string) *planView {
 	next := *p
-	next.input = p.input.with(s)
+	next.input = p.input.pasted(s)
 	return &next
 }
 
@@ -61,7 +61,7 @@ func (m Model) planBodyHeight() int {
 	if m.height <= 0 {
 		return 0
 	}
-	return max(m.height-chromeLines, 1)
+	return max(m.height-m.chrome(), 1)
 }
 
 // planLines is the plan wrapped to the width of the screen, like a body.
@@ -91,12 +91,13 @@ func (m Model) renderPlan() string {
 			lines = append(lines, "")
 		}
 	}
-	msg := lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(paint(m.msgTone, m.msg))
+	msg := []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(paint(m.msgTone, m.msg))}
 	if m.plan.input != nil {
-		msg = m.inputLine(m.plan.input)
+		msg = m.inputLines(m.plan.input)
 	}
 	all := append([]string{m.planTopLine()}, lines...)
-	all = append(all, msg, m.planKeyLine())
+	all = append(all, msg...)
+	all = append(all, m.planKeyLine())
 	if m.height > 0 && len(all) > m.height {
 		all = all[len(all)-m.height:]
 	}
