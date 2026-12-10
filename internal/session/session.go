@@ -269,10 +269,6 @@ func (r Record) Error() string { return r.err }
 // failed write); the zero time when there is no error.
 func (r Record) EndedAt() time.Time { return r.endedAt }
 
-// AnswerSeq is the number of the answer the run that wrote this record was
-// started for; 0 when it was not started for an answer.
-func (r Record) AnswerSeq() int { return r.answerSeq }
-
 // Answer is the answer the run this record is about was started for: the
 // answer of a Running or Failed record, or the one a queued retry keeps. The
 // zero AnswerRun when there is none.
@@ -282,9 +278,6 @@ func (r Record) Answer() AnswerRun {
 	}
 	return AnswerRun{seq: r.answerSeq, text: r.answerText}
 }
-
-// AnswerText is the words of that answer.
-func (r Record) AnswerText() string { return r.answerText }
 
 // Dir is the directory holding the records of a worktree.
 func Dir(worktree string) string { return filepath.Join(worktree, ".mudi") }
@@ -327,7 +320,7 @@ func (r Record) validate() error {
 	case Queued:
 		q := r.queued
 		if r.pid != 0 || r.result != nil || r.err != "" || q.At.IsZero() || q.Prompt == "" || (q.Mode.Resumes() && r.sessionID == "") || (q.Answer.seq > 0 && !q.Mode.Answers()) {
-			return errors.New("session: a queued record needs a time and a prompt (and a session id to resume, for a run that resumes), and no pid, result or error")
+			return errors.New("session: a queued record needs a time and a prompt (and a session id to resume, for a run that resumes), only a run that answers has an answer, and no pid, result or error")
 		}
 	case Running:
 		if r.result != nil || r.err != "" || r.pid <= 0 {

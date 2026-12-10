@@ -62,34 +62,6 @@ func Args(o runner.Options) []string {
 	return args
 }
 
-// Retry runs a failed session again: it resumes the recorded session when the
-// record has a session id, and starts from the beginning otherwise. o.Mode
-// is decided here. When the record holds a result that was not written to
-// GitHub, the runner writes it again and does not run claude for it.
-//
-// o.Mode says whether o.Prompt is a user's answer. The caller knows: the
-// prompt of a session that failed before its first answer is the instruction,
-// which the Session log must not show as something the user said. Retry runs
-// an answer again as the same answer (the log keeps one line for it), and an
-// answer needs a recorded session to continue; a fresh start has none.
-func Retry(o Options) error {
-	o, err := retryMode(o)
-	if err != nil {
-		return err
-	}
-	return Start(o)
-}
-
-// retryMode decides o.Mode for running the failed session of o.Worktree again.
-func retryMode(o Options) (Options, error) {
-	rec, ok, err := session.Load(o.Worktree)
-	if err != nil {
-		return o, err
-	}
-	o.Mode, err = session.RetryMode(rec, ok, o.Mode)
-	return o, err
-}
-
 // WithLock runs fn while holding what Start and the queue hold when they act
 // on worktree: its launch.lock. Anything that must not race with a start (such
 // as removing the worktree) reads the record and acts inside fn. It does not

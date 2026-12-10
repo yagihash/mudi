@@ -171,7 +171,7 @@ func TestFailureCarriesItsEndTimeAndAnswerNumber(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _, err := Load(wt)
-	if err != nil || !got.EndedAt().Equal(f.EndedAt()) || got.AnswerSeq() != 3 {
+	if err != nil || !got.EndedAt().Equal(f.EndedAt()) || got.Answer().Seq() != 3 {
 		t.Fatalf("loaded %+v, %v", got, err)
 	}
 	w, err := NewWritten("s", OutputPath(wt), result.Done{Outcome: result.Commented})

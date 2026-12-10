@@ -127,7 +127,7 @@ func TestFailedWriteIsKeptAndRetriedWithoutClaude(t *testing.T) {
 		t.Fatalf("claude ran %d times", claudeCalls(dir))
 	}
 
-	// Running again writes what is left and does not run claude (launch.Retry
+	// Running again writes what is left and does not run claude (Queue.Retry
 	// asks to resume, since there is a session id).
 	o.Mode = session.ModeResume
 	rec, err = Run(context.Background(), o)

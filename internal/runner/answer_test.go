@@ -86,7 +86,7 @@ func TestRetriedAnswerIsRecordedOnce(t *testing.T) {
 	}
 	for range 2 {
 		fakeClaude(t, []string{initLine}, 1) // fails again
-		if rec, err := Run(context.Background(), o); err != nil || rec.State() != session.Failed || rec.AnswerSeq() != 2 {
+		if rec, err := Run(context.Background(), o); err != nil || rec.State() != session.Failed || rec.Answer().Seq() != 2 {
 			t.Fatalf("%+v, %v", rec, err)
 		}
 	}
