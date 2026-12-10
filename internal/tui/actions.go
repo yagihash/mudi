@@ -48,7 +48,9 @@ type actedMsg struct {
 	text   string
 	err    error
 	reopen *input
-	failed string
+	// reopenPlan is the plan screen to open again when a revision fails.
+	reopenPlan *planView
+	failed     string
 }
 
 // openedMsg is the result of Open.
@@ -131,6 +133,13 @@ func (m Model) acted(msg actedMsg) (Model, tea.Cmd) {
 			in := *msg.reopen
 			in.err = m.msg
 			m.input = &in
+		}
+		if msg.reopenPlan != nil {
+			p := *msg.reopenPlan
+			in := *p.input
+			in.err = m.msg
+			p.input = &in
+			m.plan = &p
 		}
 	} else {
 		m.msg, m.msgTone = msg.text, toneMuted

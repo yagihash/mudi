@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -203,5 +204,27 @@ func TestRejectedOutcomeIsGrayInDone(t *testing.T) {
 	}
 	if want := paint(toneMuted, "Rejected"); !strings.Contains(out, want) {
 		t.Errorf("Rejected is not gray: %q", out)
+	}
+}
+
+func TestPlanRevisionFailureReopensThePlanWithTheTypedText(t *testing.T) {
+	f := &fakeActions{err: errors.New("launch timed out\x1b[31m")}
+	m := planModel(t, "the plan", f)
+	m, _ = press(m, "enter")
+	m = typeText(m, "split it up")
+	m, cmd := special(m, tea.KeyEnter)
+	m = settle(t, m, cmd)
+	m = sized(m, 120, 12)
+	if m.plan == nil || m.plan.input == nil {
+		t.Fatalf("the plan screen did not reopen: %+v", m.plan)
+	}
+	got := strip(m.render())
+	for _, want := range []string{"Request changes to the plan for #47: split it up", "Could not send the revision request for #47: launch timed out"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "\x1b") {
+		t.Errorf("control character on screen:\n%q", got)
 	}
 }
