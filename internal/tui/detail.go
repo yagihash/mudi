@@ -186,7 +186,7 @@ func prLine(pr state.PR, w int) string {
 		tn = toneMuted
 	}
 	text := truncate(textsafe.Line(prLabel(pr.URL)), w)
-	return paint(tn, "\x1b]8;;"+pr.URL+"\x1b\\"+text+"\x1b]8;;\x1b\\")
+	return style(tn).Hyperlink(pr.URL).Render(text)
 }
 
 // prLabel is "repo#number" of https://github.com/owner/repo/pull/number.

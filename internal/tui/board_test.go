@@ -19,7 +19,7 @@ import (
 	"github.com/yagihash/mudi/internal/workspace"
 )
 
-var ansi = regexp.MustCompile("\x1b\\[[0-9;:]*[A-Za-z]|\x1b\\]8;;[^\x1b]*\x1b\\\\")
+var ansi = regexp.MustCompile("\x1b\\[[0-9;:]*[A-Za-z]|\x1b\\]8;;[^\x1b\a]*(\x1b\\\\|\a)")
 
 // TestScreenFromTheFakeGitHubAndWorktreeRecords builds the list the way the
 // real program does (board.List over the fake GitHub and the session records

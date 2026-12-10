@@ -1,12 +1,17 @@
 package tui_test
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 
 	"github.com/yagihash/mudi/internal/board"
 	"github.com/yagihash/mudi/internal/config"
@@ -133,17 +138,17 @@ func TestRightSideTitleWrapsAndPRsAreOSC8Links(t *testing.T) {
 		t.Errorf("title did not wrap:\n%s", r)
 	}
 	raw := m.View().Content
-	open := "\x1b]8;;https://github.com/o/x/pull/12\x1b\\x#12\x1b]8;;\x1b\\"
-	merged := "\x1b]8;;https://github.com/o/y/pull/3\x1b\\y#3\x1b]8;;\x1b\\"
+	open := "\x1b]8;;https://github.com/o/x/pull/12\a"
+	merged := "\x1b]8;;https://github.com/o/y/pull/3\a"
 	i, j := strings.Index(raw, open), strings.Index(raw, merged)
 	if i < 0 || j < 0 {
 		t.Fatalf("no OSC 8 links in %q", raw)
 	}
-	if !strings.Contains(raw[max(i-20, 0):i], "38;5;39m") {
-		t.Errorf("open PR is not blue: %q", raw[max(i-20, 0):i])
+	if !strings.Contains(raw[i:i+60], "38;5;39m") {
+		t.Errorf("open PR is not blue: %q", raw[i:i+60])
 	}
-	if !strings.Contains(raw[max(j-20, 0):j], "38;5;42m") {
-		t.Errorf("merged PR is not green: %q", raw[max(j-20, 0):j])
+	if !strings.Contains(raw[j:j+60], "38;5;42m") {
+		t.Errorf("merged PR is not green: %q", raw[j:j+60])
 	}
 	if strings.Contains(r, "o/x") {
 		t.Errorf("owner is shown:\n%s", r)
@@ -234,6 +239,30 @@ func TestNarrowTerminalDoesNotOverflow(t *testing.T) {
 				}
 			}
 			m = key(m, tea.KeyPressMsg{Code: tea.KeyTab})
+		}
+	}
+}
+
+// A raw OSC 8 inside the text is dropped by Bubble Tea's cell renderer, so the
+// links are checked in what a program writes to the terminal, not in View.
+func TestPRLinksReachTheTerminalAsOSC8(t *testing.T) {
+	m := detailScreen(t, 120, 24)
+	var out bytes.Buffer
+	in, w := io.Pipe()
+	defer w.Close()
+	p := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(&out),
+		tea.WithWindowSize(120, 24), tea.WithColorProfile(colorprofile.TrueColor), tea.WithEnvironment([]string{"TERM=xterm-256color", "COLORTERM=truecolor"}))
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		p.Quit()
+	}()
+	if _, err := p.Run(); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, url := range []string{"https://github.com/o/x/pull/12", "https://github.com/o/y/pull/3"} {
+		if !regexp.MustCompile("\x1b\\]8;[^;]*;" + regexp.QuoteMeta(url) + "(\x1b\\\\|\a)").MatchString(got) {
+			t.Errorf("no OSC 8 link to %s in the terminal output:\n%q", url, got)
 		}
 	}
 }
