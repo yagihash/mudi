@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.1.2](https://github.com/yagihash/mudi/compare/v0.1.1...v0.1.2) - 2026-12-10
+
+### Bug Fixes
+- fix: tell the launched Claude not to open a browser by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/93
+
 ## [v0.1.1](https://github.com/yagihash/mudi/compare/v0.1.0...v0.1.1) - 2026-12-10
 
 ### Bug Fixes
