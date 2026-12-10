@@ -43,7 +43,7 @@ func (q Queue) now() time.Time {
 // ErrAlreadyQueued is returned when something other than what is queued is
 // asked for an issue whose session already waits in the queue. The queue keeps
 // what it has; nothing of the new request is sent.
-var ErrAlreadyQueued = errors.New("already queued; text not sent")
+var ErrAlreadyQueued = errors.New("a different request is already queued for this issue")
 
 // Begin starts (or resumes, as o.Mode says; it also says whether o.Prompt is
 // the user's answer) the session of issue n. When Max sessions already run it records

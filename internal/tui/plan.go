@@ -84,7 +84,7 @@ func (m Model) renderPlan() string {
 			lines = append(lines, "")
 		}
 	}
-	msg := []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(paint(m.msgTone, m.msg))}
+	msg := []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(m.messageText())}
 	if m.plan.input != nil {
 		msg = m.inputBlock(m.plan.input)
 	}

@@ -57,7 +57,7 @@ func (m Model) messageLines() []string {
 	if m.input != nil {
 		return m.inputBlock(m.input)
 	}
-	return []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(paint(m.msgTone, m.msg))}
+	return []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(m.messageText())}
 }
 
 // enterKey is the text of enter on the selected issue, decided by
