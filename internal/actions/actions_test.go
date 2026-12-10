@@ -502,6 +502,49 @@ func TestRequestFixAfterCleanupWaitsForASlotThenStartsFresh(t *testing.T) {
 	}
 }
 
+func TestRequestFixOnAQueuedIssueIsRefusedAndNothingChanges(t *testing.T) {
+	e := newEnv(t)
+	e.output(question)
+	a := e.actions(1)
+	if _, err := a.Start(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(1, state.KindNeedsInput)
+	wt1 := workspace.WorktreePath(e.data, a.Queue.Repo, 1)
+	rec, err := session.NewRunning(os.Getpid(), "sess-1", session.OutputPath(wt1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(wt1, rec); err != nil { // takes the only slot
+		t.Fatal(err)
+	}
+	wt2 := workspace.WorktreePath(e.data, a.Queue.Repo, 2)
+	asked := mustAnswer(t, 1, "yes")
+	queued := session.QueuedRun{At: time.Now(), Prompt: "yes", SystemPrompt: "SYSTEM", Mode: session.ModeAnswer, Answer: asked}
+	qrec, err := session.NewQueued("sess-2", session.OutputPath(wt2), queued)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(wt2, qrec); err != nil {
+		t.Fatal(err)
+	}
+	before := len(e.calls())
+	if err := a.RequestFix(context.Background(), 2, "change it"); !errors.Is(err, launch.ErrAlreadyQueued) {
+		t.Fatalf("RequestFix on a queued issue: err = %v, want ErrAlreadyQueued", err)
+	}
+	got, _, err := session.Load(wt2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _ := got.Queued()
+	if got.State() != session.Queued || run.Prompt != "yes" || got.Answer() != asked {
+		t.Errorf("the queued record changed: %v %+v", got.State(), run)
+	}
+	if n := len(e.calls()); n != before {
+		t.Errorf("claude ran: calls = %q", e.calls())
+	}
+}
+
 func mustAnswer(t *testing.T, seq int, text string) session.AnswerRun {
 	t.Helper()
 	a, err := session.NewAnswerRun(seq, text)
