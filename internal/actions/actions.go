@@ -1,7 +1,7 @@
 // Package actions is the real implementation of what the screen can ask for
 // besides reading: starting a session, answering it, approving, rejecting or revising its plan, asking for a fix, running
 // a failed one again, and opening an issue in the browser. It only turns each
-// request into a launch.Queue or launch.Retry call.
+// request into a launch.Queue call.
 package actions
 
 import (
@@ -110,9 +110,8 @@ func (a Actions) Retry(_ context.Context, number int) error {
 			}
 		}
 	}
-	o := a.options(prompt, mode)
-	o.Worktree, o.Repo, o.Issue, o.Exe = wt, a.Queue.Repo, number, a.Queue.Exe
-	return launch.Retry(o)
+	_, err = a.Queue.Retry(number, a.options(prompt, mode))
+	return err
 }
 
 // Open shows url in the browser. Only web URLs are opened.

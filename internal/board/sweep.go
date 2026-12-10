@@ -54,6 +54,12 @@ func Sweep(ctx context.Context, dataDir string, repo config.Repo, issues []state
 }
 
 func sweepOne(ctx context.Context, dataDir string, repo config.Repo, is state.Issue, worktree string) error {
+	// A start of this issue may be running at the same time (the user pressed
+	// enter): read the record again and remove under the start's locks.
+	return launch.WithLock(worktree, func() error { return sweepLocked(ctx, dataDir, repo, is, worktree) })
+}
+
+func sweepLocked(ctx context.Context, dataDir string, repo config.Repo, is state.Issue, worktree string) error {
 	rec, ok, err := session.Load(worktree)
 	if err != nil {
 		return err

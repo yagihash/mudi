@@ -15,6 +15,7 @@ import (
 	"github.com/yagihash/mudi/internal/done"
 	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/github/githubtest"
+	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
 	"github.com/yagihash/mudi/internal/state"
@@ -300,6 +301,51 @@ func TestSweepKeepsWorktreeWhoseRecordChangedAfterList(t *testing.T) {
 	}
 	if !exists(wt) || !registered(t, clone, wt) {
 		t.Error("worktree was removed")
+	}
+	if _, ok, err := done.Load(data, repo, 1); ok || err != nil {
+		t.Errorf("a Done record was written: %v %v", ok, err)
+	}
+}
+
+// A start of the issue that holds the worktree's locks wins over a sweep that
+// began with an older record: the sweep reads again under the locks.
+func TestSweepWaitsForAStartAndKeepsItsWorktree(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	clone, err := workspace.EnsureClone(ctx, data, repo, bareRemote(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := session.NewWritten("sid", "out", result.Done{Outcome: result.Commented})
+	wt := worktreeWith(t, data, clone, 1, r, err)
+	fake := githubtest.New(t, repo.String())
+	fake.SetIssues(githubtest.Issue{Number: 1, Title: "t", URL: "https://github.com/o/r/issues/1"})
+	cl, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := board.List(ctx, cl, data, repo, "")
+	if err != nil || state.SectionOf(got[0]) != state.Done {
+		t.Fatalf("setup: %v %v", state.SectionOf(got[0]), err)
+	}
+	swept := make(chan error, 1)
+	err = launch.WithLock(wt, func() error {
+		go func() { swept <- board.Sweep(ctx, data, repo, got) }()
+		time.Sleep(200 * time.Millisecond) // the sweep is at the lock
+		q, err := session.NewQueued("sid", "out", session.QueuedRun{At: time.Now(), Prompt: "go", SystemPrompt: "sp"})
+		if err != nil {
+			return err
+		}
+		return session.Save(wt, q)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-swept; err == nil {
+		t.Error("sweep of a session that started meanwhile succeeded")
+	}
+	if !exists(wt) || !registered(t, clone, wt) {
+		t.Error("the worktree of a started session was removed")
 	}
 	if _, ok, err := done.Load(data, repo, 1); ok || err != nil {
 		t.Errorf("a Done record was written: %v %v", ok, err)
