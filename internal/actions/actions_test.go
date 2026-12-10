@@ -281,7 +281,7 @@ func TestRetryOfAFailedAnswerRunsTheSameAnswerAgain(t *testing.T) {
 	}
 }
 
-func TestRetryWhoseAnswerWasNeverRecordedFailsInsteadOfContinuingWithoutIt(t *testing.T) {
+func TestRetryOfAnAnswerThatNeverReachedTheLogSendsItAgain(t *testing.T) {
 	e := newEnv(t)
 	e.output(question)
 	a := e.actions(3)
@@ -295,19 +295,24 @@ func TestRetryWhoseAnswerWasNeverRecordedFailsInsteadOfContinuingWithoutIt(t *te
 		t.Fatal(err)
 	}
 	// A run for answer 1 that failed before answers.jsonl got the answer.
-	failed, err := session.NewFailedForAnswer(prev.SessionID(), prev.OutputFile(), "record answer: disk full", 1)
+	failed, err := session.NewFailedForAnswer(prev.SessionID(), prev.OutputFile(), "record answer: disk full", 1, "- use option B")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := session.Save(wt, failed); err != nil {
 		t.Fatal(err)
 	}
-	before := len(e.calls())
-	if err := a.Retry(context.Background(), 7); err == nil {
-		t.Fatal("Retry continued the session without the user's answer")
+	e.output(done)
+	if err := a.Retry(context.Background(), 7); err != nil {
+		t.Fatal(err)
 	}
-	if n := len(e.calls()); n != before {
-		t.Errorf("claude ran %d more times, want 0", n-before)
+	waitEnded(t, e, 7, state.Commented)
+	c := e.calls()
+	if last := c[len(c)-1]; !strings.Contains(last, "--resume sess-1 -- - use option B") {
+		t.Errorf("last call = %q, want the lost answer sent again", last)
+	}
+	if answers, _ := session.LoadAnswers(wt); len(answers) != 1 || answers[0].Text != "- use option B" {
+		t.Errorf("answers = %v, want the answer recorded once", answers)
 	}
 }
 

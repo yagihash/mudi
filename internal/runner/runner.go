@@ -304,7 +304,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 		if answer.seq == 0 {
 			return session.NewRunning(os.Getpid(), id, outPath)
 		}
-		return session.NewRunningForAnswer(os.Getpid(), id, outPath, answer.seq)
+		return session.NewRunningForAnswer(os.Getpid(), id, outPath, answer.seq, answer.text)
 	}
 	rec, err := running(sessionID)
 	if err != nil {
@@ -317,7 +317,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 		var failed session.Record
 		var err error
 		if answer.seq > 0 {
-			failed, err = session.NewFailedForAnswer(rec.SessionID(), outPath, msg, answer.seq)
+			failed, err = session.NewFailedForAnswer(rec.SessionID(), outPath, msg, answer.seq, answer.text)
 		} else {
 			failed, err = session.NewFailed(rec.SessionID(), outPath, msg)
 		}

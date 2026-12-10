@@ -121,6 +121,10 @@ type Record struct {
 	// that wrote this record was started for; 0 when it was not started for
 	// an answer. Only Running and Failed records have it.
 	answerSeq int
+	// answerText is that answer's words, kept so a retry can send them again
+	// when the run failed before they reached the answers file; set exactly
+	// when answerSeq is.
+	answerText string
 }
 
 // NewQueued is a session that waits for a free slot. A run that resumes needs
@@ -170,14 +174,14 @@ func NewRejected(sessionID, outputFile string) (Record, error) {
 // NewRunningForAnswer is NewRunning for a run started for answer number seq
 // (1 or more) of the answers file, so a retry can tell whether that answer is
 // already recorded.
-func NewRunningForAnswer(pid int, sessionID, outputFile string, seq int) (Record, error) {
-	return checked(Record{state: Running, pid: pid, sessionID: sessionID, outputFile: outputFile, answerSeq: seq})
+func NewRunningForAnswer(pid int, sessionID, outputFile string, seq int, text string) (Record, error) {
+	return checked(Record{state: Running, pid: pid, sessionID: sessionID, outputFile: outputFile, answerSeq: seq, answerText: text})
 }
 
 // NewFailedForAnswer is NewFailed for a run started for answer number seq.
 // Only Running and Failed records say which answer they are for.
-func NewFailedForAnswer(sessionID, outputFile, msg string, seq int) (Record, error) {
-	return checked(Record{state: Failed, sessionID: sessionID, outputFile: outputFile, err: msg, endedAt: time.Now().UTC(), answerSeq: seq})
+func NewFailedForAnswer(sessionID, outputFile, msg string, seq int, text string) (Record, error) {
+	return checked(Record{state: Failed, sessionID: sessionID, outputFile: outputFile, err: msg, endedAt: time.Now().UTC(), answerSeq: seq, answerText: text})
 }
 
 func checked(r Record) (Record, error) {
@@ -223,6 +227,9 @@ func (r Record) EndedAt() time.Time { return r.endedAt }
 // started for; 0 when it was not started for an answer.
 func (r Record) AnswerSeq() int { return r.answerSeq }
 
+// AnswerText is the words of that answer.
+func (r Record) AnswerText() string { return r.answerText }
+
 // Dir is the directory holding the records of a worktree.
 func Dir(worktree string) string { return filepath.Join(worktree, ".mudi") }
 
@@ -241,6 +248,7 @@ type stored struct {
 	Error      string          `json:"error,omitempty"`
 	EndedAt    *time.Time      `json:"ended_at,omitempty"`
 	AnswerSeq  int             `json:"answer_seq,omitempty"`
+	AnswerText string          `json:"answer_text,omitempty"`
 	Queued     *storedQueued   `json:"queued,omitempty"`
 }
 
@@ -292,6 +300,9 @@ func (r Record) validate() error {
 	if r.answerSeq < 0 || (r.answerSeq > 0 && r.state != Running && r.state != Failed) {
 		return errors.New("session: only a running or failed record says which answer it is for")
 	}
+	if (r.answerSeq > 0) != (r.answerText != "") {
+		return errors.New("session: a record has the words of its answer exactly when it has an answer number")
+	}
 	if r.outputFile == "" {
 		return errors.New("session: record has no output file")
 	}
@@ -304,7 +315,7 @@ func Save(worktree string, r Record) error {
 	if err := r.validate(); err != nil {
 		return err
 	}
-	s := stored{State: r.state, PID: r.pid, SessionID: r.sessionID, OutputFile: r.outputFile, Error: r.err, AnswerSeq: r.answerSeq}
+	s := stored{State: r.state, PID: r.pid, SessionID: r.sessionID, OutputFile: r.outputFile, Error: r.err, AnswerSeq: r.answerSeq, AnswerText: r.answerText}
 	if !r.endedAt.IsZero() {
 		at := r.endedAt.UTC()
 		s.EndedAt = &at
@@ -358,7 +369,7 @@ func Load(worktree string) (r Record, ok bool, err error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return Record{}, false, fmt.Errorf("session: corrupt record %s: %w", Path(worktree), err)
 	}
-	r = Record{state: s.State, pid: s.PID, sessionID: s.SessionID, outputFile: s.OutputFile, err: s.Error, answerSeq: s.AnswerSeq}
+	r = Record{state: s.State, pid: s.PID, sessionID: s.SessionID, outputFile: s.OutputFile, err: s.Error, answerSeq: s.AnswerSeq, answerText: s.AnswerText}
 	if s.EndedAt != nil {
 		r.endedAt = s.EndedAt.UTC()
 	}
