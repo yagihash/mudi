@@ -273,3 +273,41 @@ func TestPlanApproveAndRejectFailuresGoBackToTheListWithoutAnInput(t *testing.T)
 		}
 	}
 }
+
+func TestPlanPasteKeepsLineBreaksLikeTheList(t *testing.T) {
+	f := &fakeActions{}
+	m := planModel(t, "the plan", f)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: 14})
+	m, _ = press(next.(Model), "enter")
+	next, _ = m.Update(tea.PasteMsg{Content: "first\r\nsecond\n\tthird"})
+	m = next.(Model)
+	lines := strings.Split(strip(m.render()), "\n")
+	n := len(lines)
+	if !strings.HasPrefix(lines[n-4], "Request changes to the plan for #47: first") ||
+		strings.TrimSpace(lines[n-3]) != "second" || strings.TrimSpace(lines[n-2]) != "third" {
+		t.Errorf("input lines = %q", lines[n-4:n-1])
+	}
+	m, cmd := special(m, tea.KeyEnter)
+	if m.plan != nil {
+		t.Error("the plan screen stayed after the revision started")
+	}
+	settle(t, m, cmd)
+	if want := `RevisePlan(47,"first\nsecond\n\tthird")`; strings.Join(f.calls, ",") != want {
+		t.Errorf("calls = %q, want %s", f.calls, want)
+	}
+}
+
+func TestPlanRevisionThatDoesNotStartKeepsTheScreenAndText(t *testing.T) {
+	f := &fakeActions{}
+	m := planModel(t, "the plan", f)
+	m, _ = press(m, "enter")
+	m = typeText(m, "split it")
+	m.busy = true
+	m, cmd := special(m, tea.KeyEnter)
+	if cmd != nil || m.plan == nil || m.plan.input == nil || string(m.plan.input.text) != "split it" {
+		t.Errorf("cmd=%v plan=%+v", cmd != nil, m.plan)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("calls = %q", f.calls)
+	}
+}

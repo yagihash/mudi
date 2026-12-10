@@ -23,13 +23,6 @@ type planView struct {
 	input  *input
 }
 
-// typed returns the view with s typed into its open input.
-func (p *planView) typed(s string) *planView {
-	next := *p
-	next.input = p.input.pasted(s)
-	return &next
-}
-
 // planIssue is the issue the plan screen is about, when it still stopped
 // with a plan.
 func (m Model) planIssue() (state.Issue, string, bool) {
@@ -209,17 +202,12 @@ func (m Model) updatePlanInput(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		view := *p
-		acts, n := m.opts.Actions, p.number
-		next, cmd := m.act("sending…", func() actedMsg {
+		return m.planOperation(func(acts Actions, n int) actedMsg {
 			if err := acts.RevisePlan(context.Background(), n, text); err != nil {
 				return actedMsg{err: err, reopenPlan: &view, failed: fmt.Sprintf("Could not send the revision request for #%d: ", n)}
 			}
 			return actedMsg{text: fmt.Sprintf("Sent the revision request for #%d.", n)}
-		})
-		if cmd != nil {
-			next.plan = nil
-		}
-		return next, cmd
+		}, "sending…")
 	default:
 		next := *p
 		next.input = in

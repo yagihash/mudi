@@ -203,7 +203,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.input != nil {
 			m.input = m.input.pasted(msg.Content)
 		} else if m.plan != nil && m.plan.input != nil {
-			m.plan = m.plan.typed(msg.Content)
+			next := *m.plan
+			next.input = m.plan.input.pasted(msg.Content)
+			m.plan = &next
 		}
 	case tea.KeyPressMsg:
 		if m.plan != nil {
