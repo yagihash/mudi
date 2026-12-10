@@ -3,17 +3,8 @@ package prompt
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
-
-func TestSystemNamesEveryStatus(t *testing.T) {
-	for _, status := range []string{"question", "sub_issues", "done"} {
-		if !strings.Contains(Default(), `"status": "`+status+`"`) && !strings.Contains(Default(), "status: "+status) {
-			t.Errorf("system prompt does not describe status %q", status)
-		}
-	}
-}
 
 func configIn(t *testing.T, promptFile *string) string {
 	t.Helper()

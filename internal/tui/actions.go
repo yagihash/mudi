@@ -6,12 +6,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/yagihash/mudi/internal/textsafe"
-
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 // Actions is what the screen can ask for besides reading. The model never

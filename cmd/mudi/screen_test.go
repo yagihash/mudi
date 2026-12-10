@@ -66,20 +66,21 @@ func fakeDeps(t *testing.T, config string) (screenDeps, *githubtest.Server) {
 
 func TestScreenStartErrorsGoToStderrWithoutOpeningTheScreen(t *testing.T) {
 	cases := map[string]struct {
-		config string
-		client error
-		want   string
+		config     string
+		promptFile *string // written next to the config when set
+		client     error
+		want       string
 	}{
 		"bad config":          {config: "max_sessions = 0\n", want: "max_sessions"},
 		"no repo":             {config: "", want: "no target repository"},
-		"empty system prompt": {config: "repo = \"o/r\"\n", want: "system-prompt.md is empty"},
+		"empty system prompt": {config: "repo = \"o/r\"\n", promptFile: new(string), want: "system-prompt.md is empty"},
 		"no gh login":         {config: "repo = \"o/r\"\n", client: errors.New("authentication token not found\x1b[31m"), want: "authentication token not found"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			d, _ := fakeDeps(t, c.config)
-			if name == "empty system prompt" {
-				if err := os.WriteFile(filepath.Join(filepath.Dir(d.ConfigPath), "system-prompt.md"), nil, 0o644); err != nil {
+			if c.promptFile != nil {
+				if err := os.WriteFile(filepath.Join(filepath.Dir(d.ConfigPath), "system-prompt.md"), []byte(*c.promptFile), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}

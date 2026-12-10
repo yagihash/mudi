@@ -23,11 +23,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/yagihash/mudi/internal/textsafe"
-
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 // ErrAlreadyRunning is returned when the worktree's record says a session is

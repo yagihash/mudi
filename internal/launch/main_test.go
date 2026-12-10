@@ -13,10 +13,6 @@ import (
 	"github.com/yagihash/mudi/internal/session"
 )
 
-// testRoot is the private temp root of this test binary: every worktree a test
-// makes is under it, so every runner a test starts can be found from it.
-var testRoot string
-
 // TestMain puts all temp dirs under one root, and after the tests checks that
 // no runner (or the fake claude it started) is left running under it. A leftover
 // is stopped and fails the run.
@@ -30,7 +26,6 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	testRoot = root
 	os.Setenv("TMPDIR", root)
 	code := m.Run()
 	if left := append(reapRunners(root), leaked...); len(left) > 0 {
@@ -105,6 +100,12 @@ func reapRunners(root string) []int {
 	return groups
 }
 
+// testTempRoot is the directory that holds all of t's temp dirs.
+func testTempRoot(t *testing.T) string {
+	t.Helper()
+	return filepath.Dir(t.TempDir())
+}
+
 // stopRunners registers the cleanup that stops the runners a test started, even
 // when it fails or ends early. A runner still alive a moment after the test
 // body ended is a leak: it is stopped, and TestMain fails the run.
@@ -113,13 +114,14 @@ func stopRunners(t *testing.T) {
 	// The test's temp dir is removed by one cleanup, registered by the first
 	// t.TempDir call. Make that call now so this cleanup, registered after it,
 	// runs first: the records that name the runners are still there.
-	t.TempDir()
+	// Look only under this test's own temp dirs, never at another test's.
+	own := testTempRoot(t)
 	t.Cleanup(func() {
 		end := time.Now().Add(2 * time.Second)
-		for len(runnerGroups(testRoot)) > 0 && time.Now().Before(end) {
+		for len(runnerGroups(own)) > 0 && time.Now().Before(end) {
 			time.Sleep(10 * time.Millisecond)
 		}
-		if g := reapRunners(testRoot); len(g) > 0 {
+		if g := reapRunners(own); len(g) > 0 {
 			leakMu.Lock()
 			leaked = append(leaked, g...)
 			leakMu.Unlock()

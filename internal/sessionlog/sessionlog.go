@@ -14,9 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/yagihash/mudi/internal/textsafe"
-
 	"github.com/yagihash/mudi/internal/result"
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 // Kind says what a log line is about. There are exactly the kinds below.

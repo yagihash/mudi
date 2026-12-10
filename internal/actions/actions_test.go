@@ -202,7 +202,7 @@ func TestAnswerAndRequestFixResumeTheSessionWithTheUsersWords(t *testing.T) {
 	if err := a.RequestFix(context.Background(), 7, "also rename x"); err != nil {
 		t.Fatal(err)
 	}
-	waitCalls(t, e, 3)
+	waitCalls(t, e, 7, 3)
 	if c := e.calls(); !strings.Contains(c[2], "--resume sess-1 -- also rename x") {
 		t.Errorf("calls = %q", c)
 	}
@@ -228,7 +228,9 @@ func TestAnswerReachesClaudeWithItsLineBreaksAsTheArgumentAfterDashDash(t *testi
 	}
 }
 
-func waitCalls(t *testing.T, e *env, n int) {
+// waitCalls waits until claude was started n times and issue's session
+// has ended (its runner recorded the end).
+func waitCalls(t *testing.T, e *env, issue, n int) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for len(e.calls()) < n || e.calls()[0] == "" {
@@ -237,8 +239,7 @@ func waitCalls(t *testing.T, e *env, n int) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	// let the runner record its end
-	time.Sleep(200 * time.Millisecond)
+	e.waitKind(issue, state.KindEnded)
 }
 
 func TestAnswerWithoutASessionFails(t *testing.T) {
@@ -447,7 +448,7 @@ func TestRequestFixAfterCleanupStartsANewSessionWithTheInstructionAndTheWords(t 
 	if err := a.RequestFix(context.Background(), 7, "also rename x"); err != nil {
 		t.Fatal(err)
 	}
-	waitCalls(t, e, 2)
+	waitCalls(t, e, 7, 2)
 	want := "Handle issue https://github.com/o/r/issues/7.  " + launch.FixHeading + " also rename x"
 	c := e.calls()
 	if strings.Contains(c[0], "--resume") || !strings.HasSuffix(strings.TrimSpace(c[0]), "-- "+want) {
@@ -495,7 +496,7 @@ func TestRequestFixAfterCleanupWaitsForASlotThenStartsFresh(t *testing.T) {
 	if _, err := a.Queue.Fill(); err != nil {
 		t.Fatal(err)
 	}
-	waitCalls(t, e, 2)
+	waitCalls(t, e, 2, 2)
 	c := e.calls()
 	if strings.Contains(c[1], "--resume") || !strings.Contains(c[1], launch.FixHeading+" change it") {
 		t.Errorf("calls = %q", c)

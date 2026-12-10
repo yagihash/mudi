@@ -4,12 +4,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/yagihash/mudi/internal/textsafe"
-
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 const (

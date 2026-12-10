@@ -13,6 +13,7 @@ import (
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
 	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/testgate"
 	"github.com/yagihash/mudi/internal/workspace"
 )
 
@@ -36,7 +37,7 @@ func newQueueEnv(t *testing.T, line string) *queueEnv {
 	dir := t.TempDir()
 	script := "#!/bin/sh\n" +
 		"{ printf 'arg %s\\n' \"$@\"; printf 'call %s\\n' \"$(basename \"$PWD\")\"; } >> '" + filepath.Join(dir, "calls") + "'\n" +
-		"i=0; while [ ! -e '" + dir + "/gate-'\"$(basename \"$PWD\")\" ] && [ $i -lt 1500 ]; do sleep 0.02; i=$((i+1)); done\n" +
+		testgate.WaitInDir(dir+"/gate-") +
 		"printf '%s\\n' '" + line + "'\n"
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -49,7 +50,7 @@ func newQueueEnv(t *testing.T, line string) *queueEnv {
 	t.Cleanup(func() {
 		gates, _ := filepath.Glob(filepath.Join(data, "worktrees", "o", "r", "issue-*"))
 		for _, g := range gates {
-			os.WriteFile(filepath.Join(dir, "gate-"+filepath.Base(g)), nil, 0o644)
+			testgate.Release(t, filepath.Join(dir, "gate-"+filepath.Base(g)))
 		}
 	})
 	return &queueEnv{t: t, data: data, dir: dir, clock: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)}

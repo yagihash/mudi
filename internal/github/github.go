@@ -10,12 +10,11 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/yagihash/mudi/internal/textsafe"
-
 	"github.com/cli/go-gh/v2/pkg/api"
 
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 // The list is read in one query and is not paged, so each level is capped.
@@ -291,7 +290,7 @@ func checkURL(u string) error {
 		return fmt.Errorf("url %q is not under https://github.com/", textsafe.Line(u))
 	}
 	if strings.ContainsFunc(u, textsafe.IsUnsafe) {
-		return fmt.Errorf("url %q has control characters", textsafe.Line(u))
+		return fmt.Errorf("url %q has control or direction-changing characters", textsafe.Line(u))
 	}
 	return nil
 }

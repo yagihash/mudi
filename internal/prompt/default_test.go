@@ -10,9 +10,9 @@ import (
 func TestDefaultCoversEveryBehavior(t *testing.T) {
 	cases := map[string]string{
 		"needs_human outcome":         "needs_human",
-		"unclear outcome":             "unclear",
+		"unclear outcome":             "`unclear`:",
 		"unclear label":               "unclear_description",
-		"sub-issue proposal":          "status: sub_issues",
+		"sub_issues status":           `"status": "sub_issues"`,
 		"question status":             `"status": "question"`,
 		"done status":                 `"status": "done"`,
 		"plan flag":                   `"plan": true`,

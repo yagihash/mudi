@@ -122,8 +122,14 @@ func TestSectionOrderAndCounts(t *testing.T) {
 }
 
 func TestPlanActions(t *testing.T) {
-	plan, _ := NeedsPlanApproval("p")
-	ni, _ := NeedsInput("q?")
+	plan, err := NeedsPlanApproval("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ni, err := NeedsInput("q?")
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := map[string]struct {
 		s    Session
 		want bool

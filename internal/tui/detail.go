@@ -6,13 +6,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yagihash/mudi/internal/textsafe"
-
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/yagihash/mudi/internal/sessionlog"
 	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 // Tab is a tab of the right side.

@@ -6,13 +6,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yagihash/mudi/internal/textsafe"
-
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/sessionlog"
 	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 // Lister reads the issues to show. The real one wraps board.List; the model
@@ -331,16 +330,14 @@ func (m Model) render() string {
 		return m.renderPlan()
 	}
 	leftW, rightW := m.split()
-	lines, cursorLine, headerLine := m.bodyLines(leftW)
+	lines, cursorLine := m.bodyLines(leftW)
 	h, limited := m.bodyHeight()
 	if limited {
 		if len(lines) > h {
-			// keep the cursor in view, with the window at the top when it fits; the
-			// header of the cursor's section stays with its first row when it can
+			// keep the cursor in view, with the window at the top when it fits (the
+			// header of the cursor's section is the line above its first row, so it
+			// stays with it whenever the window has two lines)
 			start := min(max(cursorLine-h+1, 0), len(lines)-h)
-			if headerLine == cursorLine-1 && h >= 2 {
-				start = min(start, headerLine)
-			}
 			lines = lines[start : start+h]
 		}
 		for len(lines) < h {
@@ -380,24 +377,21 @@ func (m Model) bodyHeight() (h int, limited bool) {
 }
 
 // bodyLines is a header line per section that has issues, then its rows. It
-// also says which line holds the cursor and which holds the header of its
-// section.
-func (m Model) bodyLines(width int) (lines []string, cursorLine, headerLine int) {
+// also says which line holds the cursor.
+func (m Model) bodyLines(width int) (lines []string, cursorLine int) {
 	layout := NewLayout(m.issues, width)
 	var current state.Section
-	header := 0
 	for i, is := range m.issues {
 		if sec := state.SectionOf(is); sec != current {
 			current = sec
-			header = len(lines)
 			lines = append(lines, m.sectionHeader(sec))
 		}
 		if i == m.cursor {
-			cursorLine, headerLine = len(lines), header
+			cursorLine = len(lines)
 		}
 		lines = append(lines, layout.Row(is, i == m.cursor))
 	}
-	return lines, cursorLine, headerLine
+	return lines, cursorLine
 }
 
 func (m Model) sectionHeader(sec state.Section) string {

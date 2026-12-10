@@ -25,6 +25,7 @@ import (
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
 	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/testgate"
 	"github.com/yagihash/mudi/internal/tui"
 	"github.com/yagihash/mudi/internal/workspace"
 )
@@ -81,7 +82,7 @@ func newWorld(t *testing.T) *world {
 	}
 	dir := t.TempDir()
 	script := "#!/bin/sh\necho \"$(basename \"$PWD\")\" >> '" + dir + "/calls'\n" +
-		"i=0; while [ ! -e '" + dir + "/gate-'\"$(basename \"$PWD\")\" ] && [ $i -lt 1500 ]; do sleep 0.02; i=$((i+1)); done\n" +
+		testgate.WaitInDir(dir+"/gate-") +
 		"cat '" + dir + "/out'\n"
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -101,9 +102,28 @@ func newWorld(t *testing.T) *world {
 		for n := 1; n <= 9; n++ {
 			w.release(n)
 		}
-		time.Sleep(300 * time.Millisecond)
+		w.waitNoneBusy()
 	})
 	return w
+}
+
+// waitNoneBusy waits until no session of the world is being worked on: every
+// claude has printed its result and its runner has recorded the end.
+func (w *world) waitNoneBusy() {
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		busy := false
+		wts, _ := workspace.IssueWorktrees(w.data, repo)
+		for _, wt := range wts {
+			if rec, ok, _ := session.Load(wt.Path); ok && rec.Busy() {
+				busy = true
+			}
+		}
+		if !busy || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func (w *world) output(line string) {
@@ -113,7 +133,7 @@ func (w *world) output(line string) {
 }
 
 func (w *world) release(n int) {
-	_ = os.WriteFile(filepath.Join(w.dir, "gate-issue-"+itoa(n)), nil, 0o644)
+	testgate.Release(w.t, filepath.Join(w.dir, "gate-issue-"+itoa(n)))
 }
 
 func itoa(n int) string { return string(rune('0' + n)) }

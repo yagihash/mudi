@@ -4,11 +4,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/yagihash/mudi/internal/textsafe"
-
 	"charm.land/lipgloss/v2"
 
 	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 // topLine has mudi, the repository and the query on the left, and on the

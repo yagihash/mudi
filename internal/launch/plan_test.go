@@ -126,7 +126,6 @@ func TestRejectEndsWithoutClaudeAndTwiceIsTheSame(t *testing.T) {
 			t.Errorf("record = %+v", rec)
 		}
 	}
-	time.Sleep(100 * time.Millisecond)
 	if c := e.calls(); len(c) != 0 {
 		t.Errorf("claude was run: %v", c)
 	}

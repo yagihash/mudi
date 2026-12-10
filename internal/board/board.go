@@ -8,11 +8,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/yagihash/mudi/internal/textsafe"
-
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 // Lister reads the issues of a repository. *github.Client is one.

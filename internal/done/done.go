@@ -13,10 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yagihash/mudi/internal/textsafe"
-
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/state"
+	"github.com/yagihash/mudi/internal/textsafe"
 	"github.com/yagihash/mudi/internal/workspace"
 )
 
