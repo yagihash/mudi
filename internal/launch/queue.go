@@ -16,6 +16,10 @@ import (
 // instance is opened at a time, so the limit is only exact for one process.
 var mu sync.Mutex
 
+// ErrAtLimit is returned by Queue.Retry when the session can not wait in the
+// queue without losing what its retry needs and Max sessions already run.
+var ErrAtLimit = errors.New("launch: the limit of sessions running at once is reached; try again when one ends")
+
 // Queue starts the sessions of the issues of one management repository,
 // keeping at most Max `claude -p` sessions running at once; the rest wait
 // as queued records and are started oldest first when a slot frees up.
@@ -57,8 +61,31 @@ func (q Queue) Retry(n int, o Options) (queued bool, err error) {
 	mu.Lock()
 	defer mu.Unlock()
 	o.Worktree = workspace.WorktreePath(q.DataDir, q.Repo, n)
+	o.Repo, o.Issue, o.Exe = q.Repo, n, q.Exe
 	if o, err = retryMode(o); err != nil {
 		return false, err
+	}
+	// Queueing replaces the record with a queued one that keeps only the
+	// session id, so a record whose retry needs more than that is not queued.
+	if prev, ok, err := session.Load(o.Worktree); err != nil {
+		return false, err
+	} else if ok && !live(prev) && prev.State() != session.Queued {
+		if prev.State() == session.Finished {
+			// A result that was not written: the runner writes it again
+			// without running claude, so it takes no slot for long.
+			return false, Start(o)
+		}
+		if prev.AnswerSeq() > 0 {
+			// The run of an answer needs the answer's number and words.
+			running, err := q.running()
+			if err != nil {
+				return false, err
+			}
+			if running >= q.Max {
+				return false, ErrAtLimit
+			}
+			return false, Start(o)
+		}
 	}
 	return q.begin(n, o)
 }

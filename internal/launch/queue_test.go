@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
 	"github.com/yagihash/mudi/internal/state"
@@ -271,5 +273,48 @@ func TestRetryKeepsToTheLimit(t *testing.T) {
 	}
 	if c := e.waitCalls(2); len(c) != 2 {
 		t.Errorf("claude started %v, want 2 times", c)
+	}
+}
+
+func TestRetryAtTheLimitKeepsWhatTheRetryNeeds(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(1)
+	e.begin(q, 1, "go", false)
+	o := Options{Options: runner.Options{Prompt: "again", SystemPrompt: "sp"}}
+
+	// An answer run that failed is not queued (the queued record would lose
+	// the answer's number), and the limit still holds.
+	fa, err := session.NewFailedForAnswer("sid", session.OutputPath(e.wt(2)), "boom", 1, "yes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(e.wt(2), 0o755)
+	if err := session.Save(e.wt(2), fa); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Retry(2, o); !errors.Is(err, ErrAtLimit) {
+		t.Fatalf("Retry of a failed answer at the limit: err = %v, want ErrAtLimit", err)
+	}
+	if got, _, _ := session.Load(e.wt(2)); got.State() != session.Failed || got.AnswerSeq() != 1 {
+		t.Errorf("record changed: %v seq %d", got.State(), got.AnswerSeq())
+	}
+
+	// A result that was not written is written again, without claude.
+	wf, err := session.NewWriteFailed("sid", session.OutputPath(e.wt(3)), result.Done{Outcome: result.Commented}, "github down")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(e.wt(3), 0o755)
+	if err := session.Save(e.wt(3), wf); err != nil {
+		t.Fatal(err)
+	}
+	if queued, err := q.Retry(3, o); err != nil || queued {
+		t.Fatalf("Retry of an unwritten result = %v, %v; want started", queued, err)
+	}
+	if got, _, _ := session.Load(e.wt(3)); got.State() == session.Queued {
+		t.Error("the unwritten result was queued")
+	}
+	if c := e.calls(); len(c) > 1 {
+		t.Errorf("claude was started for the unwritten result: %v", c)
 	}
 }
