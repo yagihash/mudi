@@ -76,7 +76,8 @@ func Args(o Options, prompt string, resume bool, sessionID string) []string {
 	if resume {
 		args = append(args, "--resume", sessionID)
 	}
-	return append(args, prompt)
+	// "--" keeps a prompt that starts with "-" from being read as an option.
+	return append(args, "--", prompt)
 }
 
 // Run runs a session and returns the record it left. A claude that fails is

@@ -101,10 +101,16 @@ func (a Actions) Retry(_ context.Context, number int) error {
 		if err != nil {
 			return err
 		}
+		found := false
 		for _, an := range answers {
 			if an.Seq == rec.AnswerSeq() {
-				prompt, mode = an.Text, session.ModeAnswer
+				prompt, mode, found = an.Text, session.ModeAnswer, true
 			}
+		}
+		if !found {
+			// The answer never reached the log; starting again from the first
+			// instruction would continue the session without it.
+			return fmt.Errorf("the answer this session failed on was not recorded; answer again")
 		}
 	}
 	o := a.options(prompt, mode)

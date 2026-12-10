@@ -190,7 +190,7 @@ func TestAnswerAndRequestFixResumeTheSessionWithTheUsersWords(t *testing.T) {
 	}
 	e.waitKind(7, state.KindEnded)
 	c := e.calls()
-	if len(c) != 2 || !strings.Contains(c[1], "--resume sess-1 use option B") {
+	if len(c) != 2 || !strings.Contains(c[1], "--resume sess-1 -- use option B") {
 		t.Fatalf("calls = %q", c)
 	}
 	wt := workspace.WorktreePath(e.data, a.Queue.Repo, 7)
@@ -202,7 +202,7 @@ func TestAnswerAndRequestFixResumeTheSessionWithTheUsersWords(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitCalls(t, e, 3)
-	if c := e.calls(); !strings.Contains(c[2], "--resume sess-1 also rename x") {
+	if c := e.calls(); !strings.Contains(c[2], "--resume sess-1 -- also rename x") {
 		t.Errorf("calls = %q", c)
 	}
 }
@@ -272,12 +272,42 @@ func TestRetryOfAFailedAnswerRunsTheSameAnswerAgain(t *testing.T) {
 	}
 	waitEnded(t, e, 7, state.Commented)
 	c := e.calls()
-	if len(c) != 3 || !strings.Contains(c[2], "--resume sess-1 use option B") {
+	if len(c) != 3 || !strings.Contains(c[2], "--resume sess-1 -- use option B") {
 		t.Errorf("calls = %q", c)
 	}
 	wt := workspace.WorktreePath(e.data, a.Queue.Repo, 7)
 	if answers, _ := session.LoadAnswers(wt); len(answers) != 1 {
 		t.Errorf("the retried answer is recorded %d times, want once", len(answers))
+	}
+}
+
+func TestRetryWhoseAnswerWasNeverRecordedFailsInsteadOfContinuingWithoutIt(t *testing.T) {
+	e := newEnv(t)
+	e.output(question)
+	a := e.actions(3)
+	if _, err := a.Start(context.Background(), 7); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(7, state.KindNeedsInput)
+	wt := workspace.WorktreePath(e.data, a.Queue.Repo, 7)
+	prev, _, err := session.Load(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A run for answer 1 that failed before answers.jsonl got the answer.
+	failed, err := session.NewFailedForAnswer(prev.SessionID(), prev.OutputFile(), "record answer: disk full", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(wt, failed); err != nil {
+		t.Fatal(err)
+	}
+	before := len(e.calls())
+	if err := a.Retry(context.Background(), 7); err == nil {
+		t.Fatal("Retry continued the session without the user's answer")
+	}
+	if n := len(e.calls()); n != before {
+		t.Errorf("claude ran %d more times, want 0", n-before)
 	}
 }
 
@@ -366,10 +396,10 @@ func TestRevisePlanAndApproveResumeTheSession(t *testing.T) {
 			approve = c
 		}
 	}
-	if !strings.Contains(revise, "--resume sess-1 The plan is not approved yet; revise it") {
+	if !strings.Contains(revise, "--resume sess-1 -- The plan is not approved yet; revise it") {
 		t.Errorf("revise call = %q", revise)
 	}
-	if !strings.Contains(approve, "--resume sess-1 "+launch.ApprovalPrompt) {
+	if !strings.Contains(approve, "--resume sess-1 -- "+launch.ApprovalPrompt) {
 		t.Errorf("approve call = %q", approve)
 	}
 	if err := a.Approve(context.Background(), 9); err == nil {
