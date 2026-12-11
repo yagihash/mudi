@@ -398,8 +398,9 @@ func TestParseInlineLinearOnUnclosed(t *testing.T) {
 
 // A line that is n times longer must take about n times as long, whatever
 // markers it is full of and whether or not they allocate. A quadratic reader
-// would take 16 times as long for 4 times the units; the bound of 12 leaves
-// room for noise, and the least of several runs is compared.
+// would take 256 times as long for 16 times the units, a linear one 16
+// times; the bound of 64 leaves room for noise (GC, a busy runner), and the
+// least of several runs is compared.
 func TestMarkdownLinearOnUnclosed(t *testing.T) {
 	units := []string{"** a ", "~~ a ", "`` a ", "` a ``", "**a ", "~~a ", "`a ", "`a <!-- ", "<!-- `a "}
 	least := func(f func()) time.Duration {
@@ -426,9 +427,9 @@ func TestMarkdownLinearOnUnclosed(t *testing.T) {
 			})
 		}
 		for name, f := range map[string]func(int) time.Duration{"parseInline": inline, "proseLine": prose} {
-			one, four := f(5000), f(20000)
-			if four > 12*one {
-				t.Errorf("%s %q: %v for 5000 units, %v for 20000", name, unit, one, four)
+			one, big := f(2000), f(32000)
+			if big > 64*one {
+				t.Errorf("%s %q: %v for 2000 units, %v for 32000", name, unit, one, big)
 			}
 		}
 	}
