@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -73,16 +72,10 @@ func parseInline(s string) []run {
 		}
 	}
 	rs := []rune(s)
-	// find looks for a two-rune marker in rs[from:] without copying it.
-	find := func(from int, marker string) int {
-		m := []rune(marker)
-		for j := from; j+len(m) <= len(rs); j++ {
-			if rs[j] == m[0] && rs[j+1] == m[1] {
-				return j
-			}
-		}
-		return -1
-	}
+	// Where the next closing marker or code span run is, found once for the
+	// whole line (and only when the line has the opener), so that a line full
+	// of markers that never close is read in linear time.
+	var nextBold, nextStrike, spanClose []int
 	hasMarker := func(i int, marker string) bool {
 		return i+1 < len(rs) && rs[i] == rune(marker[0]) && rs[i+1] == rune(marker[1])
 	}
@@ -90,30 +83,38 @@ func parseInline(s string) []run {
 		r := rs[i]
 		switch {
 		case hasMarker(i, "**") && i+2 < len(rs) && !unicode.IsSpace(rs[i+2]):
-			if j := find(i+2, "**"); j > i+2 {
+			if nextBold == nil {
+				nextBold = nextPair(rs, '*')
+			}
+			if j := nextBold[i+2]; j > i+2 {
 				flush()
 				out = append(out, run{text: string(rs[i+2 : j]), kind: kindBold})
 				i = j + 2
 				continue
 			}
 		case hasMarker(i, "~~") && i+2 < len(rs) && !unicode.IsSpace(rs[i+2]):
-			if j := find(i+2, "~~"); j > i+2 {
+			if nextStrike == nil {
+				nextStrike = nextPair(rs, '~')
+			}
+			if j := nextStrike[i+2]; j > i+2 {
 				flush()
 				out = append(out, run{text: string(rs[i+2 : j]), kind: kindStrike})
 				i = j + 2
 				continue
 			}
 		case r == '`':
-			rest := string(rs[i:])
-			n := backtickRun(rest)
-			if end := codeSpanEnd(rest, n, n); end >= 0 {
+			if spanClose == nil {
+				spanClose = codeSpanCloses(rs)
+			}
+			n := backtickCount(rs, i)
+			if c := spanClose[i]; c >= 0 {
 				flush()
-				out = append(out, run{text: codeSpanText(rest[n : end-n]), kind: kindCode})
-				i += utf8.RuneCountInString(rest[:end])
+				out = append(out, run{text: codeSpanText(string(rs[i+n : c])), kind: kindCode})
+				i = c + n
 				continue
 			}
 			// No closing run: the backticks are text.
-			buf.WriteString(rest[:n])
+			buf.WriteString(string(rs[i : i+n]))
 			i += n
 			continue
 		case (r == '_' || r == '*') && i+1 < len(rs) && !unicode.IsSpace(rs[i+1]) && rs[i+1] != r &&
@@ -152,6 +153,55 @@ func parseInline(s string) []run {
 	}
 	flush()
 	return out
+}
+
+// nextPair returns, for each index from, the first j >= from where rs[j] and
+// rs[j+1] are both m, or -1 (len(rs)+1 entries).
+func nextPair(rs []rune, m rune) []int {
+	next := make([]int, len(rs)+1)
+	next[len(rs)] = -1
+	for j := len(rs) - 1; j >= 0; j-- {
+		next[j] = next[j+1]
+		if rs[j] == m && j+1 < len(rs) && rs[j+1] == m {
+			next[j] = j
+		}
+	}
+	return next
+}
+
+// backtickCount is the length of the run of backticks that starts at rs[i].
+func backtickCount(rs []rune, i int) int {
+	n := 0
+	for i+n < len(rs) && rs[i+n] == '`' {
+		n++
+	}
+	return n
+}
+
+// codeSpanCloses returns, for each index i of a backtick, the start of the
+// first run of exactly as many backticks as the run at i has, after that run,
+// or -1: the same decision as codeSpanEnd, made for every i in one pass.
+func codeSpanCloses(rs []rune) []int {
+	closes := make([]int, len(rs))
+	last := map[int]int{} // run length -> start of the nearest maximal run after
+	count := 0            // length of the backtick run that starts at i
+	for i := len(rs) - 1; i >= 0; i-- {
+		if rs[i] != '`' {
+			count = 0
+			closes[i] = -1
+			continue
+		}
+		count++
+		if c, ok := last[count]; ok {
+			closes[i] = c
+		} else {
+			closes[i] = -1
+		}
+		if i == 0 || rs[i-1] != '`' {
+			last[count] = i
+		}
+	}
+	return closes
 }
 
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }

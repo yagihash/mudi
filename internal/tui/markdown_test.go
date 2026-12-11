@@ -354,3 +354,43 @@ func TestRenderMarkdownUnclosedBoldLongLine(t *testing.T) {
 		t.Fatal("no lines")
 	}
 }
+
+func TestParseInlineMixedClosing(t *testing.T) {
+	tests := []struct {
+		name, in string
+		w        int
+		want     string
+	}{
+		{"bold after unclosed", "** a **b** c", 30, "** a b c"},
+		{"unclosed then closed strike", "~~ x ~~y~~ z", 30, "~~ x y z"},
+		{"closed bold then unclosed", "**a** **b", 30, "a **b"},
+		{"tick runs of different size", "`a`` b ``c`` d` e", 30, "a`` b ``c`` d e"},
+		{"unclosed double then single", "``a `b` c", 30, "``a b c"},
+		{"mid-run close", "```a`` b``` c", 30, "a`` b c"},
+		{"same count twice", "`a` `b` `c", 30, "a b `c"},
+		{"short run closes over longer runs", "` `` ``` `x`", 30, "`` ```x`"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := strings.Join(plainLines(renderMarkdown(tc.in, tc.w, numbersGray)), "\n")
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A line of markers that never close is read in time linear in its length:
+// doubling it must not much more than double what parseInline allocates.
+func TestParseInlineLinearOnUnclosed(t *testing.T) {
+	for _, unit := range []string{"** a ", "~~ a ", "`` a ", "` a ``", "**a ", "~~a ", "`a "} {
+		allocs := func(n int) float64 {
+			line := strings.Repeat(unit, n)
+			return testing.AllocsPerRun(3, func() { parseInline(line) })
+		}
+		one, two := allocs(5000), allocs(10000)
+		if two > 2.5*one+50 {
+			t.Errorf("%q: allocs %v for 5000 units, %v for 10000", unit, one, two)
+		}
+	}
+}
