@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -395,26 +396,39 @@ func TestParseInlineLinearOnUnclosed(t *testing.T) {
 	}
 }
 
-// A line that is n times longer must take about n times the steps, whatever
-// markers it is full of and whether or not they allocate.
-func TestMarkdownStepsLinearOnUnclosed(t *testing.T) {
+// A line that is n times longer must take about n times as long, whatever
+// markers it is full of and whether or not they allocate. A quadratic reader
+// would take 16 times as long for 4 times the units; the bound of 12 leaves
+// room for noise, and the least of several runs is compared.
+func TestMarkdownLinearOnUnclosed(t *testing.T) {
 	units := []string{"** a ", "~~ a ", "`` a ", "` a ``", "**a ", "~~a ", "`a ", "`a <!-- ", "<!-- `a "}
+	least := func(f func()) time.Duration {
+		best := time.Duration(1<<63 - 1)
+		for k := 0; k < 5; k++ {
+			start := time.Now()
+			f()
+			if d := time.Since(start); d < best {
+				best = d
+			}
+		}
+		return best
+	}
 	for _, unit := range units {
-		inline := func(n int) int {
-			steps := 0
-			parseInlineSteps(strings.Repeat(unit, n), &steps)
-			return steps
+		inline := func(n int) time.Duration {
+			line := strings.Repeat(unit, n)
+			return least(func() { parseInline(line) })
 		}
-		prose := func(n int) int {
-			steps := 0
-			noEnd := false
-			proseLineSteps([]string{strings.Repeat(unit, n)}, 0, &noEnd, &steps)
-			return steps
+		prose := func(n int) time.Duration {
+			lines := []string{strings.Repeat(unit, n)}
+			return least(func() {
+				noEnd := false
+				proseLine(lines, 0, &noEnd)
+			})
 		}
-		for name, f := range map[string]func(int) int{"parseInline": inline, "proseLine": prose} {
-			one, four := f(1000), f(4000)
-			if one == 0 || four > 5*one {
-				t.Errorf("%s %q: %d steps for 1000 units, %d for 4000", name, unit, one, four)
+		for name, f := range map[string]func(int) time.Duration{"parseInline": inline, "proseLine": prose} {
+			one, four := f(5000), f(20000)
+			if four > 12*one {
+				t.Errorf("%s %q: %v for 5000 units, %v for 20000", name, unit, one, four)
 			}
 		}
 	}
