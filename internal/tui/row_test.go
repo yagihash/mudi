@@ -1,18 +1,16 @@
 package tui
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/yagihash/mudi/internal/state"
 )
 
-var ansiRe = regexp.MustCompile("\x1b\\[[0-9;:]*[A-Za-z]")
-
-func strip(s string) string { return ansiRe.ReplaceAllString(s, "") }
+func strip(s string) string { return ansi.Strip(s) }
 
 // colOf is the display column where sub starts in s.
 func colOf(s, sub string) int {
