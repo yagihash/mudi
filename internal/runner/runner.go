@@ -532,9 +532,18 @@ var (
 type claudeEnd int
 
 const (
-	endFailed  claudeEnd = iota // a failure of claude (or no result to go by)
-	endClean                    // claude ended with 0 by itself
-	endStopped                  // mudi stopped claude after its result
+	// endFailed: claude failed. That is: no result line and a non-nil werr; or a
+	// result line and a non-nil werr (not ErrWaitDelay) that is not explained by
+	// mudi having stopped claude (it did not, or the signal or exit code is not
+	// one mudi's stop would cause).
+	endFailed claudeEnd = iota
+	// endClean: nothing to note. That is: a nil werr, with or without a result
+	// line and even if mudi had stopped claude; or a result line, exec.ErrWaitDelay
+	// and mudi had not stopped claude.
+	endClean
+	// endStopped: mudi stopped claude after its result line and it ended because
+	// of that: exec.ErrWaitDelay, or SIGTERM/SIGKILL (or exit code 128+those).
+	endStopped
 )
 
 // judgeEnd is the one place that decides whether claude's end counts as a
