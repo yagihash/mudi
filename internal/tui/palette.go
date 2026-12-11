@@ -114,3 +114,32 @@ func paintOn(t tone, text string, on bool) string {
 	}
 	return s.Render(text)
 }
+
+// The ink of code: what a fenced code block with a known language is colored
+// in. They are pinks of the Markdown ink, and the gray of a comment.
+var (
+	inkKeyword color.Color = lipgloss.Color("206") // a keyword, bold
+	inkString  color.Color = lipgloss.Color("216") // a string
+	inkNumber  color.Color = lipgloss.Color("183") // a number
+	inkComment color.Color = lipgloss.Color("245") // a comment, italic
+	inkFunc    color.Color = lipgloss.Color("225") // the name of a function
+)
+
+// codeInkStyle returns the style of an ink in a code block; no style changes
+// the width of a text.
+func codeInkStyle(k codeInk) lipgloss.Style {
+	s := lipgloss.NewStyle()
+	switch k {
+	case inkKeywordTok:
+		return s.Foreground(inkKeyword).Bold(true)
+	case inkStringTok:
+		return s.Foreground(inkString)
+	case inkNumberTok:
+		return s.Foreground(inkNumber)
+	case inkCommentTok:
+		return s.Foreground(inkComment).Italic(true)
+	case inkFuncTok:
+		return s.Foreground(inkFunc)
+	}
+	return s
+}

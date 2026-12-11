@@ -1,0 +1,119 @@
+package tui
+
+import (
+	"strings"
+
+	"github.com/alecthomas/chroma/v2"
+	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// span is a piece of one line of code and the ink it is shown in.
+type span struct {
+	text string
+	ink  codeInk
+}
+
+// codeInk is the meaning of a color inside a code block. The palette gives
+// each one its color (palette.go); chroma's own styles are not used.
+type codeInk int
+
+const (
+	inkNone codeInk = iota
+	inkKeywordTok
+	inkStringTok
+	inkNumberTok
+	inkCommentTok
+	inkFuncTok
+)
+
+// inkOf maps a chroma token to the ink it is shown in.
+func inkOf(t chroma.TokenType) codeInk {
+	switch {
+	case t.InCategory(chroma.Keyword):
+		return inkKeywordTok
+	case t.InSubCategory(chroma.LiteralString):
+		return inkStringTok
+	case t.InSubCategory(chroma.LiteralNumber):
+		return inkNumberTok
+	case t.InCategory(chroma.Comment):
+		return inkCommentTok
+	case t == chroma.NameFunction || t == chroma.NameFunctionMagic:
+		return inkFuncTok
+	}
+	return inkNone
+}
+
+// highlight splits the lines of a code block into spans, one list for each
+// line. It returns nil when the block is not to be colored: no language, a
+// language chroma does not know, or a text it cannot split. The text of the
+// spans of a line joins to that line, whatever the lexer did.
+func highlight(lang string, lines []string) [][]span {
+	if lang == "" || len(lines) == 0 {
+		return nil
+	}
+	lex := lexers.Get(lang)
+	if lex == nil {
+		return nil
+	}
+	src := strings.Join(lines, "\n")
+	it, err := chroma.Coalesce(lex).Tokenise(&chroma.TokeniseOptions{State: "root", EnsureLF: true}, src)
+	if err != nil {
+		return nil
+	}
+	out := make([][]span, 1, len(lines))
+	for tok := it(); tok != chroma.EOF; tok = it() {
+		ink := inkOf(tok.Type)
+		parts := strings.Split(tok.Value, "\n")
+		for i, p := range parts {
+			if i > 0 {
+				out = append(out, nil)
+			}
+			if p != "" {
+				out[len(out)-1] = append(out[len(out)-1], span{p, ink})
+			}
+		}
+	}
+	// The lexer may add a newline at the end; the lines are the ones given.
+	if len(out) < len(lines) {
+		return nil
+	}
+	out = out[:len(lines)]
+	for i, l := range lines {
+		var b strings.Builder
+		for _, s := range out[i] {
+			b.WriteString(s.text)
+		}
+		if b.String() != l {
+			return nil
+		}
+	}
+	return out
+}
+
+// cutSpans keeps the first w columns of spans (tabs are four spaces). When
+// something is cut it keeps w-1 columns and reports it, so the caller can end
+// the line in "…". The text is cut before it is colored, so no color is left
+// open at the cut.
+func cutSpans(spans []span, w int) (kept []span, cut bool) {
+	total := 0
+	for i := range spans {
+		spans[i].text = strings.ReplaceAll(spans[i].text, "\t", "    ")
+		total += ansi.StringWidth(spans[i].text)
+	}
+	if total <= w {
+		return spans, false
+	}
+	room := max(w-1, 0)
+	for _, s := range spans {
+		if room == 0 {
+			break
+		}
+		t := ansi.Truncate(s.text, room, "")
+		if t != "" {
+			kept = append(kept, span{t, s.ink})
+			room -= ansi.StringWidth(t)
+		}
+	}
+	return kept, w > 0
+}

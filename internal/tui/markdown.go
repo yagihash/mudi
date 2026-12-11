@@ -760,7 +760,8 @@ func quote(margin, text string, w int) []string {
 // codeBox is a fenced code block: a box of the code ground as wide as w, a
 // number for each line, then the code. The language is a tag on a line of its
 // own above the code. A line that does not fit is cut and ends in "…". When w
-// has no room for the numbers, the code starts two columns in.
+// has no room for the numbers, the code starts two columns in. A block with a
+// language that chroma knows is colored (highlight.go); any other is plain.
 func codeBox(lang string, lines []string, w int) []string {
 	numW := len(strconv.Itoa(len(lines)))
 	numbers := w >= numW+3+4
@@ -776,14 +777,31 @@ func codeBox(lang string, lines []string, w int) []string {
 		pad := max(w-1-ansi.StringWidth(label)-2, 0)
 		out = append(out, ansi.Truncate(bg.Render(" ")+tag+bg.Render(strings.Repeat(" ", pad)), w, ""))
 	}
+	colored := highlight(lang, lines)
 	for i, l := range lines {
-		l = ansi.Truncate(strings.ReplaceAll(l, "\t", "    "), inner, "…")
-		pad := strings.Repeat(" ", max(inner-ansi.StringWidth(l), 0))
+		var spans []span
+		if colored != nil {
+			spans = colored[i]
+		} else if l != "" {
+			spans = []span{{l, inkNone}}
+		}
+		spans, cut := cutSpans(spans, inner)
+		width := 0
+		var code strings.Builder
+		for _, s := range spans {
+			code.WriteString(codeInkStyle(s.ink).Background(colorCode).Render(s.text))
+			width += ansi.StringWidth(s.text)
+		}
+		if cut {
+			code.WriteString(bg.Render("…"))
+			width++
+		}
+		pad := strings.Repeat(" ", max(inner-width, 0))
 		gutter := "  "
 		if numbers {
 			gutter = fmt.Sprintf(" %*d  ", numW, i+1)
 		}
-		row := bg.Foreground(colorGray).Render(gutter) + bg.Render(l+pad)
+		row := bg.Foreground(colorGray).Render(gutter) + code.String() + bg.Render(pad)
 		out = append(out, ansi.Truncate(row, w, ""))
 	}
 	if len(out) == 0 {
