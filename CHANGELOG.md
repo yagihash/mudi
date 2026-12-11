@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.3.0](https://github.com/yagihash/mudi/compare/v0.2.0...v0.3.0) - 2026-12-11
+
+### Features
+- feat: answer a needs-input question on a full-screen screen by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/125
+
 ## [v0.2.0](https://github.com/yagihash/mudi/compare/v0.1.2...v0.2.0) - 2026-12-11
 
 ### Features
