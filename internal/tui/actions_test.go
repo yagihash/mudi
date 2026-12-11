@@ -489,7 +489,7 @@ func secondLineAfter(rendered, first string) (string, bool) {
 	lines := strings.Split(rendered, "\n")
 	for i, line := range lines {
 		if strings.HasSuffix(strings.TrimRight(line, " "), first) && i+1 < len(lines) {
-			return strings.Trim(lines[i+1], " │┃|"), true
+			return strings.Trim(lines[i+1], " │"), true
 		}
 	}
 	return "", false
