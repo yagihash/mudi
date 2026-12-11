@@ -109,34 +109,40 @@ func TestSectionOrderAndCounts(t *testing.T) {
 		}
 	}
 	i := Issue{SubIssues: []SubIssue{
-		{Closed: true, ClosedBy: &PR{State: PRMerged}},
-		{ClosedBy: &PR{State: PROpen}},
+		{Closed: true, ClosedBy: &PR{URL: "u1", State: PRMerged}},
+		{ClosedBy: &PR{URL: "u2", State: PROpen}},
 		{},
 	}}
 	if c, n := i.SubCounts(); c != 1 || n != 3 {
 		t.Errorf("SubCounts = %d/%d", c, n)
 	}
-	if m, n := i.PRCounts(); m != 1 || n != 3 {
-		t.Errorf("PRCounts = %d/%d", m, n)
+	if m, n, _ := i.PRProgress(); m != 1 || n != 3 {
+		t.Errorf("PRProgress = %d/%d", m, n)
 	}
 }
 
-func TestPRCounts(t *testing.T) {
-	merged := &PR{State: PRMerged}
-	open := &PR{State: PROpen}
+func TestPRProgress(t *testing.T) {
+	merged := &PR{URL: "m", State: PRMerged}
+	merged2 := &PR{URL: "m2", State: PRMerged}
+	open := &PR{URL: "o", State: PROpen}
 	for _, c := range []struct {
 		name string
 		subs []SubIssue
 		m, n int
+		any  bool
 	}{
-		{"none", nil, 0, 0},
-		{"merged and a sub without a PR", []SubIssue{{Closed: true, ClosedBy: merged}, {}}, 1, 2},
-		{"all merged", []SubIssue{{Closed: true, ClosedBy: merged}, {Closed: true, ClosedBy: merged}}, 2, 2},
-		{"closed sub without a PR is not counted", []SubIssue{{Closed: true, ClosedBy: merged}, {Closed: true}}, 1, 1},
-		{"open PR", []SubIssue{{ClosedBy: open}}, 0, 1},
+		{"none", nil, 0, 0, false},
+		{"only an open sub without a PR", []SubIssue{{}}, 0, 1, false},
+		{"merged and a sub without a PR", []SubIssue{{Closed: true, ClosedBy: merged}, {}}, 1, 2, true},
+		{"all merged", []SubIssue{{Closed: true, ClosedBy: merged}, {Closed: true, ClosedBy: merged2}}, 2, 2, true},
+		{"closed sub without a PR is not counted", []SubIssue{{Closed: true, ClosedBy: merged}, {Closed: true}}, 1, 1, true},
+		{"open PR", []SubIssue{{ClosedBy: open}}, 0, 1, true},
+		{"one merged PR closing two subs", []SubIssue{{Closed: true, ClosedBy: merged}, {Closed: true, ClosedBy: merged}}, 1, 1, true},
+		{"one open PR closing two subs and a sub without a PR", []SubIssue{{ClosedBy: open}, {ClosedBy: open}, {}}, 0, 2, true},
 	} {
-		if m, n := (Issue{SubIssues: c.subs}).PRCounts(); m != c.m || n != c.n {
-			t.Errorf("%s: PRCounts = %d/%d, want %d/%d", c.name, m, n, c.m, c.n)
+		m, n, any := (Issue{SubIssues: c.subs}).PRProgress()
+		if m != c.m || n != c.n || any != c.any {
+			t.Errorf("%s: PRProgress = %d/%d %v, want %d/%d %v", c.name, m, n, any, c.m, c.n, c.any)
 		}
 	}
 }

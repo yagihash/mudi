@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -101,8 +102,9 @@ func TestControlCharactersOfATitleAreDropped(t *testing.T) {
 }
 
 func TestCells(t *testing.T) {
-	merged := &state.PR{State: state.PRMerged}
-	open := &state.PR{State: state.PROpen}
+	merged := &state.PR{URL: "m", State: state.PRMerged}
+	merged2 := &state.PR{URL: "m2", State: state.PRMerged}
+	open := &state.PR{URL: "o", State: state.PROpen}
 	tests := []struct {
 		name string
 		is   state.Issue
@@ -122,10 +124,10 @@ func TestCells(t *testing.T) {
 		{"no outcome", state.Issue{Session: state.Running()}, outcomeCell, cell{empty, toneMuted}},
 		{"pr open", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: open}}}, prCell, cell{"open", toneBusy}},
 		{"pr merged", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: merged}}}, prCell, cell{"1/1 merged", toneGood}},
-		{"pr merged all", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: merged}, {ClosedBy: merged}}}, prCell, cell{"2/2 merged", toneGood}},
+		{"pr merged all", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: merged}, {ClosedBy: merged2}}}, prCell, cell{"2/2 merged", toneGood}},
 		{"pr merged, next sub has no PR", state.Issue{SubIssues: []state.SubIssue{{Closed: true, ClosedBy: merged}, {}}}, prCell, cell{"1/2 merged", toneBusy}},
 		{"pr none, open sub", state.Issue{SubIssues: []state.SubIssue{{}}}, prCell, cell{empty, toneMuted}},
-		{"pr wide", state.Issue{SubIssues: manySubs(12, merged)}, prCell, cell{"12/12 merged", toneGood}},
+		{"pr wide", state.Issue{SubIssues: manySubs(12)}, prCell, cell{"12/12 merged", toneGood}},
 		{"pr partly", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: merged}, {ClosedBy: open}}}, prCell, cell{"1/2 merged", toneBusy}},
 		{"sub partly", state.Issue{SubIssues: []state.SubIssue{{Closed: true}, {}}}, subCell, cell{"1/2", toneBusy}},
 		{"sub all", state.Issue{SubIssues: []state.SubIssue{{Closed: true}}}, subCell, cell{"1/1", toneGood}},
@@ -165,10 +167,10 @@ func TestEmojiWithVariationSelectorDoesNotBreakTheRow(t *testing.T) {
 	}
 }
 
-func manySubs(n int, pr *state.PR) []state.SubIssue {
+func manySubs(n int) []state.SubIssue {
 	subs := make([]state.SubIssue, n)
 	for i := range subs {
-		subs[i] = state.SubIssue{Closed: true, ClosedBy: pr}
+		subs[i] = state.SubIssue{Closed: true, ClosedBy: &state.PR{URL: fmt.Sprint("pr", i), State: state.PRMerged}}
 	}
 	return subs
 }

@@ -312,3 +312,35 @@ func TestTabRuleIsTheWidthAndFollowsTheTab(t *testing.T) {
 		t.Errorf("white part is not after the faint part")
 	}
 }
+
+// A pull request that closes two sub-issues is one pull request: one row on
+// the right and 1/1 in the list.
+func TestOnePRClosingTwoSubIssuesIsCountedOnce(t *testing.T) {
+	repo := config.Repo{Owner: "o", Name: "r"}
+	data := t.TempDir()
+	fake := githubtest.New(t, repo.String())
+	pr := githubtest.PR{URL: "https://github.com/o/y/pull/3", Title: "one change", State: githubtest.PRMerged}
+	fake.SetIssues(githubtest.Issue{Number: 5, URL: "https://github.com/o/r/issues/5", Title: "two subs",
+		SubIssues: []githubtest.SubIssue{
+			{Number: 90, Title: "a", State: githubtest.IssueClosed, ClosedBy: []githubtest.PR{pr}},
+			{Number: 91, Title: "b", State: githubtest.IssueClosed, ClosedBy: []githubtest.PR{pr}},
+		}})
+	cl, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := func(ctx context.Context) ([]state.Issue, error) {
+		return board.List(ctx, cl, data, repo, config.DefaultQuery)
+	}
+	var m tea.Model = tui.New(list, tui.Options{Repo: repo, Query: config.DefaultQuery, MaxSessions: 3})
+	m = settle(m, m.Init())
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
+	screen := ansi.ReplaceAllString(m.View().Content, "")
+	if !strings.Contains(screen, "1/1 merged") || strings.Contains(screen, "2/2 merged") {
+		t.Errorf("the row is not 1/1 merged:\n%s", screen)
+	}
+	if n := strings.Count(right(m), "y#3"); n != 1 {
+		t.Errorf("the pull request is listed %d times:\n%s", n, right(m))
+	}
+	t.Log("\n" + screen)
+}

@@ -118,9 +118,9 @@ func outcomeCell(is state.Issue) cell {
 }
 
 func prCell(is state.Issue) cell {
-	merged, total := is.PRCounts()
+	merged, total, any := is.PRProgress()
 	switch {
-	case len(is.PRs()) == 0:
+	case !any:
 		return cell{empty, toneMuted} // nothing to show until a pull request exists
 	case merged == total:
 		return cell{fmt.Sprintf("%d/%d merged", merged, total), toneGood}
