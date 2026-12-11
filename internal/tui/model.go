@@ -105,7 +105,7 @@ type Model struct {
 	logOf int
 
 	// screen is what is open over the list: the text field of the message
-	// line (*input), the plan screen or the start screen. nil when the list is
+	// line (*input), the plan screen or the compose screen. nil when the list is
 	// shown. Only one is open at a time.
 	screen screen
 	busy   bool // an operation runs; enter waits for it
@@ -471,7 +471,7 @@ func (m Model) planScreen() *planView {
 	return p
 }
 
-// composeScreen is the start screen, nil when it is not open.
+// composeScreen is the compose screen, nil when it is not open.
 func (m Model) composeScreen() *composeView {
 	v, _ := m.screen.(*composeView)
 	return v

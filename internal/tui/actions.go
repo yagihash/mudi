@@ -26,7 +26,7 @@ type Actions interface {
 	// its work; it continues the same session.
 	RequestFix(ctx context.Context, number int, text string) error
 	// RetryStartsOver says Retry of number starts from the first instruction,
-	// so the start screen takes a policy for it; false means it resumes.
+	// so the compose screen takes a policy for it; false means it resumes.
 	RetryStartsOver(number int) (bool, error)
 	// Retry runs a failed session again.
 	Retry(ctx context.Context, number int, policy string) error
@@ -54,8 +54,8 @@ type actedMsg struct {
 	reopen *input
 	// reopenPlan is the plan screen to open again when a revision fails.
 	reopenPlan *planView
-	// reopenCompose is the start screen to open again, with what the user
-	// typed, when a start fails.
+	// reopenCompose is the compose screen to open again, with what the user
+	// typed, when a start, retry or answer fails.
 	reopenCompose *composeView
 	failed        string
 }
