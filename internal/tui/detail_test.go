@@ -87,7 +87,7 @@ func detailScreenWith(t *testing.T, width, height int, prTitle string) tea.Model
 		}}
 	var m tea.Model = tui.New(list, opts)
 	m = settle(m, m.Init())
-	m, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+	m, _ = m.Update(tea.WindowSizeMsg{Width: width + 4, Height: height + 2})
 	return m
 }
 
@@ -95,7 +95,7 @@ func detailScreenWith(t *testing.T, width, height int, prTitle string) tea.Model
 func right(m tea.Model) string {
 	var out []string
 	lines := strings.Split(ansi.ReplaceAllString(m.View().Content, ""), "\n")
-	for _, l := range lines[1 : len(lines)-2] {
+	for _, l := range lines[2 : len(lines)-3] {
 		if _, r, ok := strings.Cut(l, " │ "); ok {
 			out = append(out, strings.TrimRight(r, " "))
 		}
@@ -228,7 +228,7 @@ func TestLongLogShowsTheNewestAndLongBodyShowsTheTop(t *testing.T) {
 	m := tea.Model(tui.New(func(context.Context) ([]state.Issue, error) { return []state.Issue{is}, nil },
 		tui.Options{Log: func(state.Issue) ([]sessionlog.Entry, error) { return entries, nil }}))
 	m = settle(m, m.Init())
-	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 15})
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 124, Height: 17})
 	if r := right(m); !strings.Contains(r, "NEWEST") || strings.Contains(r, "OLDEST") {
 		t.Errorf("log:\n%s", r)
 	}
@@ -236,15 +236,15 @@ func TestLongLogShowsTheNewestAndLongBodyShowsTheTop(t *testing.T) {
 	if r := right(m); !strings.Contains(r, "TOP") || strings.Contains(r, "BOTTOM") {
 		t.Errorf("body:\n%s", r)
 	}
-	if n := strings.Count(m.View().Content, "\n") + 1; n != 15 {
-		t.Errorf("screen is %d lines, want 15", n)
+	if n := strings.Count(m.View().Content, "\n") + 1; n != 17 {
+		t.Errorf("screen is %d lines, want 17 (15 and the margin)", n)
 	}
 }
 
 func TestNarrowTerminalDoesNotOverflow(t *testing.T) {
 	for _, w := range []int{20, 60, 99, 100, 101, 140} {
-		m := detailScreen(t, w, 20)
-		for range 2 { // the log tab and the body tab
+		m := detailScreen(t, w-4, 20) // w columns with the margin
+		for range 2 {                 // the log tab and the body tab
 			for _, l := range strings.Split(ansi.ReplaceAllString(m.View().Content, ""), "\n") {
 				if n := len([]rune(l)); n > w {
 					t.Errorf("width %d: line of %d runes: %q", w, n, l)
@@ -334,7 +334,7 @@ func TestOnePRClosingTwoSubIssuesIsCountedOnce(t *testing.T) {
 	}
 	var m tea.Model = tui.New(list, tui.Options{Repo: repo, Query: config.DefaultQuery, MaxSessions: 3})
 	m = settle(m, m.Init())
-	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 124, Height: 26})
 	screen := ansi.ReplaceAllString(m.View().Content, "")
 	if !strings.Contains(screen, "1/1 merged") || strings.Contains(screen, "2/2 merged") {
 		t.Errorf("the row is not 1/1 merged:\n%s", screen)

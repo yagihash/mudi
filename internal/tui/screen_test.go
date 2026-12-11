@@ -35,7 +35,7 @@ func settleModel(m Model, cmd tea.Cmd) Model {
 }
 
 func sized(m Model, w, h int) Model {
-	next, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+	next, _ := m.Update(insideMargin(w, h))
 	return next.(Model)
 }
 
@@ -196,4 +196,16 @@ func TestLogIsReadByACommandAndOnlyForTheSelectedIssue(t *testing.T) {
 	if got := strip(m.render()); !strings.Contains(got, "log of 2") {
 		t.Errorf("log of the selected issue missing:\n%s", got)
 	}
+}
+
+// insideMargin is the window size whose room inside the margin is w x h, so a
+// test of the screen's own layout can ignore the margin.
+func insideMargin(w, h int) tea.WindowSizeMsg {
+	return tea.WindowSizeMsg{Width: w + 2*marginX, Height: h + 2*marginY}
+}
+
+// rawSized is the terminal of exactly w x h, margin and all.
+func rawSized(m Model, w, h int) Model {
+	next, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+	return next.(Model)
 }

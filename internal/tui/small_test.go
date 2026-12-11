@@ -15,16 +15,21 @@ import (
 
 func checkFits(t *testing.T, m Model, w, h int, what string) {
 	t.Helper()
-	lines := strings.Split(m.render(), "\n")
+	screen := m.View().Content
+	lines := strings.Split(screen, "\n")
 	if len(lines) > h {
-		t.Errorf("%s %dx%d: %d lines:\n%s", what, w, h, len(lines), strip(m.render()))
+		t.Errorf("%s %dx%d: %d lines:\n%s", what, w, h, len(lines), strip(screen))
 	}
 	for _, l := range lines {
 		if ansi.StringWidth(l) > w {
 			t.Errorf("%s %dx%d: line wider than the terminal: %q", what, w, h, strip(l))
 		}
 	}
-	if h >= 1 && !strings.HasPrefix(strip(lines[len(lines)-1]), "enter") {
+	last := lines[len(lines)-1]
+	if _, y := margins(w, h); y > 0 {
+		last = lines[len(lines)-1-y]
+	}
+	if h >= 1 && !strings.HasPrefix(strings.TrimSpace(strip(last)), "enter") {
 		t.Errorf("%s %dx%d: the key line is not last: %q", what, w, h, strip(lines[len(lines)-1]))
 	}
 }
@@ -43,7 +48,7 @@ func TestEveryStateFitsEveryTerminalSize(t *testing.T) {
 		Title: strings.Repeat("long title ", 20)})
 	for _, w := range []int{30, 60, 120} {
 		for h := 1; h <= 14; h++ {
-			m := sized(load(t, newTest(listOf(is, nil))), w, h)
+			m := rawSized(load(t, newTest(listOf(is, nil))), w, h)
 			checkFits(t, m, w, h, "list")
 			for range 5 {
 				m, _ = press(m, "j")
@@ -53,7 +58,7 @@ func TestEveryStateFitsEveryTerminalSize(t *testing.T) {
 			checkFits(t, m, w, h, "reloading")
 
 			f := &fakeActions{err: fmt.Errorf("%s", strings.Repeat("boom ", 30))}
-			a := sized(load(t, New(listOf(is, nil), Options{Actions: f, MaxSessions: 3})), w, h)
+			a := rawSized(load(t, New(listOf(is, nil), Options{Actions: f, MaxSessions: 3})), w, h)
 			for range 4 {
 				a, _ = press(a, "j")
 			}

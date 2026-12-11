@@ -106,7 +106,7 @@ func issuesForActions(t *testing.T) []state.Issue {
 // screen order: 4 review, 2 fresh, then in progress 3 asks, 5 failed, 6 running, then 1 done
 func newActing(t *testing.T, f *fakeActions) Model {
 	m := load(t, New(listOf(issuesForActions(t), nil), Options{MaxSessions: 3, Actions: f}))
-	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 14})
+	next, _ := m.Update(insideMargin(100, 14))
 	return next.(Model)
 }
 
@@ -294,7 +294,7 @@ func TestPasteIsTextWithoutControlCharacters(t *testing.T) {
 func TestPastedLineBreaksMakeAMultiLineInputAndShrinkTheList(t *testing.T) {
 	f := &fakeActions{}
 	m := moveTo(newActing(t, f), 4)
-	next, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: 14})
+	next, _ := m.Update(insideMargin(60, 14))
 	m, _ = special(next.(Model), tea.KeyEnter)
 	before := strings.Split(strip(m.render()), "\n")
 	next, _ = m.Update(tea.PasteMsg{Content: "first\r\nsecond\n\tthird"})
@@ -322,7 +322,7 @@ func TestPastedLineBreaksMakeAMultiLineInputAndShrinkTheList(t *testing.T) {
 
 func TestTallInputStaysWithinTheTerminal(t *testing.T) {
 	m := moveTo(newActing(t, &fakeActions{}), 4)
-	next, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 8})
+	next, _ := m.Update(insideMargin(40, 8))
 	m, _ = special(next.(Model), tea.KeyEnter)
 	next, _ = m.Update(tea.PasteMsg{Content: strings.Repeat("x\n", 20) + "END"})
 	got := strings.Split(strip(next.(Model).render()), "\n")
@@ -333,7 +333,7 @@ func TestTallInputStaysWithinTheTerminal(t *testing.T) {
 
 func TestLongInputShowsItsEndWithinTheLine(t *testing.T) {
 	m := moveTo(newActing(t, &fakeActions{}), 4)
-	next, _ := m.Update(tea.WindowSizeMsg{Width: 30, Height: 14})
+	next, _ := m.Update(insideMargin(30, 14))
 	m, _ = special(next.(Model), tea.KeyEnter)
 	m = typeText(m, strings.Repeat("x", 60)+"END")
 	line := strings.Split(strip(m.render()), "\n")
@@ -357,7 +357,7 @@ func TestOutsideTextNeverReachesTheScreenWithControlOrDirectionCharacters(t *tes
 	is := []state.Issue{{Number: 1, Title: "evil\x1b[31m\u202etitle\u2066", URL: "https://example.test/1"}}
 	f := &fakeActions{err: errors.New("boom\x1b[31m\u202e\u2066bad")}
 	m := load(t, New(listOf(is, nil), Options{MaxSessions: 3, Actions: f}))
-	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 14})
+	next, _ := m.Update(insideMargin(100, 14))
 	m = next.(Model)
 	m, cmd := startFromList(t, m, "")
 	m = settle(t, m, cmd)
