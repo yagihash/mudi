@@ -207,22 +207,10 @@ func parseInline(s string) []run {
 			i += n
 			switch {
 			case !t.closing && (t.name == "code" || t.name == "kbd"):
-				var text strings.Builder
-				for i < len(rs) {
-					if rs[i] == '<' {
-						if t2, n2, ok := parseTag(rs[i:]); ok {
-							i += n2
-							if t2.closing && t2.name == t.name {
-								break
-							}
-							continue
-						}
-					}
-					text.WriteRune(rs[i])
-					i++
-				}
-				if text.Len() > 0 {
-					out = append(out, run{text: " " + text.String() + " ", kind: kindCode, url: st.codeURL()})
+				_, cs, ce := htmlCodeRegion(rs, i-n, t)
+				i = max(ce+closeLen(rs, ce), i)
+				if text := string(rs[cs:ce]); text != "" {
+					out = append(out, run{text: "\u00a0" + text + "\u00a0", kind: kindCode, url: st.codeURL()})
 				}
 			case !t.closing && t.name == "img":
 				text := "image"
@@ -247,6 +235,34 @@ func parseInline(s string) []run {
 	}
 	flush(len(rs))
 	return out
+}
+
+// htmlCodeRegion is the one place that decides where an HTML <code> or <kbd>
+// that opens at rs[at:] (t is its tag) holds: its content is rs[cs:ce], up to
+// the closing tag of the same name or the end of the line. What is inside is
+// text: a tag in it is not read.
+func htmlCodeRegion(rs []rune, at int, t htmlTag) (end, cs, ce int) {
+	_, n, _ := parseTag(rs[at:])
+	cs = at + n
+	for j := cs; j < len(rs); j++ {
+		if rs[j] != '<' {
+			continue
+		}
+		if t2, n2, ok := parseTag(rs[j:]); ok && t2.closing && t2.name == t.name {
+			return j + n2, cs, j
+		}
+	}
+	return len(rs), cs, len(rs)
+}
+
+// closeLen is the length of the closing tag that follows a code content that
+// ends at ce (0 at the end of the line).
+func closeLen(rs []rune, ce int) int {
+	if ce >= len(rs) {
+		return 0
+	}
+	_, n, _ := parseTag(rs[ce:])
+	return n
 }
 
 // codeURL is the link a code run sits in.
@@ -311,6 +327,7 @@ func splitBlockTags(line string) []blockTagPiece {
 		ticks[k] = r == '`'
 	}
 	spanClose := codeSpanCloses(ticks)
+	inItem := listItemRe.MatchString(line)
 	var (
 		pieces []blockTagPiece
 		cur    int // where the text that is not yet cut starts
@@ -340,8 +357,20 @@ func splitBlockTags(line string) []blockTagPiece {
 				break
 			}
 			switch t.name {
-			case "details", "hr", "p", "div":
-			case "summary":
+			case "code", "kbd":
+				if !t.closing {
+					end, _, _ := htmlCodeRegion(rs, i, t)
+					i = end
+					continue
+				}
+				i += n
+				continue
+			case "hr":
+			case "details", "p", "div", "summary":
+				if inItem { // inside a list item the tag is dropped, the item goes on
+					i += n
+					continue
+				}
 			default:
 				i += n
 				continue
