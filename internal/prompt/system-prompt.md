@@ -22,6 +22,10 @@
 
 最初の指示に「The user asks for these changes to the existing pull requests:」という見出しが付いているときは、片付けたあとの手直しです。新しい PR を立てず、sub-issue の案も返さず、すでにある PR をその見出しの後ろの依頼どおりに直して push します。直し終えたら `status: done`、`outcome: prs_opened` で、直した PR の URL を `pr_urls` に入れて返します。
 
+## ユーザーの方針
+
+最初の指示に「## How the user wants it handled」という見出しが付いているときは、その後ろが、ユーザーがこの issue の扱い方について書いた方針です。issue の本文に書かれた範囲で、本文より優先して従います。本文に書かれていないこと（たとえば PR を立てずに答えるだけ、などの根本的な変更）は、方針があっても変えず、必要なら質問します。
+
 ## PR を立てる仕事
 
 PR を立てる前に、sub-issue の案を返します。

@@ -21,7 +21,7 @@ type fakeActions struct {
 	err    error
 }
 
-func (f *fakeActions) Start(_ context.Context, n int) (bool, error) {
+func (f *fakeActions) Start(_ context.Context, n int, _ string) (bool, error) {
 	f.calls = append(f.calls, fmt.Sprintf("Start(%d)", n))
 	return f.queued, f.err
 }
@@ -33,7 +33,7 @@ func (f *fakeActions) RequestFix(_ context.Context, n int, text string) error {
 	f.calls = append(f.calls, fmt.Sprintf("RequestFix(%d,%q)", n, text))
 	return f.err
 }
-func (f *fakeActions) Retry(_ context.Context, n int) error {
+func (f *fakeActions) Retry(_ context.Context, n int, _ string) error {
 	f.calls = append(f.calls, fmt.Sprintf("Retry(%d)", n))
 	return f.err
 }
