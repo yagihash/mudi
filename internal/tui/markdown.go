@@ -422,21 +422,23 @@ func fenceClose(line string) bool {
 // (and hold fences); the line after its end goes on from there, so next is the
 // index of the last line read. A line that held a comment and has nothing but
 // blanks left is dropped (keep is false); a line without a comment is kept as
-// it is.
-func proseLine(lines []string, i int) (out string, next int, keep bool) {
+// it is. *noEnd is set once a comment is found that nothing closes; it is
+// shared by the calls over one text.
+func proseLine(lines []string, i int, noEnd *bool) (out string, next int, keep bool) {
 	var b strings.Builder
-	cut, unclosed := false, false
+	cut := false
 	line := lines[i]
 	for p := 0; p < len(line); {
 		switch {
-		case !unclosed && strings.HasPrefix(line[p:], "<!--"):
+		case !*noEnd && strings.HasPrefix(line[p:], "<!--"):
 			if k, q, ok := commentEnd(lines, i, p+4); ok {
 				i, line, p, cut = k, lines[k], q, true
 				continue
 			}
 			// No "-->" is left anywhere after this point, so no later
-			// "<!--" can be closed either: do not look again.
-			unclosed = true
+			// "<!--" (on this line or a later one) can be closed either:
+			// remember it, so the text is read for "-->" only once.
+			*noEnd = true
 		case line[p] == '`':
 			n := backtickRun(line[p:])
 			if end := codeSpanEnd(line, p+n, n); end >= 0 {
@@ -510,6 +512,7 @@ func segments(text string) []segment {
 		prose = nil
 	}
 	lines := strings.Split(text, "\n")
+	noEnd := false
 	for i := 0; i < len(lines); i++ {
 		if lang, ok := fenceOpen(lines[i]); ok {
 			flush()
@@ -520,7 +523,7 @@ func segments(text string) []segment {
 			segs = append(segs, seg)
 			continue
 		}
-		out, next, keep := proseLine(lines, i)
+		out, next, keep := proseLine(lines, i, &noEnd)
 		if keep {
 			prose = append(prose, out)
 		}
