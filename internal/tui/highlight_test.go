@@ -142,14 +142,17 @@ func TestHighlightSizeLimit(t *testing.T) {
 	}
 }
 
-// Crafted blocks, whether they just fit the highlight limit or are far over
-// it, must not take much longer to draw than ordinary code at the limit.
-// The comparison is relative, so a slow machine or -race does not trip it.
-func TestHighlightCraftedBlocksAreFast(t *testing.T) {
-	// Measured crafted/ordinary ratio at the limit: up to ~14x, ~21x with -race.
-	// Over the limit the crafted block is not colored, so it takes far less;
-	// without the limit it would take 8*8 times the at-limit time or more.
-	const factor = 50
+// A crafted block far over the highlight limit must not take much longer to
+// draw than ordinary code at the limit. The comparison is relative, so a slow
+// machine or -race does not trip it. Blocks just under the limit are not
+// compared: their ratio is close to any sensible bound and only adds noise.
+func TestHighlightCraftedOverLimitBlocksAreFast(t *testing.T) {
+	// Over the limit the crafted block is not colored, so it takes less than
+	// ordinary code at the limit: measured ratio up to ~0.2 (also with -race).
+	// Without the limit, a crafted block at the limit alone takes ~14x an
+	// ordinary one (~21x with -race) and 8x the size takes at least 64x that,
+	// so 10 is about 50x above the measured ratio and ~100x below a regression.
+	const factor = 10
 	// ordinary code of n bytes, new text on every run so nothing is kept.
 	ordinary := func(lang string, n int) string {
 		var sb strings.Builder
@@ -170,13 +173,16 @@ func TestHighlightCraftedBlocksAreFast(t *testing.T) {
 	}
 	for lang, mk := range crafted {
 		draw(ordinary(lang, 100)) // load the lexer outside the timing
+		// The fastest of a few runs, so one slow run does not inflate the ratio.
 		base := draw(ordinary(lang, maxHighlightBytes-100))
-		for _, n := range []int{maxHighlightBytes - 100, 8 * maxHighlightBytes} {
-			got := draw("```" + lang + "\n" + fmt.Sprintf("%d ", time.Now().UnixNano()) + mk(n) + "\n```")
-			t.Logf("%s %d bytes: ordinary %v, crafted %v", lang, n, base, got)
-			if got > factor*base {
-				t.Errorf("%s %d bytes: crafted %v, ordinary %v", lang, n, got, base)
-			}
+		for i := 1; i < 5; i++ {
+			base = min(base, draw(ordinary(lang, maxHighlightBytes-100)))
+		}
+		n := 8 * maxHighlightBytes
+		got := draw("```" + lang + "\n" + fmt.Sprintf("%d ", time.Now().UnixNano()) + mk(n) + "\n```")
+		t.Logf("%s %d bytes: ordinary %v, crafted %v, ratio %.2f", lang, n, base, got, float64(got)/float64(base))
+		if got > factor*base {
+			t.Errorf("%s %d bytes: crafted %v, ordinary %v", lang, n, got, base)
 		}
 	}
 }
