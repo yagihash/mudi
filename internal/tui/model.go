@@ -213,8 +213,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.KeyPressMsg:
 		switch m.screen.(type) {
-		case *startView:
-			return m.updateStart(msg)
+		case *composeView:
+			return m.updateCompose(msg)
 		case *planView:
 			return m.updatePlan(msg)
 		case *input:
@@ -264,7 +264,7 @@ func (m Model) loaded(msg loadedMsg) (Model, tea.Cmd) {
 			m.cursor = i
 		}
 	}
-	m = m.keepPlan().keepStart()
+	m = m.keepPlan().keepCompose()
 	failed := m.readFailed
 	m.readFailed = msg.err != nil
 	switch {
@@ -341,8 +341,8 @@ const chromeLines = 3
 // key line is always on the last line.
 func (m Model) render() string {
 	switch m.screen.(type) {
-	case *startView:
-		return m.renderStart()
+	case *composeView:
+		return m.renderCompose()
 	case *planView:
 		return m.renderPlan()
 	}
@@ -433,7 +433,7 @@ func (m Model) sectionHeader(sec state.Section, width int) string {
 	return line
 }
 
-// screen is what is open over the list: *input, *planView or *startView. A
+// screen is what is open over the list: *input, *planView or *composeView. A
 // model holds one, so two can not be open together; keys and pastes go to it
 // from Update.
 type screen interface {
@@ -453,7 +453,7 @@ func (v *planView) withPaste(text string) screen {
 	return &next
 }
 
-func (v *startView) withPaste(text string) screen {
+func (v *composeView) withPaste(text string) screen {
 	next := *v
 	next.input = v.input.pasted(text)
 	return &next
@@ -471,8 +471,8 @@ func (m Model) planScreen() *planView {
 	return p
 }
 
-// startScreen is the start screen, nil when it is not open.
-func (m Model) startScreen() *startView {
-	v, _ := m.screen.(*startView)
+// composeScreen is the start screen, nil when it is not open.
+func (m Model) composeScreen() *composeView {
+	v, _ := m.screen.(*composeView)
 	return v
 }

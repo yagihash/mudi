@@ -122,8 +122,8 @@ func moveTo(m Model, n int) Model {
 func startFromList(t *testing.T, m Model, policy string) (Model, tea.Cmd) {
 	t.Helper()
 	m, cmd := special(m, tea.KeyEnter)
-	if m.startScreen() == nil || cmd != nil {
-		t.Fatalf("enter did not open the start screen (start = %v)", m.startScreen())
+	if m.composeScreen() == nil || cmd != nil {
+		t.Fatalf("enter did not open the start screen (start = %v)", m.composeScreen())
 	}
 	m = typeText(m, policy)
 	return special(m, tea.KeyEnter)
@@ -499,8 +499,8 @@ func TestRetryStartsOverErrorIsShown(t *testing.T) {
 	f := &fakeActions{startsOverErr: errors.New("no log")}
 	m := moveTo(newActing(t, f), 5)
 	m, cmd := special(m, tea.KeyEnter)
-	if cmd != nil || m.startScreen() != nil || len(f.calls) != 0 {
-		t.Fatalf("cmd=%v start=%v calls=%q", cmd != nil, m.startScreen(), f.calls)
+	if cmd != nil || m.composeScreen() != nil || len(f.calls) != 0 {
+		t.Fatalf("cmd=%v start=%v calls=%q", cmd != nil, m.composeScreen(), f.calls)
 	}
 	if got := lastMessage(m); got != "Could not read the session of #5: no log" {
 		t.Errorf("message = %q", got)

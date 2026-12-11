@@ -54,10 +54,10 @@ type actedMsg struct {
 	reopen *input
 	// reopenPlan is the plan screen to open again when a revision fails.
 	reopenPlan *planView
-	// reopenStart is the start screen to open again, with what the user
+	// reopenCompose is the start screen to open again, with what the user
 	// typed, when a start fails.
-	reopenStart *startView
-	failed      string
+	reopenCompose *composeView
+	failed        string
 }
 
 // openedMsg is the result of Open.
@@ -99,14 +99,14 @@ func (m Model) enter() (Model, tea.Cmd) {
 	case state.ActionOpenPlan:
 		m.screen = &planView{number: n}
 	case state.ActionStart:
-		return m.openStart(is, a), nil
+		return m.openCompose(is, a), nil
 	case state.ActionRetry:
 		starts, err := acts.RetryStartsOver(n)
 		switch {
 		case err != nil:
 			m.msg, m.msgTone = oneLine(fmt.Sprintf("Could not read the session of #%d: %s", n, err)), toneAttention
 		case starts:
-			return m.openStart(is, a), nil
+			return m.openCompose(is, a), nil
 		default:
 			return m.act("retrying…", func() actedMsg {
 				err := acts.Retry(context.Background(), n, "")
@@ -143,8 +143,8 @@ func (m Model) acted(msg actedMsg) (Model, tea.Cmd) {
 			in.err = m.msg
 			m.screen = &in
 		}
-		if msg.reopenStart != nil {
-			v := *msg.reopenStart
+		if msg.reopenCompose != nil {
+			v := *msg.reopenCompose
 			in := *v.input
 			in.err = m.msg
 			v.input = &in
