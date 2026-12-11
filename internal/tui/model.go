@@ -347,7 +347,13 @@ const (
 	marginX = 2
 )
 
-// margins is the margin of a terminal of this size.
+// margins is the margin of a terminal of this size: x columns at each side
+// and y lines above and below. The two axes are decided separately. The
+// columns are left only when the terminal is wider than 2*marginX (more than
+// 4 columns), and the lines only when it is taller than 2*marginY (more than
+// 2 lines); a terminal of 3 lines gets the margin, so a single line is left
+// for the screen. A terminal that is not larger than that gets no margin on
+// that axis, so the screen keeps the whole terminal there.
 func margins(termWidth, termHeight int) (x, y int) {
 	if termWidth > 2*marginX {
 		x = marginX
@@ -389,8 +395,8 @@ func (m Model) framed(screen string) string {
 }
 
 // render is the whole screen, without the margin (View adds it): the top
-// line, the list, the message line and the key line. With a known height the list is padded to a fixed size, so the
-// key line is always on the last line.
+// line, the list, the message line and the key line. With a known height the
+// list is padded to a fixed size, so the key line is always on the last line.
 func (m Model) render() string {
 	switch m.screen.(type) {
 	case *composeView:
