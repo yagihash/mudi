@@ -91,7 +91,7 @@ type run struct {
 type numberStyle int
 
 const (
-	numbersInk   numberStyle = iota // a pink bold "1."
+	numbersInk   numberStyle = iota // a bold pink number, no dot after it
 	numbersBadge                    // a bold black number on a yellow ground
 )
 
