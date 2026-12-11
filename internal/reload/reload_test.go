@@ -254,7 +254,9 @@ func TestStartAnswerDoneAndTheWorktreeIsCleared(t *testing.T) {
 	s := newScreen(t, w, r, 3)
 
 	s.until("Not started 2")
-	s.key("enter")
+	s.key("enter") // opens the start screen
+	s.until("How should Claude handle it?")
+	s.key("enter") // an empty policy starts it
 	s.until("Started a session for #1.")
 	s.until("1 needs input", "In progress 1", "Not started 1")
 
@@ -298,9 +300,13 @@ func TestAtTheLimitTheSecondIsQueuedAndStartsWhenTheFirstEnds(t *testing.T) {
 	s := newScreen(t, w, r, 1)
 
 	s.until("Not started 2")
+	s.key("enter") // opens the start screen
+	s.until("How should Claude handle it?")
 	s.key("enter") // #1 runs (its claude waits at its gate)
 	s.until("Started a session for #1.", "1/1 running")
 	s.key("k") // the screen lists Not started (#2) above In progress (#1)
+	s.key("enter")
+	s.until("How should Claude handle it?")
 	s.key("enter")
 	s.until("Queued a session for #2.", "1/1 running, 1 queued")
 	w.waitCalls(1)
