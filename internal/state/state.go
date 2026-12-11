@@ -184,11 +184,15 @@ func (i Issue) SubCounts() (closed, total int) {
 	return closed, len(i.SubIssues)
 }
 
-// PRCounts returns how many of the pull requests that close the sub-issues are
-// merged, and how many there are.
+// PRCounts returns how many pull requests are merged, and how many there are
+// to merge: the pull requests that close the sub-issues, plus the open
+// sub-issues that have no pull request yet.
 func (i Issue) PRCounts() (merged, total int) {
 	for _, s := range i.SubIssues {
 		if s.ClosedBy == nil {
+			if !s.Closed {
+				total++
+			}
 			continue
 		}
 		total++

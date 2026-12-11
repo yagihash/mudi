@@ -20,7 +20,7 @@ const (
 	// Widths of the columns that have a fixed set of texts.
 	sessionWidth = 13 // "◐ needs input"
 	outcomeWidth = 11 // "Needs human"
-	prWidth      = 10 // "1/2 merged"
+	prWidth      = 12 // "12/12 merged"
 
 	gap = 1 // spaces between columns
 )
@@ -120,10 +120,10 @@ func outcomeCell(is state.Issue) cell {
 func prCell(is state.Issue) cell {
 	merged, total := is.PRCounts()
 	switch {
-	case total == 0:
-		return cell{empty, toneMuted}
+	case len(is.PRs()) == 0:
+		return cell{empty, toneMuted} // nothing to show until a pull request exists
 	case merged == total:
-		return cell{"merged", toneGood}
+		return cell{fmt.Sprintf("%d/%d merged", merged, total), toneGood}
 	case merged == 0:
 		return cell{"open", toneBusy}
 	}

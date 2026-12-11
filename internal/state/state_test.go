@@ -116,8 +116,28 @@ func TestSectionOrderAndCounts(t *testing.T) {
 	if c, n := i.SubCounts(); c != 1 || n != 3 {
 		t.Errorf("SubCounts = %d/%d", c, n)
 	}
-	if m, n := i.PRCounts(); m != 1 || n != 2 {
+	if m, n := i.PRCounts(); m != 1 || n != 3 {
 		t.Errorf("PRCounts = %d/%d", m, n)
+	}
+}
+
+func TestPRCounts(t *testing.T) {
+	merged := &PR{State: PRMerged}
+	open := &PR{State: PROpen}
+	for _, c := range []struct {
+		name string
+		subs []SubIssue
+		m, n int
+	}{
+		{"none", nil, 0, 0},
+		{"merged and a sub without a PR", []SubIssue{{Closed: true, ClosedBy: merged}, {}}, 1, 2},
+		{"all merged", []SubIssue{{Closed: true, ClosedBy: merged}, {Closed: true, ClosedBy: merged}}, 2, 2},
+		{"closed sub without a PR is not counted", []SubIssue{{Closed: true, ClosedBy: merged}, {Closed: true}}, 1, 1},
+		{"open PR", []SubIssue{{ClosedBy: open}}, 0, 1},
+	} {
+		if m, n := (Issue{SubIssues: c.subs}).PRCounts(); m != c.m || n != c.n {
+			t.Errorf("%s: PRCounts = %d/%d, want %d/%d", c.name, m, n, c.m, c.n)
+		}
 	}
 }
 
