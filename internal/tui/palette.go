@@ -22,6 +22,7 @@ const (
 	toneNeedsInput             // needs input in a session cell: attention, inverted
 	toneGood                   // merged, all sub-issues closed, PRs opened, commented
 	toneMuted                  // finished, rejected, or nothing to show
+	toneFaint                  // a rule: there to be seen only a little
 )
 
 var (
@@ -30,6 +31,8 @@ var (
 	colorYellow    color.Color = lipgloss.Color("220")
 	colorGreen     color.Color = lipgloss.Color("42")
 	colorGray      color.Color = lipgloss.Color("244")
+	colorWhite     color.Color = lipgloss.Color("255")
+	colorFaint     color.Color = lipgloss.Color("238")
 	colorBlack     color.Color = lipgloss.Color("0")
 
 	// The background of the selected row: calm, and no tone's color.
@@ -66,6 +69,8 @@ func style(t tone) lipgloss.Style {
 		return s.Foreground(colorGreen)
 	case toneMuted:
 		return s.Foreground(colorGray)
+	case toneFaint:
+		return s.Foreground(colorFaint)
 	}
 	return s
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -31,6 +32,12 @@ const (
 // body; #6 waits for an answer after a short log; #7 has no worktree.
 func detailScreen(t *testing.T, width, height int) tea.Model {
 	t.Helper()
+	return detailScreenWith(t, width, height, "docs: note the new go-gh")
+}
+
+// detailScreenWith is detailScreen with the title of the open pull request of #5.
+func detailScreenWith(t *testing.T, width, height int, prTitle string) tea.Model {
+	t.Helper()
 	repo := config.Repo{Owner: "o", Name: "r"}
 	data := t.TempDir()
 	fake := githubtest.New(t, repo.String())
@@ -40,9 +47,9 @@ func detailScreen(t *testing.T, width, height int) tea.Model {
 			Body:  "first paragraph of the body\n\nsecond paragraph",
 			SubIssues: []githubtest.SubIssue{
 				{Number: 90, Title: "s", State: githubtest.IssueOpen,
-					ClosedBy: []githubtest.PR{{URL: "https://github.com/o/x/pull/12", State: githubtest.PROpen}}},
+					ClosedBy: []githubtest.PR{{URL: "https://github.com/o/x/pull/12", Title: prTitle, State: githubtest.PROpen}}},
 				{Number: 91, Title: "s", State: githubtest.IssueClosed,
-					ClosedBy: []githubtest.PR{{URL: "https://github.com/o/y/pull/3", State: githubtest.PRMerged}}},
+					ClosedBy: []githubtest.PR{{URL: "https://github.com/o/y/pull/3", Title: "chore(deps): bump go-gh", State: githubtest.PRMerged}}},
 			}},
 		githubtest.Issue{Number: 6, URL: "https://github.com/o/r/issues/6", Title: "asks", Body: "b6"},
 		githubtest.Issue{Number: 7, URL: "https://github.com/o/r/issues/7", Title: "no worktree", Body: "b7"},
@@ -133,17 +140,27 @@ func TestRightSideTitleWrapsAndPRsAreOSC8Links(t *testing.T) {
 		t.Errorf("title did not wrap:\n%s", r)
 	}
 	raw := m.View().Content
-	open := "\x1b]8;;https://github.com/o/x/pull/12\x1b\\x#12\x1b]8;;\x1b\\"
-	merged := "\x1b]8;;https://github.com/o/y/pull/3\x1b\\y#3\x1b]8;;\x1b\\"
-	i, j := strings.Index(raw, open), strings.Index(raw, merged)
+	link := func(url string) int { return strings.Index(raw, "\x1b]8;;"+url+"\x1b\\") }
+	i, j := link("https://github.com/o/x/pull/12"), link("https://github.com/o/y/pull/3")
 	if i < 0 || j < 0 {
 		t.Fatalf("no OSC 8 links in %q", raw)
 	}
-	if !strings.Contains(raw[max(i-20, 0):i], "38;5;39m") {
-		t.Errorf("open PR is not blue: %q", raw[max(i-20, 0):i])
+	if !strings.Contains(raw[i:i+80], "38;5;39") {
+		t.Errorf("open PR is not blue: %q", raw[i:i+80])
 	}
-	if !strings.Contains(raw[max(j-20, 0):j], "38;5;42m") {
-		t.Errorf("merged PR is not green: %q", raw[max(j-20, 0):j])
+	if !strings.Contains(raw[j:j+80], "38;5;42") {
+		t.Errorf("merged PR is not green: %q", raw[j:j+80])
+	}
+	if !strings.Contains(raw[i:], "\x1b[4;38;5;39") || !strings.Contains(raw[j:], "\x1b[4;38;5;42") {
+		t.Errorf("the links are not underlined")
+	}
+	for _, want := range []string{"Pull requests", "○ open    x#12  docs: note the new go-gh", "✓ merged  y#3   chore(deps): bump go-gh"} {
+		if !strings.Contains(r, want) {
+			t.Errorf("lacks %q:\n%s", want, r)
+		}
+	}
+	if k := strings.Index(raw, "docs: note"); k < 0 || !strings.Contains(raw[max(k-12, 0):k], "38;5;244m") {
+		t.Errorf("title is not gray")
 	}
 	if strings.Contains(r, "o/x") {
 		t.Errorf("owner is shown:\n%s", r)
@@ -235,5 +252,63 @@ func TestNarrowTerminalDoesNotOverflow(t *testing.T) {
 			}
 			m = key(m, tea.KeyPressMsg{Code: tea.KeyTab})
 		}
+	}
+}
+
+func TestNoPRsNoHeading(t *testing.T) {
+	m := detailScreen(t, 120, 24)
+	m = key(m, tea.KeyPressMsg{Code: 'j', Text: "j"}) // #7
+	if r := right(m); strings.Contains(r, "Pull requests") {
+		t.Errorf("heading without PRs:\n%s", r)
+	}
+}
+
+func TestLongPRTitleIsCut(t *testing.T) {
+	m := detailScreenWith(t, 100, 24, strings.Repeat("long title ", 10))
+	for _, l := range strings.Split(right(m), "\n") {
+		if strings.Contains(l, "x#12") {
+			if !strings.HasSuffix(l, "…") || utf8.RuneCountInString(l) != 40 {
+				t.Errorf("title not cut to the width: %q (%d)", l, utf8.RuneCountInString(l))
+			}
+			return
+		}
+	}
+	t.Fatal("no PR line")
+}
+
+func TestTabRuleIsTheWidthAndFollowsTheTab(t *testing.T) {
+	m := detailScreen(t, 120, 24)
+	rule := func(m tea.Model) (white, faint, width int) {
+		raw := m.View().Content
+		for _, l := range strings.Split(raw, "\n") {
+			if _, r, ok := strings.Cut(l, " │ "); ok && strings.Contains(r, "━") {
+				for _, seg := range strings.Split(r, "\x1b[m") {
+					n := strings.Count(seg, "━")
+					switch {
+					case strings.Contains(seg, "38;5;255m"):
+						white += n
+					case strings.Contains(seg, "38;5;238m"):
+						faint += n
+					}
+				}
+				return white, faint, white + faint
+			}
+		}
+		t.Fatal("no rule")
+		return
+	}
+	w, f, tot := rule(m)
+	if w != len("Session log") || tot != 120*2/5 {
+		t.Errorf("log tab: white %d faint %d total %d", w, f, tot)
+	}
+	m = key(m, tea.KeyPressMsg{Code: tea.KeyTab})
+	w2, f2, tot2 := rule(m)
+	if w2 != len("Body") || tot2 != tot || f2 != f+len("Session log")-len("Body") {
+		t.Errorf("body tab: white %d faint %d total %d", w2, f2, tot2)
+	}
+	// The white part moved under Body.
+	raw := m.View().Content
+	if strings.Index(raw, "38;5;255m━") < strings.Index(raw, "38;5;238m━") {
+		t.Errorf("white part is not after the faint part")
 	}
 }

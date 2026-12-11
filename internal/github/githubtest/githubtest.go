@@ -45,6 +45,7 @@ const (
 // a test can put a value GitHub never sends.
 type PR struct {
 	URL    string
+	Title  string
 	State  string
 	Merged bool
 }
@@ -238,6 +239,7 @@ func (s *Server) writeJSON(w http.ResponseWriter, data any) {
 type (
 	prNode struct {
 		URL    string `json:"url"`
+		Title  string `json:"title"`
 		State  string `json:"state"`
 		Merged bool   `json:"merged"`
 	}
@@ -281,7 +283,7 @@ func (s *Server) issueList(q string) any {
 				sn.ClosedByPullRequestsReferences.TotalCount = len(sub.ClosedBy)
 				for _, pr := range sub.ClosedBy {
 					sn.ClosedByPullRequestsReferences.Nodes = append(sn.ClosedByPullRequestsReferences.Nodes,
-						prNode{URL: pr.URL, State: pr.State, Merged: pr.Merged})
+						prNode{URL: pr.URL, Title: pr.Title, State: pr.State, Merged: pr.Merged})
 				}
 				n.SubIssues.Nodes = append(n.SubIssues.Nodes, sn)
 				n.SubIssuesSummary.Total++

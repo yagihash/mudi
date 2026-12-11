@@ -121,10 +121,12 @@ func (m Model) rightLines(w, h int, limited bool) []string {
 	for _, l := range wrap(fmt.Sprintf("#%d %s", is.Number, textsafe.Line(is.Title)), w) {
 		head = append(head, lipgloss.NewStyle().Bold(true).Render(l))
 	}
-	for _, pr := range is.PRs() {
-		head = append(head, prLine(pr, w))
+	if prs := prLines(is.PRs(), w); prs != nil {
+		head = append(head, "")
+		head = append(head, prs...)
 	}
-	head = append(head, m.tabLine())
+	head = append(head, "")
+	head = append(head, m.tabLines(w)...)
 	room := 1 << 20
 	if limited {
 		box = box[:min(len(box), h)]
@@ -163,30 +165,76 @@ func waitingText(is state.Issue) string {
 	return "Claude is waiting for your answer. Press enter to answer."
 }
 
-func (m Model) tabLine() string {
-	label := func(t Tab, name string) string {
-		if m.tab == t {
-			return lipgloss.NewStyle().Bold(true).Render(name)
+// tabLines is the tabs and the rule under them, w columns wide. The rule is
+// the border between the tabs and their content: bright under the current tab,
+// faint under the rest.
+func (m Model) tabLines(w int) []string {
+	const gap = "   "
+	names := []struct {
+		t    Tab
+		name string
+	}{{TabLog, "Session log"}, {TabBody, "Body"}}
+	var tabs, rule strings.Builder
+	used := 0
+	for i, n := range names {
+		if i > 0 {
+			tabs.WriteString(gap)
+			used += len(gap)
+			rule.WriteString(paint(toneFaint, strings.Repeat("━", len(gap))))
 		}
-		return paint(toneMuted, name)
+		width := lipgloss.Width(n.name)
+		if m.tab == n.t {
+			tabs.WriteString(lipgloss.NewStyle().Bold(true).Foreground(colorWhite).Render(n.name))
+			rule.WriteString(lipgloss.NewStyle().Foreground(colorWhite).Render(strings.Repeat("━", width)))
+		} else {
+			tabs.WriteString(paint(toneMuted, n.name))
+			rule.WriteString(paint(toneFaint, strings.Repeat("━", width)))
+		}
+		used += width
 	}
-	return label(TabLog, "Session log") + "  " + label(TabBody, "Body")
+	if w > used {
+		rule.WriteString(paint(toneFaint, strings.Repeat("━", w-used)))
+	}
+	return []string{tabs.String(), rule.String()}
 }
 
-// prLine is "repo#number" as an OSC 8 link to the pull request: blue when it
-// is open, green when merged, gray when closed. The owner is left out: the
-// owner is almost always the same as the management repository's.
-func prLine(pr state.PR, w int) string {
-	tn := toneBusy
-	switch pr.State {
-	case state.PRMerged:
-		tn = toneGood
-	case state.PRClosed:
-		tn = toneMuted
+// prLines is the section of the pull requests: a heading, then one line each
+// with the state, the link and the title, in columns. nil when there are none.
+func prLines(prs []state.PR, w int) []string {
+	if len(prs) == 0 {
+		return nil
 	}
-	text := truncate(textsafe.Line(prLabel(pr.URL)), w)
-	return paint(tn, "\x1b]8;;"+pr.URL+"\x1b\\"+text+"\x1b]8;;\x1b\\")
+	const indent, gap = "  ", "  "
+	labels := make([]string, len(prs))
+	refW := 0
+	for i, pr := range prs {
+		labels[i] = textsafe.Line(prLabel(pr.URL))
+		refW = max(refW, lipgloss.Width(labels[i]))
+	}
+	out := []string{paint(toneMuted, "Pull requests")}
+	for i, pr := range prs {
+		mark, tn := "○ open", toneBusy
+		switch pr.State {
+		case state.PRMerged:
+			mark, tn = "✓ merged", toneGood
+		case state.PRClosed:
+			mark, tn = "× closed", toneMuted
+		}
+		mark += strings.Repeat(" ", max(prMarkWidth-lipgloss.Width(mark), 0))
+		ref := truncate(labels[i], max(w-len(indent)-prMarkWidth-len(gap), 0))
+		link := "\x1b]8;;" + pr.URL + "\x1b\\" + style(tn).Underline(true).Render(ref) + "\x1b]8;;\x1b\\"
+		line := indent + paint(tn, mark) + gap + link
+		room := w - len(indent) - prMarkWidth - len(gap) - refW - len(gap)
+		if title := textsafe.Line(pr.Title); title != "" && room > 0 {
+			line += strings.Repeat(" ", refW-lipgloss.Width(ref)) + gap + paint(toneMuted, truncate(title, room))
+		}
+		out = append(out, line)
+	}
+	return out
 }
+
+// prMarkWidth is the width of the widest mark, "✓ merged".
+const prMarkWidth = 8
 
 // prLabel is "repo#number" of https://github.com/owner/repo/pull/number.
 // The URL was checked at the boundary to be on github.com; any other shape

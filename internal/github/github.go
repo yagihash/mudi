@@ -50,7 +50,7 @@ var issueListQuery = fmt.Sprintf(`query %s($q: String!) {
             number title state
             closedByPullRequestsReferences(first: %d, includeClosedPrs: true) {
               totalCount
-              nodes { url state merged }
+              nodes { url title state merged }
             }
           }
         }
@@ -129,6 +129,7 @@ type subNode struct {
 
 type prNode struct {
 	URL    *string `json:"url"`
+	Title  *string `json:"title"`
 	State  *string `json:"state"`
 	Merged *bool   `json:"merged"`
 }
@@ -271,6 +272,9 @@ func (n *prNode) pr() (state.PR, error) {
 		return state.PR{}, fmt.Errorf("pull request %s: no state", *n.URL)
 	}
 	pr := state.PR{URL: *n.URL}
+	if n.Title != nil {
+		pr.Title = textsafe.Line(*n.Title)
+	}
 	switch {
 	case *n.Merged || *n.State == "MERGED":
 		pr.State = state.PRMerged

@@ -144,6 +144,7 @@ const (
 // PR is a pull request.
 type PR struct {
 	URL   string
+	Title string
 	State PRState
 }
 
