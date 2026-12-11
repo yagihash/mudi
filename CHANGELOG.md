@@ -1,5 +1,21 @@
 # Changelog
 
+## [v0.5.0](https://github.com/yagihash/mudi/compare/v0.4.0...v0.5.0) - 2026-12-11
+
+### Features
+- feat(tui): leave a margin around every screen by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/163
+- feat(tui): show Markdown in pink ink by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/164
+- feat(tui): color fenced code blocks with chroma by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/166
+### Bug Fixes
+- fix(tui): multi-tick code spans, unclosed comments and narrow quotes in lists by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/154
+- fix(tui): pair multi-tick code spans in inline text by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/157
+- perf(tui): scan for the end of a comment once per text by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/158
+- fix(tui): trim code span padding and scan for bold markers without copying by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/159
+- fix(tui): make parseInline linear in the length of a line by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/160
+- refactor(tui): one code span decision, linear proseLine by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/161
+- fix(tui): draw Markdown the way G16 sets it by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/167
+- fix(tui): bound chroma highlighting and reuse drawn Markdown by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/170
+
 ## [v0.4.0](https://github.com/yagihash/mudi/compare/v0.3.0...v0.4.0) - 2026-12-11
 
 ### Features
