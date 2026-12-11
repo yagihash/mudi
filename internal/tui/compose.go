@@ -62,15 +62,15 @@ func specOf(a state.Action) composeSpec {
 	}
 }
 
-// openCompose is the start screen of is, with an empty policy. It is the only
-// place that makes one; the caller has decided that enter on is starts a
-// session that takes a policy.
+// openCompose is the compose screen of is, with an empty policy. It is the only
+// place that makes one; the caller has decided what enter on is does: start
+// or retry with a policy, or answer.
 func (m Model) openCompose(is state.Issue, action state.Action) Model {
 	m.screen = &composeView{number: is.Number, action: action, input: &input{number: is.Number, action: action}}
 	return m
 }
 
-// composeIssue is the issue the start screen is about, while enter on it still
+// composeIssue is the issue the compose screen is about, while enter on it still
 // does what the screen was opened for.
 func (m Model) composeIssue() (state.Issue, bool) {
 	v := m.composeScreen()
@@ -85,8 +85,8 @@ func (m Model) composeIssue() (state.Issue, bool) {
 	return state.Issue{}, false
 }
 
-// keepCompose closes the start screen when a read says its issue is gone or
-// enter on it does something else now (a session was started elsewhere).
+// keepCompose closes the compose screen when a read says its issue is gone or
+// enter on it does something else now (a session was started or answered elsewhere).
 func (m Model) keepCompose() Model {
 	if m.composeScreen() != nil {
 		if _, ok := m.composeIssue(); !ok {
@@ -264,7 +264,7 @@ func (m Model) titleLine(number int, title, label string, c color.Color) string 
 	return lipgloss.NewStyle().MaxWidth(w).Render(left + strings.Repeat(" ", free) + right)
 }
 
-// updateCompose handles a key on the start screen: PgUp and PgDn scroll the
+// updateCompose handles a key on the compose screen: PgUp and PgDn scroll the
 // body, every other key is the input's (j and k are text).
 func (m Model) updateCompose(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	v := m.composeScreen()
@@ -306,10 +306,10 @@ func (m Model) updateCompose(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 // error.
 func (m Model) submitCompose() (Model, tea.Cmd) {
 	v := m.composeScreen()
-	acts, n, policy := m.opts.Actions, v.number, string(v.input.text)
 	if v.action == state.ActionAnswer {
-		return m.submitAnswer(v, strings.TrimSpace(policy))
+		return m.submitAnswer(v, strings.TrimSpace(string(v.input.text)))
 	}
+	acts, n, policy := m.opts.Actions, v.number, string(v.input.text)
 	working := "starting…"
 	if v.action == state.ActionRetry {
 		working = "retrying…"
