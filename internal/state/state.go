@@ -184,23 +184,25 @@ func (i Issue) SubCounts() (closed, total int) {
 	return closed, len(i.SubIssues)
 }
 
-// PRCounts returns how many pull requests are merged, and how many there are
-// to merge: the pull requests that close the sub-issues, plus the open
-// sub-issues that have no pull request yet.
-func (i Issue) PRCounts() (merged, total int) {
-	for _, s := range i.SubIssues {
-		if s.ClosedBy == nil {
-			if !s.Closed {
-				total++
-			}
-			continue
-		}
-		total++
-		if s.ClosedBy.State == PRMerged {
+// PRProgress returns what the pull request column shows: how many pull
+// requests are merged, how many there are to merge, and whether any pull
+// request exists. A pull request that closes several sub-issues is counted
+// once, as in PRs. The total is the pull requests plus the open sub-issues
+// that have no pull request yet.
+func (i Issue) PRProgress() (merged, total int, any bool) {
+	prs := i.PRs()
+	for _, p := range prs {
+		if p.State == PRMerged {
 			merged++
 		}
 	}
-	return merged, total
+	total = len(prs)
+	for _, s := range i.SubIssues {
+		if s.ClosedBy == nil && !s.Closed {
+			total++
+		}
+	}
+	return merged, total, len(prs) > 0
 }
 
 // PRs returns the pull requests that close the sub-issues, each once, in the
