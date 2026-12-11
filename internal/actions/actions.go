@@ -16,6 +16,7 @@ import (
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/textsafe"
 	"github.com/yagihash/mudi/internal/workspace"
 )
 
@@ -50,7 +51,7 @@ func (a Actions) Instruction(n int) string {
 // launch.PolicyHeading, line breaks kept. A policy that is empty or only
 // white space adds nothing, so the instruction is Instruction's.
 func (a Actions) instructionWith(n int, policy string) string {
-	policy = strings.TrimSpace(policy)
+	policy = strings.TrimSpace(textsafe.Multiline(policy))
 	if policy == "" {
 		return a.Instruction(n)
 	}
@@ -58,14 +59,15 @@ func (a Actions) instructionWith(n int, policy string) string {
 }
 
 // RetryStartsOver says Retry of number starts from the first instruction, so
-// a policy can be given: the worktree's session failed and has no session id
-// to resume. It is the one place that decides this.
+// a policy can be given: the worktree's session failed, has no session id to
+// resume and was not working on an answer (that run is run again with the
+// answer). It is the one place that decides this.
 func (a Actions) RetryStartsOver(number int) (bool, error) {
 	rec, ok, err := session.Load(workspace.WorktreePath(a.Queue.DataDir, a.Queue.Repo, number))
 	if err != nil {
 		return false, err
 	}
-	return ok && rec.State() == session.Failed && rec.SessionID() == "", nil
+	return ok && rec.State() == session.Failed && rec.SessionID() == "" && rec.Answer().Seq() == 0, nil
 }
 
 func (a Actions) options(prompt string, mode session.Mode) launch.Options {

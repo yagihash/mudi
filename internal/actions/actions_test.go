@@ -573,3 +573,123 @@ func TestSpawnReapsTheProcess(t *testing.T) {
 		t.Error("a command that can not start was reported as started")
 	}
 }
+
+func TestStartAddsThePolicyUnderItsHeadingKeepingLineBreaks(t *testing.T) {
+	e := newEnv(t)
+	e.output(question)
+	a := e.actions(3)
+	if _, err := a.Start(context.Background(), 7, "  only plan\nno new deps\x1b[31m \n"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(7, state.KindNeedsInput)
+	// The fake claude logs its arguments with line breaks as spaces.
+	want := "Handle issue https://github.com/o/r/issues/7.  " + launch.PolicyHeading + " only plan no new deps[31m"
+	if c := e.calls(); len(c) != 1 || !strings.Contains(c[0], want) {
+		t.Errorf("calls = %q, want it to contain %q", c, want)
+	}
+}
+
+func TestStartWithABlankPolicyGivesTheInstructionAlone(t *testing.T) {
+	e := newEnv(t)
+	e.output(question)
+	a := e.actions(3)
+	if _, err := a.Start(context.Background(), 7, " \n\t"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(7, state.KindNeedsInput)
+	if c := e.calls(); len(c) != 1 || strings.Contains(c[0], launch.PolicyHeading) || !strings.HasSuffix(strings.TrimSpace(c[0]), "Handle issue https://github.com/o/r/issues/7.") {
+		t.Errorf("calls = %q", c)
+	}
+}
+
+func TestQueuedStartWithAPolicyStartsWithItWhenASlotFrees(t *testing.T) {
+	e := newEnv(t)
+	e.output(question)
+	a := e.actions(1)
+	if _, err := a.Start(context.Background(), 1, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(1, state.KindNeedsInput)
+	wt1 := workspace.WorktreePath(e.data, a.Queue.Repo, 1)
+	rec, err := session.NewRunning(os.Getpid(), "sess-1", session.OutputPath(wt1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(wt1, rec); err != nil { // takes the only slot
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ { // twice changes nothing
+		if q, err := a.Start(context.Background(), 2, "be brief\nplease"); err != nil || !q {
+			t.Fatalf("Start #%d = %v, %v; want queued", i, q, err)
+		}
+	}
+	if err := os.Remove(session.Path(wt1)); err != nil {
+		t.Fatal(err)
+	}
+	e.output(done)
+	if _, err := a.Queue.Fill(); err != nil {
+		t.Fatal(err)
+	}
+	waitCalls(t, e, 2, 2)
+	c := e.calls()
+	if !strings.Contains(c[1], launch.PolicyHeading+" be brief please") {
+		t.Errorf("calls = %q", c)
+	}
+}
+
+func TestRetryOfAFailedFirstRunWithoutASessionIdStartsAgainWithThePolicy(t *testing.T) {
+	e := newEnv(t) // no "out": claude exits 1
+	a := e.actions(3)
+	if _, err := a.Start(context.Background(), 7, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitEnded(t, e, 7, state.Failed)
+	if got, err := a.RetryStartsOver(7); err != nil || !got {
+		t.Fatalf("RetryStartsOver = %v, %v", got, err)
+	}
+	e.output(question)
+	if err := a.Retry(context.Background(), 7, "use go 1.22\nthanks"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(7, state.KindNeedsInput)
+	c := e.calls()
+	if len(c) != 2 || strings.Contains(c[1], "--resume") || !strings.Contains(c[1], launch.PolicyHeading+" use go 1.22 thanks") {
+		t.Errorf("calls = %q", c)
+	}
+}
+
+func TestRetryOfAFailedAnswerIgnoresThePolicy(t *testing.T) {
+	e := newEnv(t)
+	e.output(question)
+	a := e.actions(3)
+	if _, err := a.Start(context.Background(), 7, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.waitKind(7, state.KindNeedsInput)
+	if err := os.Remove(filepath.Join(e.dir, "out")); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Answer(context.Background(), 7, "use option B"); err != nil {
+		t.Fatal(err)
+	}
+	waitEnded(t, e, 7, state.Failed)
+	if got, err := a.RetryStartsOver(7); err != nil || got {
+		t.Fatalf("RetryStartsOver = %v, %v; want false", got, err)
+	}
+	e.output(done)
+	if err := a.Retry(context.Background(), 7, "ignored policy"); err != nil {
+		t.Fatal(err)
+	}
+	waitEnded(t, e, 7, state.Commented)
+	c := e.calls()
+	if len(c) != 3 || !strings.Contains(c[2], "--resume sess-1 -- use option B") || strings.Contains(c[2], launch.PolicyHeading) {
+		t.Errorf("calls = %q", c)
+	}
+}
+
+func TestRetryStartsOverIsFalseWithoutARecord(t *testing.T) {
+	e := newEnv(t)
+	if got, err := e.actions(3).RetryStartsOver(9); err != nil || got {
+		t.Errorf("RetryStartsOver = %v, %v", got, err)
+	}
+}
