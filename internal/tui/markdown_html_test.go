@@ -202,19 +202,30 @@ func TestRenderMarkdownHTMLTagsInHTMLCodeAreText(t *testing.T) {
 }
 
 func TestRenderMarkdownHTMLBlockTagsInListItems(t *testing.T) {
-	in := "- item <div>x</div>\n- next\n\n1. a <p>b</p>\n2. c\n\n- aaaaaaaaaaaaaaaaaaaa <details>bbbbbbbbbbbbbbbbbbbb</details>"
-	got := plainLines(renderMarkdown(in, 40, numbersInk))
-	for _, l := range got {
-		if ansi.StringWidth(l) > 40 {
-			t.Errorf("%q is wider than 40", l)
+	for _, c := range []struct {
+		name, in string
+		want     []string
+	}{
+		{"div and p", "- item <div>x</div>\n- next\n\n1. a <p>b</p>\n2. c", []string{"  • item x", "  • next", "", "  1  a b", "  2  c"}},
+		{"details", "- <details><summary>S</summary>body</details>", []string{"  • S body"}},
+		{"continuation", "- a\n  cont <p>b</p>", []string{"  • a", "    cont b"}},
+		{"quoted", "> - a <div>b</div>\n> - c", []string{"  ┃ - a b", "  ┃ - c"}},
+	} {
+		for _, w := range []int{80, 40} {
+			got := plainLines(renderMarkdown(c.in, w, numbersInk))
+			for _, l := range got {
+				if ansi.StringWidth(l) > w {
+					t.Errorf("%s w=%d: %q is wider", c.name, w, l)
+				}
+			}
+			if w == 80 {
+				for i := range got {
+					got[i] = strings.TrimRight(got[i], " ")
+				}
+				if strings.Join(got, "\n") != strings.Join(c.want, "\n") {
+					t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+				}
+			}
 		}
-	}
-	want := "• item x\n• next\n\n1 a b\n2 c\n\n• aaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbb"
-	var norm []string
-	for _, l := range got {
-		norm = append(norm, strings.Join(strings.Fields(l), " "))
-	}
-	if g := strings.Join(norm, "\n"); !strings.Contains(g, "• item x\n• next") || !strings.Contains(g, "1 a b\n2 c") {
-		t.Errorf("got %q, want items like %q", g, want)
 	}
 }

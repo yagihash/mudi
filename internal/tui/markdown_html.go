@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -317,7 +318,7 @@ type blockTagPiece struct {
 // (outside inline code). A line without such a tag, and a line of a table, is
 // returned as it is. The title of a summary is its content up to </summary> (or
 // the end of the line).
-func splitBlockTags(line string) []blockTagPiece {
+func splitBlockTags(line string, inItem bool) []blockTagPiece {
 	if !strings.Contains(line, "<") || strings.HasPrefix(strings.TrimSpace(line), "|") {
 		return []blockTagPiece{{text: line}}
 	}
@@ -327,14 +328,38 @@ func splitBlockTags(line string) []blockTagPiece {
 		ticks[k] = r == '`'
 	}
 	spanClose := codeSpanCloses(ticks)
-	inItem := listItemRe.MatchString(line)
 	var (
 		pieces []blockTagPiece
 		cur    int // where the text that is not yet cut starts
 		cut    bool
+		drops  [][2]int // tags dropped inside a list item (start, end in rs)
 	)
+	// withDrops is rs[from:end] with each dropped tag as one space (not after
+	// a space).
+	withDrops := func(from, end int) string {
+		var b strings.Builder
+		at := from
+		sp := func() {
+			if s := b.String(); s == "" || !strings.HasSuffix(s, " ") {
+				b.WriteByte(' ')
+			}
+		}
+		for _, d := range drops {
+			if d[0] < from || d[1] > end {
+				continue
+			}
+			b.WriteString(string(rs[at:d[0]]))
+			sp()
+			at = d[1]
+			for at < end && rs[at] == ' ' {
+				at++
+			}
+		}
+		b.WriteString(string(rs[at:end]))
+		return b.String()
+	}
 	text := func(end int) {
-		s := string(rs[cur:end])
+		s := withDrops(cur, end)
 		if cut {
 			s = strings.TrimSpace(s)
 		}
@@ -368,6 +393,7 @@ func splitBlockTags(line string) []blockTagPiece {
 			case "hr":
 			case "details", "p", "div", "summary":
 				if inItem { // inside a list item the tag is dropped, the item goes on
+					drops = append(drops, [2]int{i, i + n})
 					i += n
 					continue
 				}
@@ -402,10 +428,32 @@ func splitBlockTags(line string) []blockTagPiece {
 		i++
 	}
 	if !cut {
+		if len(drops) > 0 {
+			line = strings.TrimRight(withDrops(0, len(rs)), " ")
+		}
 		return []blockTagPiece{{text: line}}
 	}
 	text(len(rs))
 	return pieces
+}
+
+var quotePrefixRe = regexp.MustCompile(`^ {0,3}(?:> ?)+`)
+
+// listItemLines says, for each line, whether it is inside a list item: a line
+// of a mark (also in a quote) and the indented lines that follow it. This is
+// the one place that decides it.
+func listItemLines(lines []string) []bool {
+	in := make([]bool, len(lines))
+	for k, line := range lines {
+		rest := quotePrefixRe.ReplaceAllString(line, "")
+		switch {
+		case listItemRe.MatchString(rest):
+			in[k] = true
+		case k > 0 && in[k-1] && strings.TrimSpace(rest) != "" && strings.HasPrefix(rest, " "):
+			in[k] = true
+		}
+	}
+	return in
 }
 
 // expandHTMLBlocks turns the block tags of the lines of a text into the lines
@@ -420,8 +468,9 @@ func expandHTMLBlocks(lines []string) []string {
 		out = append(out, detailsMark+title)
 		waiting = false
 	}
-	for _, line := range lines {
-		for _, p := range splitBlockTags(line) {
+	items := listItemLines(lines)
+	for k, line := range lines {
+		for _, p := range splitBlockTags(line, items[k]) {
 			if strings.TrimSpace(p.text) == "" && p.tag == "" {
 				out = append(out, p.text)
 				continue
