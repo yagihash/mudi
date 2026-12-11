@@ -39,32 +39,32 @@ func noMarkup(t *testing.T, where, text string) {
 // and every element of the Markdown ink is there.
 func pink(t *testing.T, where, text string) {
 	t.Helper()
-	if !strings.Contains(strip(text), "1. first step") || !strings.Contains(strip(text), "2. second step") {
-		t.Errorf("%s: numbers are not 1. 2.:\n%s", where, strip(text))
+	if !strings.Contains(strip(text), "1 first step") || !strings.Contains(strip(text), "2 second step") {
+		t.Errorf("%s: numbers are not 1 2:\n%s", where, strip(text))
 	}
 	if strings.Contains(text, "48;5;220") {
 		t.Errorf("%s: yellow badge", where)
 	}
 	plain := strip(text)
-	for _, want := range []string{"━━━━", "✔ done", "☐ todo", "1 of 2 done", "┃ quoted words", " go ", " 1  fmt.Println"} {
+	for _, want := range []string{"▍ Heading", "✔ done", "☐ todo", "1 of 2 done", "┃ quoted words", " go ", " 1  fmt.Println"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("%s lacks %q:\n%s", where, want, plain)
 		}
 	}
 	for name, sgr := range map[string]string{
 		"pink number": "1;38;5;212",
-		"h1 band":     "48;5;212",
-		"inline code": "48;2;59;34;41",
+		"h1 band":     "48;2;58;31;56",
+		"inline code": "48;2;46;36;48",
 		"done tick":   "38;5;42",
 		"table band":  "48;2;74;42;64",
-		"code tag":    "48;5;132",
-		"code box":    "48;2;42;47;58",
+		"code tag":    "48;5;212",
+		"code box":    "48;2;35;39;49",
 	} {
 		if !strings.Contains(text, sgr) {
 			t.Errorf("%s lacks the %s (%s)", where, name, sgr)
 		}
 	}
-	if strings.Contains(strip(text), " 1  first") {
+	if strings.Contains(strip(text), "  1  first") {
 		t.Errorf("%s: badge number", where)
 	}
 }

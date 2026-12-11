@@ -21,21 +21,21 @@ func TestPlanMarkdownPlain(t *testing.T) {
 		w        int
 		want     []string
 	}{
-		{"h1 band", "# Title", 20, []string{" Title ", strings.Repeat("━", 20)}},
-		{"h2 rule", "## Steps", 20, []string{"Steps " + strings.Repeat("─", 14)}},
-		{"h3", "### Sub", 20, []string{"Sub"}},
-		{"number badge", "1. first", 20, []string{" 1  first"}},
-		{"number hang", "1. aaa bbb ccc\n\n2. ddd", 10, []string{" 1  aaa", "    bbb", "    ccc", "", " 2  ddd"}},
-		{"number continuation", "1. one\n   more text here\n2. two", 12, []string{" 1  one", "    more", "    text", "    here", " 2  two"}},
-		{"bold", "a **b** c", 20, []string{"a b c"}},
-		{"code", "run `go test` now", 30, []string{"run go test now"}},
-		{"em", "a _b_ and *c*", 30, []string{"a b and c"}},
-		{"unclosed", "a **b and `c and _d", 30, []string{"a **b and `c and _d"}},
-		{"snake", "use snake_case_name here", 30, []string{"use snake_case_name here"}},
-		{"bullet", "- one\n* two three four", 10, []string{"◆ one", "◆ two", "  three", "  four"}},
-		{"link", "see [the docs](https://x.example/a) ok", 40, []string{"see the docs ok"}},
-		{"paragraph", "plain\nlines", 20, []string{"plain", "lines"}},
-		{"control", "a\x1b[31mred\x07", 20, []string{"a[31mred"}},
+		{"h1 band", "# Title", 20, []string{"▍ Title             "}},
+		{"h2 rule", "## Steps", 20, []string{"▌ Steps " + strings.Repeat("━", 12)}},
+		{"h3", "### Sub", 20, []string{"▸ Sub"}},
+		{"number badge", "1. first", 20, []string{"   1  first"}},
+		{"number hang", "1. aaa bbb ccc\n\n2. ddd", 10, []string{"   1  aaa", "      bbb", "      ccc", "", "   2  ddd"}},
+		{"number continuation", "1. one\n   more text here\n2. two", 12, []string{"   1  one", "      more", "      text", "      here", "   2  two"}},
+		{"bold", "a **b** c", 20, []string{"  a b c"}},
+		{"code", "run `go test` now", 30, []string{"  run \u00a0go test\u00a0 now"}},
+		{"em", "a _b_ and *c*", 30, []string{"  a b and c"}},
+		{"unclosed", "a **b and `c and _d", 30, []string{"  a **b and `c and _d"}},
+		{"snake", "use snake_case_name here", 30, []string{"  use snake_case_name here"}},
+		{"bullet", "- one\n* two three four", 10, []string{"  ◆ one", "  ◆ two", "    three", "    four"}},
+		{"link", "see [the docs](https://x.example/a) ok", 40, []string{"  see the docs ok"}},
+		{"paragraph", "plain\nlines", 20, []string{"  plain", "  lines"}},
+		{"control", "a\x1b[31mred\x07", 20, []string{"  a[31mred"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,9 +55,9 @@ func TestPlanMarkdownColor(t *testing.T) {
 		{"# T", []string{"\x1b[1;"}},
 		{"1. x", []string{"\x1b[1;"}},
 		{"**b**", []string{"\x1b[1;"}},
-		{"`c`", []string{"48;2;59;34;41"}},
+		{"`c`", []string{"48;2;46;36;48"}},
 		{"_e_", []string{"38;5;244"}},
-		{"## H", []string{"38;5;132", "38;5;212"}},
+		{"## H", []string{"38;5;96", "38;5;212"}},
 	}
 	for _, tc := range tests {
 		got := strings.Join(planMarkdown(tc.in, 40), "\n")
@@ -88,12 +88,12 @@ func TestPlanMarkdownWidth(t *testing.T) {
 	ls := plainLines(planMarkdown(in, 60))
 	hung := 0
 	for i, l := range ls {
-		if strings.HasPrefix(l, " 1  ") || strings.HasPrefix(l, " 2  ") {
+		if strings.HasPrefix(l, "   1  ") || strings.HasPrefix(l, "   2  ") {
 			for _, next := range ls[i+1:] {
-				if next == "" || strings.HasPrefix(next, " 2 ") || strings.HasPrefix(next, "◆") {
+				if next == "" || strings.HasPrefix(next, "   2 ") || strings.HasPrefix(next, "  ◆") {
 					break
 				}
-				if !strings.HasPrefix(next, "    ") {
+				if !strings.HasPrefix(next, "      ") {
 					t.Errorf("continuation not hung: %q", next)
 				}
 				hung++

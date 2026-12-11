@@ -102,7 +102,7 @@ func TestCodeColorCutLine(t *testing.T) {
 		t.Errorf("cut line = %q", got)
 	}
 	// The ellipsis is on the ground of the box only: no ink of the cut token.
-	if !strings.Contains(cut, "\x1b[m\x1b[48;2;42;47;58m…\x1b[m") {
+	if !strings.Contains(cut, "\x1b[m\x1b[48;2;35;39;49m…\x1b[m") {
 		t.Errorf("ellipsis follows an open color: %q", cut)
 	}
 }
