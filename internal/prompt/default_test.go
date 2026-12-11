@@ -38,6 +38,8 @@ func TestDefaultCoversEveryBehavior(t *testing.T) {
 		"next step on resume":         "「次へ進んで」",
 		"check merged before next":    "マージされたかを",
 		"ci checks":                   "gh pr checks",
+		"ci only for open prs":        "開いている PR への手直し",
+		"no ci check for next step":   "この CI の確かめは要りません",
 		"ci failed log":               "gh run view --log-failed",
 		"no waiting for ci":           "`gh run watch` などで待たない",
 		"plan non-goals heading":      "## この計画に入れないこと",
