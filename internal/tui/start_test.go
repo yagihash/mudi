@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -175,4 +176,129 @@ func TestStartScreenClosesWhenTheIssueIsNoLongerStartable(t *testing.T) {
 func update(m Model, msg tea.Msg) (Model, tea.Cmd) {
 	next, cmd := m.Update(msg)
 	return next.(Model), cmd
+}
+
+func TestEnterOnNotStartedOpensTheStartScreenAndEscStartsNothing(t *testing.T) {
+	f := &fakeActions{}
+	m := moveTo(newActing(t, f), 2)
+	m, cmd := special(m, tea.KeyEnter)
+	if m.start == nil || cmd != nil || m.busy || len(f.calls) != 0 {
+		t.Fatalf("start = %v, cmd = %v, calls = %q", m.start, cmd, f.calls)
+	}
+	m = typeText(m, "never sent")
+	m, cmd = special(m, tea.KeyEscape)
+	if m.start != nil || cmd != nil || len(f.calls) != 0 {
+		t.Errorf("after esc: start = %v, calls = %q", m.start, f.calls)
+	}
+	if got := strip(m.render()); !strings.Contains(got, "Not started") {
+		t.Errorf("not back on the list:\n%s", got)
+	}
+}
+
+func TestStartSendsThePolicyAndGoesBackToTheList(t *testing.T) {
+	for _, c := range []struct {
+		name, typed, want string
+		queued            bool
+		msg               string
+	}{
+		{"policy", "use go 1.22", "use go 1.22", false, "Started a session for #2."},
+		{"empty", "", "", false, "Started a session for #2."},
+		{"queued", "x", "x", true, "Queued a session for #2."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeActions{queued: c.queued}
+			m := moveTo(newActing(t, f), 2)
+			m, cmd := startFromList(t, m, c.typed)
+			if m.start != nil {
+				t.Error("the start screen stayed")
+			}
+			m = settle(t, m, cmd)
+			if got := strings.Join(f.calls, ","); got != "Start(2)" || f.policies[0] != c.want {
+				t.Errorf("calls = %s, policies = %q", got, f.policies)
+			}
+			if got := lastMessage(m); got != c.msg {
+				t.Errorf("message = %q, want %q", got, c.msg)
+			}
+		})
+	}
+}
+
+func TestStartKeepsLineBreaksOfThePolicy(t *testing.T) {
+	f := &fakeActions{}
+	m := moveTo(newActing(t, f), 2)
+	m, _ = special(m, tea.KeyEnter)
+	m = typeText(m, "a")
+	m, _ = update(m, tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
+	m = typeText(m, "b")
+	m, cmd := special(m, tea.KeyEnter)
+	settle(t, m, cmd)
+	if len(f.policies) != 1 || f.policies[0] != "a\nb" {
+		t.Errorf("policies = %q", f.policies)
+	}
+}
+
+func TestFailedStartOpensTheStartScreenAgainWithTheTypedText(t *testing.T) {
+	f := &fakeActions{err: errors.New("no slot")}
+	m := moveTo(newActing(t, f), 2)
+	m, cmd := startFromList(t, m, "keep me")
+	m = settle(t, m, cmd)
+	if m.start == nil || string(m.start.input.text) != "keep me" {
+		t.Fatalf("start = %+v", m.start)
+	}
+	got := strip(m.render())
+	if !strings.Contains(got, "▎keep me█") || !strings.Contains(got, "Could not start the session for #2: no slot") {
+		t.Errorf("screen:\n%s", got)
+	}
+	// typing clears the error, and a second try sends the same text once
+	f.err = nil
+	m = typeText(m, "!")
+	if got := strip(m.render()); strings.Contains(got, "no slot") {
+		t.Errorf("error stayed after typing:\n%s", got)
+	}
+	m, cmd = special(m, tea.KeyEnter)
+	m = settle(t, m, cmd)
+	if m.start != nil || f.policies[len(f.policies)-1] != "keep me!" {
+		t.Errorf("start = %v, policies = %q", m.start, f.policies)
+	}
+}
+
+func TestFailedWithoutASessionIdOpensTheStartScreenAndRetriesWithThePolicy(t *testing.T) {
+	f := &fakeActions{startsOver: true}
+	m := moveTo(newActing(t, f), 5)
+	m, cmd := special(m, tea.KeyEnter)
+	if m.start == nil || cmd != nil || len(f.calls) != 0 {
+		t.Fatalf("start = %v, calls = %q", m.start, f.calls)
+	}
+	m = typeText(m, "try again")
+	m, cmd = special(m, tea.KeyEnter)
+	m = settle(t, m, cmd)
+	if got := strings.Join(f.calls, ","); got != "Retry(5)" || f.policies[0] != "try again" {
+		t.Errorf("calls = %s, policies = %q", got, f.policies)
+	}
+	if got := lastMessage(m); got != "Retrying the session for #5." {
+		t.Errorf("message = %q", got)
+	}
+}
+
+func TestFailedWithASessionIdStillContinuesAtOnce(t *testing.T) {
+	f := &fakeActions{startsOver: false}
+	m := moveTo(newActing(t, f), 5)
+	m, cmd := special(m, tea.KeyEnter)
+	if m.start != nil {
+		t.Fatal("the start screen opened for a session that resumes")
+	}
+	settle(t, m, cmd)
+	if got := strings.Join(f.calls, ","); got != "Retry(5)" || f.policies[0] != "" {
+		t.Errorf("calls = %s, policies = %q", got, f.policies)
+	}
+}
+
+func TestAnswerAndRequestFixDoNotOpenTheStartScreen(t *testing.T) {
+	for _, n := range []int{3, 4} { // asks, in review
+		m := moveTo(newActing(t, &fakeActions{}), n)
+		m, _ = special(m, tea.KeyEnter)
+		if m.start != nil || m.input == nil {
+			t.Errorf("#%d: start = %v, input = %v", n, m.start, m.input)
+		}
+	}
 }

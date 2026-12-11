@@ -72,7 +72,7 @@ func TestListKeyLineAndEnterOfOtherIssuesAreUnchanged(t *testing.T) {
 		t.Errorf("list on the plan:\n%s", got)
 	}
 	m, _ = press(m, "k")
-	m, cmd := press(m, "enter") // on "fresh"
+	m, cmd := startFromList(t, m, "") // on "fresh"
 	m = settle(t, m, cmd)
 	if m.plan != nil || strings.Join(f.calls, ",") != "Start(2)" {
 		t.Errorf("plan = %v, calls = %q", m.plan, f.calls)

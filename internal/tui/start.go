@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"context"
+	"fmt"
 	"image/color"
 	"strconv"
 	"strings"
@@ -247,5 +249,30 @@ func (m Model) updateStart(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// submitStart is what enter does on the start screen.
-func (m Model) submitStart() (Model, tea.Cmd) { return m, nil }
+// submitStart is what enter does on the start screen: it starts the session
+// (or runs the failed one again from the start) with the typed policy, an
+// empty one going by the issue alone, and goes back to the list. When it
+// fails, the start screen is opened again with the typed text and the error.
+func (m Model) submitStart() (Model, tea.Cmd) {
+	v := m.start
+	acts, n, policy := m.opts.Actions, v.number, string(v.input.text)
+	next, cmd := m.act("starting…", func() actedMsg {
+		if v.action == state.ActionRetry {
+			err := acts.Retry(context.Background(), n, policy)
+			return actedMsg{text: fmt.Sprintf("Retrying the session for #%d.", n), err: err, reopenStart: v,
+				failed: fmt.Sprintf("Could not retry the session for #%d: ", n)}
+		}
+		queued, err := acts.Start(context.Background(), n, policy)
+		switch {
+		case err != nil:
+			return actedMsg{err: err, reopenStart: v, failed: fmt.Sprintf("Could not start the session for #%d: ", n)}
+		case queued:
+			return actedMsg{text: fmt.Sprintf("Queued a session for #%d.", n)}
+		}
+		return actedMsg{text: fmt.Sprintf("Started a session for #%d.", n)}
+	})
+	if cmd != nil {
+		next.start = nil
+	}
+	return next, cmd
+}
