@@ -21,18 +21,18 @@ func TestPlanMarkdownPlain(t *testing.T) {
 		w        int
 		want     []string
 	}{
-		{"h1 band", "# Title", 20, []string{"▍ Title             "}},
-		{"h2 rule", "## Steps", 20, []string{"▌ Steps " + strings.Repeat("━", 12)}},
-		{"h3", "### Sub", 20, []string{"▸ Sub"}},
+		{"h1 band", "# Title", 20, []string{"  Title             "}},
+		{"h2 rule", "## Steps", 20, []string{"  Steps", "  " + strings.Repeat("─", 5)}},
+		{"h3", "### Sub", 20, []string{"  Sub"}},
 		{"number badge", "1. first", 20, []string{"   1  first"}},
-		{"number hang", "1. aaa bbb ccc\n\n2. ddd", 10, []string{"   1  aaa", "      bbb", "      ccc", "", "   2  ddd"}},
+		{"number hang", "1. aaa bbb ccc\n\n2. ddd", 10, []string{"   1  aaa", "      bbb", "      ccc", "   2  ddd"}},
 		{"number continuation", "1. one\n   more text here\n2. two", 12, []string{"   1  one", "      more", "      text", "      here", "   2  two"}},
 		{"bold", "a **b** c", 20, []string{"  a b c"}},
 		{"code", "run `go test` now", 30, []string{"  run \u00a0go test\u00a0 now"}},
 		{"em", "a _b_ and *c*", 30, []string{"  a b and c"}},
 		{"unclosed", "a **b and `c and _d", 30, []string{"  a **b and `c and _d"}},
 		{"snake", "use snake_case_name here", 30, []string{"  use snake_case_name here"}},
-		{"bullet", "- one\n* two three four", 10, []string{"  ◆ one", "  ◆ two", "    three", "    four"}},
+		{"bullet", "- one\n* two three four", 10, []string{"  • one", "  • two", "    three", "    four"}},
 		{"link", "see [the docs](https://x.example/a) ok", 40, []string{"  see the docs ok"}},
 		{"paragraph", "plain\nlines", 20, []string{"  plain", "  lines"}},
 		{"control", "a\x1b[31mred\x07", 20, []string{"  a[31mred"}},
@@ -90,7 +90,7 @@ func TestPlanMarkdownWidth(t *testing.T) {
 	for i, l := range ls {
 		if strings.HasPrefix(l, "   1  ") || strings.HasPrefix(l, "   2  ") {
 			for _, next := range ls[i+1:] {
-				if next == "" || strings.HasPrefix(next, "   2 ") || strings.HasPrefix(next, "  ◆") {
+				if next == "" || strings.HasPrefix(next, "   2 ") || strings.HasPrefix(next, "  •") {
 					break
 				}
 				if !strings.HasPrefix(next, "      ") {
@@ -109,8 +109,12 @@ func TestPlanMarkdownRule(t *testing.T) {
 	for _, w := range []int{8, 20, 60} {
 		ls := plainLines(planMarkdown("## Heading", w))
 		last := ls[len(ls)-1]
-		if ansi.StringWidth(last) != w {
-			t.Errorf("w=%d: rule line %q is %d wide", w, last, ansi.StringWidth(last))
+		widest := 0
+		for _, l := range ls[:len(ls)-1] {
+			widest = max(widest, ansi.StringWidth(l))
+		}
+		if want := "  " + strings.Repeat("─", widest-2); last != want {
+			t.Errorf("w=%d: line under the heading is %q, want %q", w, last, want)
 		}
 	}
 }

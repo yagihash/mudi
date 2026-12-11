@@ -44,8 +44,8 @@ var (
 // markdown.go uses these, and no state is shown in them, so a pink, a lilac or
 // a red on the screen is never a status.
 var (
-	inkPink       color.Color = lipgloss.Color("212")     // h2, numbers, bullets, quote bars, code tags
-	inkPinkDim    color.Color = lipgloss.Color("96")      // the rule of h2, the rule line
+	inkPink       color.Color = lipgloss.Color("212")     // h2, numbers, top-level bullets, quote bars, code tags
+	inkPinkDim    color.Color = lipgloss.Color("96")      // the line under h2, nested bullets, the rule line
 	inkPinkLight  color.Color = lipgloss.Color("218")     // h3
 	inkLilac      color.Color = lipgloss.Color("183")     // links, issue references, the alt of an image
 	inkH1Ground   color.Color = lipgloss.Color("#3a1f38") // the band of h1
