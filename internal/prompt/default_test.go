@@ -32,6 +32,14 @@ func TestDefaultCoversEveryBehavior(t *testing.T) {
 		"plan steps heading":          "## 手順",
 		"plan numbered list":          "1. **何をするか**",
 		"plan repo format":            "`owner/name`",
+		"ordered work heading":        "### 順番のある仕事",
+		"all stages up front":         "最初に全部の段を入れます",
+		"waiting stage names target":  "どの sub-issue の PR のマージを待つか",
+		"next step on resume":         "「次へ進んで」",
+		"check merged before next":    "マージされたかを",
+		"ci checks":                   "gh pr checks",
+		"ci failed log":               "gh run view --log-failed",
+		"no waiting for ci":           "`gh run watch` などで待たない",
 		"plan non-goals heading":      "## この計画に入れないこと",
 	}
 	for name, want := range cases {
