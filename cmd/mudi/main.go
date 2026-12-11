@@ -28,9 +28,7 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	return runWith(args, stdout, stderr, func() (runner.Publisher, error) {
-		return github.NewClient(github.Options{})
-	})
+	return runWith(args, stdout, stderr, sessionGitHub(github.Options{}))
 }
 
 // runWith is run with the way to reach GitHub given, so a test can point the
