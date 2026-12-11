@@ -538,13 +538,19 @@ const (
 )
 
 // judgeEnd is the one place that decides whether claude's end counts as a
-// failure. Without a result line it always does. With one, it is endStopped
-// when mudi had sent its signals (stopped) and claude then died of SIGTERM or
-// SIGKILL, or exited with the code of a shell for those (128+signal; node does
-// this on SIGTERM), or exited cleanly. It is endClean when claude exited 0 by
-// itself. Wait reports exec.ErrWaitDelay only for a claude that exited with 0
-// while something outside its group held stderr open; that alone is no
-// failure. Any other code, or a signal mudi did not send, is a failure.
+// failure. stopped says mudi sent its signals after the result line; werr is
+// what Wait returned.
+//
+//   - Without a result line: endClean if werr is nil, else endFailed.
+//   - With one and a nil werr: endClean, even if mudi had stopped claude (it
+//     exited 0 anyway, so there is nothing to note).
+//   - With one and exec.ErrWaitDelay (Wait reports it only for a claude that
+//     exited 0 while something outside its group held stderr open): endStopped
+//     if mudi had stopped claude, else endClean. Not a failure either way.
+//   - With one and any other werr: endFailed unless mudi had stopped claude and
+//     it died of SIGTERM or SIGKILL, or exited with the code of a shell for
+//     those (128+signal; node does this on SIGTERM); that is endStopped. Any
+//     other code, or a signal mudi did not send, is endFailed.
 func judgeEnd(stopped, haveResult bool, werr error, ps *os.ProcessState) claudeEnd {
 	if !haveResult {
 		if werr == nil {
