@@ -110,7 +110,8 @@ func (m Model) enter() (Model, tea.Cmd) {
 		default:
 			return m.act("retrying…", func() actedMsg {
 				err := acts.Retry(context.Background(), n, "")
-				return actedMsg{text: fmt.Sprintf("Retrying the session for #%d.", n), err: err}
+				return actedMsg{text: fmt.Sprintf("Retrying the session for #%d.", n), err: err,
+					failed: fmt.Sprintf("Could not retry the session for #%d: ", n)}
 			})
 		}
 	}

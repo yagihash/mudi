@@ -22,7 +22,9 @@ type fakeActions struct {
 	// startsOver is what RetryStartsOver says; policies are the policies Start
 	// and Retry were given.
 	startsOver bool
-	policies   []string
+	// startsOverErr is the error RetryStartsOver returns.
+	startsOverErr error
+	policies      []string
 }
 
 func (f *fakeActions) Start(_ context.Context, n int, policy string) (bool, error) {
@@ -38,7 +40,7 @@ func (f *fakeActions) RequestFix(_ context.Context, n int, text string) error {
 	f.calls = append(f.calls, fmt.Sprintf("RequestFix(%d,%q)", n, text))
 	return f.err
 }
-func (f *fakeActions) RetryStartsOver(int) (bool, error) { return f.startsOver, nil }
+func (f *fakeActions) RetryStartsOver(int) (bool, error) { return f.startsOver, f.startsOverErr }
 func (f *fakeActions) Retry(_ context.Context, n int, policy string) error {
 	f.calls = append(f.calls, fmt.Sprintf("Retry(%d)", n))
 	f.policies = append(f.policies, policy)
@@ -479,4 +481,31 @@ func TestPasteGoesToTheListInput(t *testing.T) {
 	if m.listInput() == nil || string(m.listInput().text) != "one\ntwo" || m.startScreen() != nil || m.planScreen() != nil {
 		t.Errorf("input = %+v", m.listInput())
 	}
+}
+
+func TestRetryStartsOverErrorIsShown(t *testing.T) {
+	f := &fakeActions{startsOverErr: errors.New("no log")}
+	m := moveTo(newActing(t, f), 5)
+	m, cmd := special(m, tea.KeyEnter)
+	if cmd != nil || m.startScreen() != nil || len(f.calls) != 0 {
+		t.Fatalf("cmd=%v start=%v calls=%q", cmd != nil, m.startScreen(), f.calls)
+	}
+	if got := lastMessage(m); got != "Could not read the session of #5: no log" {
+		t.Errorf("message = %q", got)
+	}
+}
+
+func TestImmediateRetryErrorHasThePrefixAndWhileRunningSaysRetrying(t *testing.T) {
+	f := &fakeActions{err: errors.New("boom")}
+	m := moveTo(newActing(t, f), 5)
+	m, cmd := special(m, tea.KeyEnter)
+	if got := lastMessage(m); got != "retrying…" {
+		t.Errorf("message while running = %q", got)
+	}
+	m = settle(t, m, cmd)
+	got := lastMessage(m)
+	if got != "Could not retry the session for #5: boom" {
+		t.Errorf("message = %q", got)
+	}
+	t.Logf("view:\n%s", strip(m.render()))
 }

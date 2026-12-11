@@ -302,3 +302,41 @@ func TestAnswerAndRequestFixDoNotOpenTheStartScreen(t *testing.T) {
 		}
 	}
 }
+
+func TestStartPgUpMovesAfterTheInputShrinks(t *testing.T) {
+	m := startModel(t, numberedBody(30), 60, 14)
+	rng := func(m Model) string {
+		lines := strings.Split(strip(m.render()), "\n")
+		return strings.TrimSpace(lines[len(lines)-2])
+	}
+	m = typeText(m, "a")
+	for i := 0; i < 5; i++ {
+		m, _ = update(m, tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
+		m = typeText(m, "b")
+	}
+	for i := 0; i < 80; i++ {
+		m, _ = special(m, tea.KeyPgDown)
+	}
+	for i := 0; i < 10; i++ { // takes the five extra lines out again
+		m, _ = special(m, tea.KeyBackspace)
+	}
+	at := rng(m)
+	m, _ = special(m, tea.KeyPgUp)
+	// one page back from the end that is shown, not from the stale offset
+	if got := rng(m); at != "53–59 of 59" || got != "47–53 of 59" {
+		t.Errorf("at the end %q, after the first pgup %q", at, got)
+	}
+}
+
+func TestRetryFromTheStartScreenSaysRetryingWhileItRuns(t *testing.T) {
+	f := &fakeActions{startsOver: true}
+	m := moveTo(newActing(t, f), 5)
+	m, _ = special(m, tea.KeyEnter)
+	m, cmd := special(m, tea.KeyEnter)
+	if cmd == nil {
+		t.Fatal("enter did not start the retry")
+	}
+	if got := lastMessage(m); got != "retrying…" {
+		t.Errorf("message while running = %q", got)
+	}
+}
