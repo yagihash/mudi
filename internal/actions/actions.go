@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os/exec"
 	"runtime"
+	"strings"
 
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/runner"
@@ -45,6 +46,28 @@ func (a Actions) Instruction(n int) string {
 	return fmt.Sprintf("Handle issue https://%s/%s/issues/%d.", a.host(), a.Queue.Repo, n)
 }
 
+// instructionWith is Instruction with the user's policy added after
+// launch.PolicyHeading, line breaks kept. A policy that is empty or only
+// white space adds nothing, so the instruction is Instruction's.
+func (a Actions) instructionWith(n int, policy string) string {
+	policy = strings.TrimSpace(policy)
+	if policy == "" {
+		return a.Instruction(n)
+	}
+	return a.Instruction(n) + "\n\n" + launch.PolicyHeading + "\n" + policy
+}
+
+// RetryStartsOver says Retry of number starts from the first instruction, so
+// a policy can be given: the worktree's session failed and has no session id
+// to resume. It is the one place that decides this.
+func (a Actions) RetryStartsOver(number int) (bool, error) {
+	rec, ok, err := session.Load(workspace.WorktreePath(a.Queue.DataDir, a.Queue.Repo, number))
+	if err != nil {
+		return false, err
+	}
+	return ok && rec.State() == session.Failed && rec.SessionID() == "", nil
+}
+
 func (a Actions) options(prompt string, mode session.Mode) launch.Options {
 	return launch.Options{Options: runner.Options{
 		Prompt: prompt, SystemPrompt: a.SystemPrompt, Model: a.Model, Mode: mode,
@@ -52,9 +75,10 @@ func (a Actions) options(prompt string, mode session.Mode) launch.Options {
 }
 
 // Start begins a session for issue number; queued is true when the limit made
-// it wait for a free slot.
-func (a Actions) Start(_ context.Context, number int) (bool, error) {
-	return a.Queue.Begin(number, a.options(a.Instruction(number), session.ModeFresh))
+// it wait for a free slot. policy is how the user wants the issue handled; it
+// is added to the first instruction unless it is blank.
+func (a Actions) Start(_ context.Context, number int, policy string) (bool, error) {
+	return a.Queue.Begin(number, a.options(a.instructionWith(number, policy), session.ModeFresh))
 }
 
 // Answer continues the session of number with the user's answer.
@@ -91,10 +115,11 @@ func (a Actions) RevisePlan(_ context.Context, number int, text string) error {
 
 // Retry runs the failed session of number again. A session that failed while
 // working on a user's answer is run again with that answer; any other starts
-// again from the first instruction (Queue.Retry resumes when it can).
-func (a Actions) Retry(_ context.Context, number int) error {
+// again from the first instruction (Queue.Retry resumes when it can), with
+// policy added as Start does; a resumed or answer run ignores it.
+func (a Actions) Retry(_ context.Context, number int, policy string) error {
 	wt := workspace.WorktreePath(a.Queue.DataDir, a.Queue.Repo, number)
-	prompt, mode := a.Instruction(number), session.ModeFresh
+	prompt, mode := a.instructionWith(number, policy), session.ModeFresh
 	rec, ok, err := session.Load(wt)
 	if err != nil {
 		return err

@@ -126,7 +126,7 @@ func TestStartNamesTheIssueAndPassesTheModelAndSystemPrompt(t *testing.T) {
 	e := newEnv(t)
 	e.output(question)
 	a := e.actions(3)
-	queued, err := a.Start(context.Background(), 7)
+	queued, err := a.Start(context.Background(), 7, "")
 	if err != nil || queued {
 		t.Fatalf("Start = %v, %v", queued, err)
 	}
@@ -149,7 +149,7 @@ func TestStartAboveTheLimitIsQueuedAndStartingTwiceChangesNothing(t *testing.T) 
 	e := newEnv(t)
 	e.output(question)
 	a := e.actions(1)
-	if q, err := a.Start(context.Background(), 1); err != nil || q {
+	if q, err := a.Start(context.Background(), 1, ""); err != nil || q {
 		t.Fatalf("first Start = %v, %v", q, err)
 	}
 	// The first session is still alive or has ended; make it count as running
@@ -163,7 +163,7 @@ func TestStartAboveTheLimitIsQueuedAndStartingTwiceChangesNothing(t *testing.T) 
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		q, err := a.Start(context.Background(), 2)
+		q, err := a.Start(context.Background(), 2, "")
 		if err != nil || !q {
 			t.Fatalf("Start #%d = %v, %v; want queued", i, q, err)
 		}
@@ -180,7 +180,7 @@ func TestAnswerAndRequestFixResumeTheSessionWithTheUsersWords(t *testing.T) {
 	e := newEnv(t)
 	e.output(question)
 	a := e.actions(3)
-	if _, err := a.Start(context.Background(), 7); err != nil {
+	if _, err := a.Start(context.Background(), 7, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.waitKind(7, state.KindNeedsInput)
@@ -212,7 +212,7 @@ func TestAnswerReachesClaudeWithItsLineBreaksAsTheArgumentAfterDashDash(t *testi
 	e := newEnv(t)
 	e.output(question)
 	a := e.actions(3)
-	if _, err := a.Start(context.Background(), 7); err != nil {
+	if _, err := a.Start(context.Background(), 7, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.waitKind(7, state.KindNeedsInput)
@@ -255,13 +255,13 @@ func TestAnswerWithoutASessionFails(t *testing.T) {
 func TestRetryOfAFailedFirstRunStartsAgainWithTheInstruction(t *testing.T) {
 	e := newEnv(t) // no "out": claude exits 1
 	a := e.actions(3)
-	if _, err := a.Start(context.Background(), 7); err != nil {
+	if _, err := a.Start(context.Background(), 7, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitEnded(t, e, 7, state.Failed)
 
 	e.output(question)
-	if err := a.Retry(context.Background(), 7); err != nil {
+	if err := a.Retry(context.Background(), 7, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.waitKind(7, state.KindNeedsInput)
@@ -275,7 +275,7 @@ func TestRetryOfAFailedAnswerRunsTheSameAnswerAgain(t *testing.T) {
 	e := newEnv(t)
 	e.output(question)
 	a := e.actions(3)
-	if _, err := a.Start(context.Background(), 7); err != nil {
+	if _, err := a.Start(context.Background(), 7, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.waitKind(7, state.KindNeedsInput)
@@ -289,7 +289,7 @@ func TestRetryOfAFailedAnswerRunsTheSameAnswerAgain(t *testing.T) {
 	waitEnded(t, e, 7, state.Failed)
 
 	e.output(done)
-	if err := a.Retry(context.Background(), 7); err != nil {
+	if err := a.Retry(context.Background(), 7, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitEnded(t, e, 7, state.Commented)
@@ -307,7 +307,7 @@ func TestRetryOfAnAnswerThatNeverReachedTheLogSendsItAgain(t *testing.T) {
 	e := newEnv(t)
 	e.output(question)
 	a := e.actions(3)
-	if _, err := a.Start(context.Background(), 7); err != nil {
+	if _, err := a.Start(context.Background(), 7, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.waitKind(7, state.KindNeedsInput)
@@ -325,7 +325,7 @@ func TestRetryOfAnAnswerThatNeverReachedTheLogSendsItAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.output(done)
-	if err := a.Retry(context.Background(), 7); err != nil {
+	if err := a.Retry(context.Background(), 7, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitEnded(t, e, 7, state.Commented)
@@ -470,7 +470,7 @@ func TestRequestFixAfterCleanupWaitsForASlotThenStartsFresh(t *testing.T) {
 	e := newEnv(t)
 	e.output(done)
 	a := e.actions(1)
-	if _, err := a.Start(context.Background(), 1); err != nil {
+	if _, err := a.Start(context.Background(), 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.waitKind(1, state.KindEnded)
@@ -507,7 +507,7 @@ func TestRequestFixOnAQueuedIssueIsRefusedAndNothingChanges(t *testing.T) {
 	e := newEnv(t)
 	e.output(question)
 	a := e.actions(1)
-	if _, err := a.Start(context.Background(), 1); err != nil {
+	if _, err := a.Start(context.Background(), 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.waitKind(1, state.KindNeedsInput)

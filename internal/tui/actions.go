@@ -19,14 +19,14 @@ import (
 type Actions interface {
 	// Start begins a session for the issue. queued is true when the limit of
 	// running sessions made it wait for a free slot.
-	Start(ctx context.Context, number int) (queued bool, err error)
+	Start(ctx context.Context, number int, policy string) (queued bool, err error)
 	// Answer sends the user's answer to a session that needs input.
 	Answer(ctx context.Context, number int, text string) error
 	// RequestFix asks the session of an issue that is in review to change
 	// its work; it continues the same session.
 	RequestFix(ctx context.Context, number int, text string) error
 	// Retry runs a failed session again.
-	Retry(ctx context.Context, number int) error
+	Retry(ctx context.Context, number int, policy string) error
 	// Approve resumes the session of an issue stopped with a plan, with the
 	// plan approved.
 	Approve(ctx context.Context, number int) error
@@ -94,7 +94,7 @@ func (m Model) enter() (Model, tea.Cmd) {
 		m.plan = &planView{number: n}
 	case state.ActionStart:
 		return m.act("starting…", func() actedMsg {
-			queued, err := acts.Start(context.Background(), n)
+			queued, err := acts.Start(context.Background(), n, "")
 			switch {
 			case err != nil:
 				return actedMsg{err: err}
@@ -105,7 +105,7 @@ func (m Model) enter() (Model, tea.Cmd) {
 		})
 	case state.ActionRetry:
 		return m.act("retrying…", func() actedMsg {
-			err := acts.Retry(context.Background(), n)
+			err := acts.Retry(context.Background(), n, "")
 			return actedMsg{text: fmt.Sprintf("Retrying the session for #%d.", n), err: err}
 		})
 	}

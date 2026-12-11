@@ -24,6 +24,7 @@ func TestDefaultCoversEveryBehavior(t *testing.T) {
 		"no writes to the issue repo": "管理用リポジトリには書き込まない",
 		"japanese":                    "日本語",
 		"fix heading":                 launch.FixHeading,
+		"policy heading":              launch.PolicyHeading,
 		"no browser":                  "ブラウザは開きません",
 		"no summary comment":          "まとめのコメントは書きません",
 	}

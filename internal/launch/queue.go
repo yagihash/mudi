@@ -71,6 +71,10 @@ func (q Queue) Retry(n int, o Options) (queued bool, err error) {
 // that starts over to make changes to existing pull requests.
 const FixHeading = "The user asks for these changes to the existing pull requests:"
 
+// PolicyHeading introduces the user's policy, how they want the issue handled,
+// in the first instruction of a new session.
+const PolicyHeading = "## How the user wants it handled"
+
 // Fix carries out the user's request for changes on issue n. It is the one
 // place that decides how: a worktree whose record has a session id continues
 // that session with text (as an answer); otherwise (the worktree was cleaned
