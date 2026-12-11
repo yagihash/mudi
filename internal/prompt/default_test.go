@@ -28,6 +28,11 @@ func TestDefaultCoversEveryBehavior(t *testing.T) {
 		"policy heading":              launch.PolicyHeading,
 		"no browser":                  "ブラウザは開きません",
 		"no summary comment":          "まとめのコメントは書きません",
+		"plan purpose heading":        "## 目的",
+		"plan steps heading":          "## 手順",
+		"plan numbered list":          "1. **何をするか**",
+		"plan repo format":            "`owner/name`",
+		"plan non-goals heading":      "## この計画に入れないこと",
 	}
 	for name, want := range cases {
 		if !strings.Contains(Default(), want) {
