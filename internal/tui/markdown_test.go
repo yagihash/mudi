@@ -394,3 +394,28 @@ func TestParseInlineLinearOnUnclosed(t *testing.T) {
 		}
 	}
 }
+
+// A line that is n times longer must take about n times the steps, whatever
+// markers it is full of and whether or not they allocate.
+func TestMarkdownStepsLinearOnUnclosed(t *testing.T) {
+	units := []string{"** a ", "~~ a ", "`` a ", "` a ``", "**a ", "~~a ", "`a ", "`a <!-- ", "<!-- `a "}
+	for _, unit := range units {
+		inline := func(n int) int {
+			steps := 0
+			parseInlineSteps(strings.Repeat(unit, n), &steps)
+			return steps
+		}
+		prose := func(n int) int {
+			steps := 0
+			noEnd := false
+			proseLineSteps([]string{strings.Repeat(unit, n)}, 0, &noEnd, &steps)
+			return steps
+		}
+		for name, f := range map[string]func(int) int{"parseInline": inline, "proseLine": prose} {
+			one, four := f(1000), f(4000)
+			if one == 0 || four > 5*one {
+				t.Errorf("%s %q: %d steps for 1000 units, %d for 4000", name, unit, one, four)
+			}
+		}
+	}
+}

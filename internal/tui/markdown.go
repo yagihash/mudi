@@ -62,7 +62,11 @@ const (
 // parseInline turns the markers of a line (**bold**, `code`, _em_, *em*,
 // [text](url)) into runs and drops them. A marker that is not closed stays as
 // text.
-func parseInline(s string) []run {
+func parseInline(s string) []run { return parseInlineSteps(s, nil) }
+
+// parseInlineSteps is parseInline that adds the steps it takes to *steps (when
+// not nil), so that a test can see how the work grows with the line.
+func parseInlineSteps(s string, steps *int) []run {
 	var out []run
 	var buf strings.Builder
 	flush := func() {
@@ -80,11 +84,12 @@ func parseInline(s string) []run {
 		return i+1 < len(rs) && rs[i] == rune(marker[0]) && rs[i+1] == rune(marker[1])
 	}
 	for i := 0; i < len(rs); {
+		step(steps)
 		r := rs[i]
 		switch {
 		case hasMarker(i, "**") && i+2 < len(rs) && !unicode.IsSpace(rs[i+2]):
 			if nextBold == nil {
-				nextBold = nextPair(rs, '*')
+				nextBold = nextPair(rs, '*', steps)
 			}
 			if j := nextBold[i+2]; j > i+2 {
 				flush()
@@ -94,7 +99,7 @@ func parseInline(s string) []run {
 			}
 		case hasMarker(i, "~~") && i+2 < len(rs) && !unicode.IsSpace(rs[i+2]):
 			if nextStrike == nil {
-				nextStrike = nextPair(rs, '~')
+				nextStrike = nextPair(rs, '~', steps)
 			}
 			if j := nextStrike[i+2]; j > i+2 {
 				flush()
@@ -104,7 +109,7 @@ func parseInline(s string) []run {
 			}
 		case r == '`':
 			if spanClose == nil {
-				spanClose = codeSpanCloses(rs)
+				spanClose = codeSpanCloses(len(rs), func(i int) bool { return rs[i] == '`' }, steps)
 			}
 			n := backtickCount(rs, i)
 			if c := spanClose[i]; c >= 0 {
@@ -157,10 +162,11 @@ func parseInline(s string) []run {
 
 // nextPair returns, for each index from, the first j >= from where rs[j] and
 // rs[j+1] are both m, or -1 (len(rs)+1 entries).
-func nextPair(rs []rune, m rune) []int {
+func nextPair(rs []rune, m rune, steps *int) []int {
 	next := make([]int, len(rs)+1)
 	next[len(rs)] = -1
 	for j := len(rs) - 1; j >= 0; j-- {
+		step(steps)
 		next[j] = next[j+1]
 		if rs[j] == m && j+1 < len(rs) && rs[j+1] == m {
 			next[j] = j
@@ -178,15 +184,27 @@ func backtickCount(rs []rune, i int) int {
 	return n
 }
 
-// codeSpanCloses returns, for each index i of a backtick, the start of the
-// first run of exactly as many backticks as the run at i has, after that run,
-// or -1: the same decision as codeSpanEnd, made for every i in one pass.
-func codeSpanCloses(rs []rune) []int {
-	closes := make([]int, len(rs))
+// step counts one unit of work in *steps, when there is a counter.
+func step(steps *int) {
+	if steps != nil {
+		*steps++
+	}
+}
+
+// codeSpanCloses is the one place that decides where a code span ends, for
+// parseInline (over runes) and proseLine (over bytes): isTick says whether
+// index i of a text of n elements is a backtick. It returns, for each index i
+// of a backtick, the start of the first run of exactly as many backticks as
+// the run at i has, after that run, or -1 (as in CommonMark, a longer or
+// shorter run is code). It reads the text once, from the end, so a line full
+// of backticks that never close is read in linear time.
+func codeSpanCloses(n int, isTick func(i int) bool, steps *int) []int {
+	closes := make([]int, n)
 	last := map[int]int{} // run length -> start of the nearest maximal run after
 	count := 0            // length of the backtick run that starts at i
-	for i := len(rs) - 1; i >= 0; i-- {
-		if rs[i] != '`' {
+	for i := n - 1; i >= 0; i-- {
+		step(steps)
+		if !isTick(i) {
 			count = 0
 			closes[i] = -1
 			continue
@@ -197,7 +215,7 @@ func codeSpanCloses(rs []rune) []int {
 		} else {
 			closes[i] = -1
 		}
-		if i == 0 || rs[i-1] != '`' {
+		if i == 0 || !isTick(i-1) {
 			last[count] = i
 		}
 	}
@@ -481,14 +499,23 @@ func fenceClose(line string) bool {
 // it is. *noEnd is set once a comment is found that nothing closes; it is
 // shared by the calls over one text.
 func proseLine(lines []string, i int, noEnd *bool) (out string, next int, keep bool) {
+	return proseLineSteps(lines, i, noEnd, nil)
+}
+
+// proseLineSteps is proseLine that adds the steps it takes to *steps (when not
+// nil), so that a test can see how the work grows with the line.
+func proseLineSteps(lines []string, i int, noEnd *bool, steps *int) (out string, next int, keep bool) {
 	var b strings.Builder
+	var spanClose []int // codeSpanCloses of line, found once when it has a backtick
 	cut := false
 	line := lines[i]
 	for p := 0; p < len(line); {
+		step(steps)
 		switch {
 		case !*noEnd && strings.HasPrefix(line[p:], "<!--"):
 			if k, q, ok := commentEnd(lines, i, p+4); ok {
 				i, line, p, cut = k, lines[k], q, true
+				spanClose = nil
 				continue
 			}
 			// No "-->" is left anywhere after this point, so no later
@@ -497,9 +524,13 @@ func proseLine(lines []string, i int, noEnd *bool) (out string, next int, keep b
 			*noEnd = true
 		case line[p] == '`':
 			n := backtickRun(line[p:])
-			if end := codeSpanEnd(line, p+n, n); end >= 0 {
-				b.WriteString(line[p:end])
-				p = end
+			if spanClose == nil {
+				l := line
+				spanClose = codeSpanCloses(len(l), func(i int) bool { return l[i] == '`' }, steps)
+			}
+			if c := spanClose[p]; c >= 0 {
+				b.WriteString(line[p : c+n])
+				p = c + n
 				continue
 			}
 			// No closing run: the backticks are text.
@@ -526,26 +557,6 @@ func codeSpanText(s string) string {
 		return s[1 : len(s)-1]
 	}
 	return s
-}
-
-// codeSpanEnd finds the end of a code span whose n backticks open before
-// line[from:]: the offset just after the first run of exactly n backticks, or
-// -1 when there is none (as in CommonMark, a longer or shorter run is code).
-// It is the one place that decides where a code span ends: parseInline and
-// proseLine both use it.
-func codeSpanEnd(line string, from, n int) int {
-	for p := from; p < len(line); {
-		if line[p] != '`' {
-			p++
-			continue
-		}
-		m := backtickRun(line[p:])
-		if m == n {
-			return p + m
-		}
-		p += m
-	}
-	return -1
 }
 
 // commentEnd finds the "-->" that closes a comment whose text starts at lines[i][from:]:
