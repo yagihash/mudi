@@ -23,6 +23,8 @@ const (
 	kindBold
 	kindCode
 	kindEm
+	kindStrike
+	kindLink
 )
 
 func (k kind) style() lipgloss.Style {
@@ -34,6 +36,10 @@ func (k kind) style() lipgloss.Style {
 		return s.Background(colorCode)
 	case kindEm:
 		return s.Foreground(colorGray)
+	case kindStrike:
+		return s.Strikethrough(true)
+	case kindLink:
+		return s.Underline(true)
 	}
 	return s
 }
@@ -41,7 +47,16 @@ func (k kind) style() lipgloss.Style {
 type run struct {
 	text string
 	kind kind
+	url  string // kindLink: where the OSC 8 link goes; "" is underlined only
 }
+
+// numberStyle is how the number of an ordered list item is shown.
+type numberStyle int
+
+const (
+	numbersGray  numberStyle = iota // a gray "1."
+	numbersBadge                    // a bold black number on a yellow ground
+)
 
 // parseInline turns the markers of a line (**bold**, `code`, _em_, *em*,
 // [text](url)) into runs and drops them. A marker that is not closed stays as
@@ -51,7 +66,7 @@ func parseInline(s string) []run {
 	var buf strings.Builder
 	flush := func() {
 		if buf.Len() > 0 {
-			out = append(out, run{buf.String(), kindPlain})
+			out = append(out, run{text: buf.String()})
 			buf.Reset()
 		}
 	}
@@ -70,14 +85,21 @@ func parseInline(s string) []run {
 		case strings.HasPrefix(rest, "**") && i+2 < len(rs) && !unicode.IsSpace(rs[i+2]):
 			if j := find(i+2, "**"); j > i+2 {
 				flush()
-				out = append(out, run{string(rs[i+2 : j]), kindBold})
+				out = append(out, run{text: string(rs[i+2 : j]), kind: kindBold})
+				i = j + 2
+				continue
+			}
+		case strings.HasPrefix(rest, "~~") && i+2 < len(rs) && !unicode.IsSpace(rs[i+2]):
+			if j := find(i+2, "~~"); j > i+2 {
+				flush()
+				out = append(out, run{text: string(rs[i+2 : j]), kind: kindStrike})
 				i = j + 2
 				continue
 			}
 		case r == '`':
 			if j := find(i+1, "`"); j > i+1 {
 				flush()
-				out = append(out, run{string(rs[i+1 : j]), kindCode})
+				out = append(out, run{text: string(rs[i+1 : j]), kind: kindCode})
 				i = j + 1
 				continue
 			}
@@ -85,13 +107,29 @@ func parseInline(s string) []run {
 			(r == '*' || i == 0 || !isWordRune(rs[i-1])):
 			if j := closeEm(rs, i+1, r); j > 0 {
 				flush()
-				out = append(out, run{string(rs[i+1 : j]), kindEm})
+				out = append(out, run{text: string(rs[i+1 : j]), kind: kindEm})
 				i = j + 1
 				continue
 			}
+		case r == '!' && i+1 < len(rs) && rs[i+1] == '[':
+			if alt, _, n, ok := parseLink(rs[i+1:], true); ok {
+				flush()
+				out = append(out, run{text: "[image: " + alt + "]", kind: kindEm})
+				i += 1 + n
+				continue
+			}
 		case r == '[':
-			if text, n, ok := parseLink(rs[i:]); ok {
-				buf.WriteString(text)
+			if text, url, n, ok := parseLink(rs[i:], false); ok {
+				flush()
+				out = append(out, run{text: text, kind: kindLink, url: openableURL(url)})
+				i += n
+				continue
+			}
+		case (r == 'h') && (i == 0 || !isWordRune(rs[i-1])):
+			if n := bareURLLen(rs[i:]); n > 0 {
+				flush()
+				u := string(rs[i : i+n])
+				out = append(out, run{text: u, kind: kindLink, url: openableURL(u)})
 				i += n
 				continue
 			}
@@ -124,9 +162,10 @@ func closeEm(rs []rune, from int, m rune) int {
 	return -1
 }
 
-// parseLink reads [text](url) at the start of rs and returns the text and the
-// number of runes it took.
-func parseLink(rs []rune) (string, int, bool) {
+// parseLink reads [text](url) at the start of rs and returns the text, the url
+// and the number of runes it took. The text of a link is not empty; the alt of
+// an image may be.
+func parseLink(rs []rune, image bool) (text, url string, n int, ok bool) {
 	end := -1
 	for j := 1; j < len(rs); j++ {
 		if rs[j] == ']' {
@@ -134,18 +173,65 @@ func parseLink(rs []rune) (string, int, bool) {
 			break
 		}
 	}
-	if end < 2 || end+1 >= len(rs) || rs[end+1] != '(' {
-		return "", 0, false
+	if end < 1 || (end < 2 && !image) || end+1 >= len(rs) || rs[end+1] != '(' {
+		return "", "", 0, false
 	}
 	for j := end + 2; j < len(rs); j++ {
 		if rs[j] == ')' {
-			return string(rs[1:end]), j + 1, true
+			return string(rs[1:end]), string(rs[end+2 : j]), j + 1, true
 		}
 		if unicode.IsSpace(rs[j]) {
-			return "", 0, false
+			return "", "", 0, false
 		}
 	}
-	return "", 0, false
+	return "", "", 0, false
+}
+
+// openableURL is u when it may become an OSC 8 link, and "" otherwise: only
+// http and https are opened, and nothing that holds a character a terminal
+// would take for part of the sequence.
+func openableURL(u string) string {
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		return ""
+	}
+	for _, r := range u {
+		if r <= ' ' || textsafe.IsUnsafe(r) {
+			return ""
+		}
+	}
+	return u
+}
+
+// bareURLLen is the number of runes of the http(s) URL that starts rs, or 0.
+// Punctuation that ends a sentence is not part of it.
+func bareURLLen(rs []rune) int {
+	rest := string(rs)
+	prefix := ""
+	switch {
+	case strings.HasPrefix(rest, "https://"):
+		prefix = "https://"
+	case strings.HasPrefix(rest, "http://"):
+		prefix = "http://"
+	default:
+		return 0
+	}
+	n := 0
+	for n < len(rs) && !unicode.IsSpace(rs[n]) {
+		n++
+	}
+	for n > len(prefix) {
+		last := rs[n-1]
+		if strings.ContainsRune(".,;:!?'\"", last) ||
+			(last == ')' && strings.Count(string(rs[:n]), "(") < strings.Count(string(rs[:n]), ")")) {
+			n--
+			continue
+		}
+		break
+	}
+	if n <= len(prefix) {
+		return 0
+	}
+	return n
 }
 
 // glyph is one grapheme of a text to lay out.
@@ -153,6 +239,7 @@ type glyph struct {
 	s    string
 	w    int
 	kind kind
+	url  string
 }
 
 func glyphs(runs []run) []glyph {
@@ -161,7 +248,7 @@ func glyphs(runs []run) []glyph {
 		for s := r.text; s != ""; {
 			g, w := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
 			s = s[len(g):]
-			out = append(out, glyph{g, w, r.kind})
+			out = append(out, glyph{g, w, r.kind, r.url})
 		}
 	}
 	return out
@@ -222,13 +309,18 @@ func renderCells(cs []glyph) string {
 	for i := 0; i < len(cs); {
 		j := i
 		var t strings.Builder
-		for j < len(cs) && cs[j].kind == cs[i].kind {
+		for j < len(cs) && cs[j].kind == cs[i].kind && cs[j].url == cs[i].url {
 			t.WriteString(cs[j].s)
 			j++
 		}
-		if cs[i].kind == kindPlain {
+		switch {
+		case cs[i].kind == kindPlain:
 			b.WriteString(t.String())
-		} else {
+		case cs[i].url != "":
+			b.WriteString(ansi.SetHyperlink(cs[i].url))
+			b.WriteString(cs[i].kind.style().Render(t.String()))
+			b.WriteString(ansi.ResetHyperlink())
+		default:
 			b.WriteString(cs[i].kind.style().Render(t.String()))
 		}
 		i = j
@@ -258,12 +350,26 @@ var (
 	bulletRe  = regexp.MustCompile(`^( *)[-*] +(.*)$`)
 )
 
-// planMarkdown lays the Markdown of a plan out as lines of at most w columns:
-// headings, numbered and bulleted lists, **bold**, `code`, _em_ and links. It
-// handles only these; every other line is a paragraph.
+// planMarkdown is the Markdown of a plan: numbers on the yellow badge.
 func planMarkdown(text string, w int) []string {
+	return renderMarkdown(text, w, numbersBadge)
+}
+
+var (
+	commentLineRe = regexp.MustCompile(`(?m)^[ \t]*<!--(?s:.*?)-->[ \t]*(?:\n|$)`)
+	commentRe     = regexp.MustCompile(`<!--(?s:.*?)-->`)
+)
+
+// renderMarkdown lays Markdown out as lines of at most w columns: headings,
+// numbered and bulleted lists, **bold**, `code`, _em_, ~~strike~~, links, bare
+// URLs and images. HTML comments are dropped. numbers is how the number of an
+// ordered list item is shown. Every other line is a paragraph.
+func renderMarkdown(text string, w int, numbers numberStyle) []string {
 	w = max(w, 1)
-	text = strings.TrimSpace(textsafe.Multiline(text))
+	text = textsafe.Multiline(text)
+	text = commentLineRe.ReplaceAllString(text, "")
+	text = commentRe.ReplaceAllString(text, "")
+	text = strings.TrimSpace(text)
 	var out []string
 	hang := 0 // the indent of the continuation of the last list item
 	for _, line := range strings.Split(text, "\n") {
@@ -278,9 +384,14 @@ func planMarkdown(text string, w int) []string {
 		case orderedRe.MatchString(line):
 			m := orderedRe.FindStringSubmatch(line)
 			n := len(m[1])
-			badge := style(toneNeedsInput).Bold(true).Render(" " + m[2] + " ")
-			lead := strings.Repeat(" ", n) + badge + " "
-			hang = n + len(m[2]) + 3
+			var lead string
+			if numbers == numbersBadge {
+				lead = strings.Repeat(" ", n) + style(toneNeedsInput).Bold(true).Render(" "+m[2]+" ") + " "
+				hang = n + len(m[2]) + 3
+			} else {
+				lead = strings.Repeat(" ", n) + paint(toneMuted, m[2]+".") + " "
+				hang = n + len(m[2]) + 2
+			}
 			out = append(out, block(lead, hang, parseInline(m[3]), w)...)
 		case bulletRe.MatchString(line):
 			m := bulletRe.FindStringSubmatch(line)
@@ -302,7 +413,7 @@ func planMarkdown(text string, w int) []string {
 func heading(level int, text string, w int) []string {
 	runs := parseInline(text)
 	for i := range runs {
-		if runs[i].kind != kindCode {
+		if k := runs[i].kind; k == kindPlain || k == kindEm {
 			runs[i].kind = kindBold
 		}
 	}
