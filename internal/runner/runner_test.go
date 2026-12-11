@@ -498,3 +498,72 @@ func TestClaudeThatExitsTwoRightAfterItsResultFails(t *testing.T) {
 		t.Errorf("a failure of claude's own was noted as a stop: %s", out)
 	}
 }
+
+// stderrHolder is the shell for a fake claude's child that leaves its process
+// group (setsid) and keeps stderr open; its pid goes to pidFile.
+func stderrHolder(pidFile string) string {
+	return "perl -e 'use POSIX; setsid(); $SIG{TERM}=\"IGNORE\"; open(F,\">\",$ARGV[0]); print F $$; close F; POSIX::pause()' '" + pidFile + "' >/dev/null &\n" +
+		"while [ ! -s '" + pidFile + "' ]; do :; done\n"
+}
+
+// TestClaudeThatExitsZeroByItselfWhileADescendantHoldsStderrIsDone: claude
+// printed its result and ended with 0 before mudi stopped it; the child that
+// holds stderr is no failure.
+func TestClaudeThatExitsZeroByItselfWhileADescendantHoldsStderrIsDone(t *testing.T) {
+	shortGraces(t)
+	// Longer than cmd.WaitDelay, as the real grace is, so that mudi's stop
+	// does not fire while Wait is still waiting for the child.
+	resultGrace = 5 * time.Second
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	reapPidFile(t, pidFile)
+	script := "#!/bin/sh\n" + stderrHolder(pidFile) +
+		"printf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\nexit 0\n"
+	rec, err, out := runFakeClaude(t, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State() != session.Written {
+		t.Fatalf("state = %v %q, want Written", rec.State(), rec.Error())
+	}
+	if strings.Contains(out, "mudi stopped it") {
+		t.Errorf("an exit on its own was noted as a stop: %s", out)
+	}
+}
+
+// TestClaudeThatExitsZeroOnSigtermWhileADescendantHoldsStderrIsDone: mudi
+// stops claude after its result, claude ends with 0, and a child outside the
+// group holds stderr (exec.ErrWaitDelay).
+func TestClaudeThatExitsZeroOnSigtermWhileADescendantHoldsStderrIsDone(t *testing.T) {
+	shortGraces(t)
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	reapPidFile(t, pidFile)
+	script := "#!/bin/sh\ntrap 'exit 0' TERM\n" + stderrHolder(pidFile) +
+		"printf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\ntail -f /dev/null & wait $!\n"
+	rec, err, out := runFakeClaude(t, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State() != session.Written {
+		t.Fatalf("state = %v %q, want Written", rec.State(), rec.Error())
+	}
+	if !strings.Contains(out, "mudi stopped it") {
+		t.Errorf("output has no note about the stop: %s", out)
+	}
+}
+
+// TestClaudeThatExitsZeroWithoutAResultWhileADescendantHoldsStderrFails: with
+// no result line the same end is still a failure.
+func TestClaudeThatExitsZeroWithoutAResultWhileADescendantHoldsStderrFails(t *testing.T) {
+	shortGraces(t)
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	reapPidFile(t, pidFile)
+	script := "#!/bin/sh\n" + stderrHolder(pidFile) +
+		"printf '%s\\n' '" + initLine + "'\nexit 0\n"
+	rec, err, _ := runFakeClaude(t, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State() != session.Failed {
+		t.Fatalf("state = %v, want Failed", rec.State())
+	}
+}
