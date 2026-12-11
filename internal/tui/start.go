@@ -228,10 +228,10 @@ func (m Model) updateStart(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 	switch msg.String() {
 	case "pgdown":
-		scroll(v.scroll + page)
+		scroll(min(v.scroll, m.startMaxScroll()) + page)
 		return m, nil
 	case "pgup":
-		scroll(v.scroll - page)
+		scroll(min(v.scroll, m.startMaxScroll()) - page)
 		return m, nil
 	}
 	in, k := v.input.press(msg)
@@ -257,7 +257,11 @@ func (m Model) updateStart(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 func (m Model) submitStart() (Model, tea.Cmd) {
 	v := m.startScreen()
 	acts, n, policy := m.opts.Actions, v.number, string(v.input.text)
-	next, cmd := m.act("starting…", func() actedMsg {
+	working := "starting…"
+	if v.action == state.ActionRetry {
+		working = "retrying…"
+	}
+	next, cmd := m.act(working, func() actedMsg {
 		if v.action == state.ActionRetry {
 			err := acts.Retry(context.Background(), n, policy)
 			return actedMsg{text: fmt.Sprintf("Retrying the session for #%d.", n), err: err, reopenStart: v,
