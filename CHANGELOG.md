@@ -1,5 +1,31 @@
 # Changelog
 
+## [v0.4.0](https://github.com/yagihash/mudi/compare/v0.3.0...v0.4.0) - 2026-12-11
+
+### Features
+- feat: add a Markdown layout for plans (planMarkdown) by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/134
+- feat: ask Claude to write plans in a fixed Markdown shape by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/135
+- feat: lay the plan screen out like the mock by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/136
+- feat: tell Claude to cut every stage of ordered work up front by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/138
+- feat: grow the plan Markdown layout into renderMarkdown (inline forms) by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/141
+- feat: render Markdown headings, nested lists, tasks, quotes, rules by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/142
+- feat: render Markdown code blocks and tables by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/143
+- feat(tui): show issue bodies and questions as Markdown by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/146
+### Bug Fixes
+- fix: reread the GitHub token periodically and on 401 by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/130
+- fix: make the screen and the session runner reread the GitHub token by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/131
+- fix: decide token origin once and read the token without holding the lock by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/133
+- fix: stop claude's process group when it does not exit after its result by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/137
+- fix: count open sub-issues without a PR in the list's PR column by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/139
+- fix: do not wait on stdout after stopping claude; keep claude's own exit errors by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/140
+- fix: limit rework's CI check to open PRs, pin next-step rework state by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/144
+- fix: do not fail a run mudi stopped after its result (143, held stderr) by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/145
+- fix(state): count a PR closing several sub-issues once by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/148
+- fix: keep Markdown within very narrow widths by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/147
+- fix(runner): do not fail a claude that exited 0 on its own after its result by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/149
+- fix(tui): decide where HTML comments go in one place by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/150
+- fix(tui): empty tasks, quotes in lists, cut code-box labels by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/151
+
 ## [v0.3.0](https://github.com/yagihash/mudi/compare/v0.2.0...v0.3.0) - 2026-12-11
 
 ### Features
