@@ -45,9 +45,13 @@ func TestParse(t *testing.T) {
 		{"unclosed", "query = \"(a\"\n", "query:", nil},
 		{"unopened", "query = \"a)\"\n", "query:", nil},
 		{"unterminated quote", "query = \"\\\"a)\"\n", "query:", nil},
-		{"paren in quotes", "query = \"\\\"a (b\\\" OR (c AND d)\"\n", "", func(t *testing.T, c Config) {}},
-		{"escaped quote in quotes", "query = \"\\\"a \\\\\\\" (\\\" x\"\n", "", func(t *testing.T, c Config) {}},
-		{"plain query", "query = \"is:open (label:a OR label:b)\"\n", "", func(t *testing.T, c Config) {}},
+		{"paren in quotes", "query = \"\\\"a (b\\\" OR (c AND d)\"\n", "", func(t *testing.T, c Config) { wantQuery(t, c, `"a (b" OR (c AND d)`) }},
+		{"escaped quote with paren after it", "query = \"\\\"a \\\\\\\" (\\\" x\"\n", "query:", nil},
+		{"escaped quote in quotes", "query = '\"a \\\" b\\\" c\" (d)'\n", "", func(t *testing.T, c Config) { wantQuery(t, c, `"a \" b\" c" (d)`) }},
+		{"plain query", "query = \"is:open (label:a OR label:b)\"\n", "", func(t *testing.T, c Config) { wantQuery(t, c, "is:open (label:a OR label:b)") }},
+		{"backslash escape hides a group end", "query = '\"a\\\" x) OR (y\"'\n", "query:", nil},
+		{"backslash escape hides a group start", "query = '\"a\\\" (x\" OR y)'\n", "query:", nil},
+		{"backslash before closing quote", "query = '\"a\\\\\" (b)'\n", "", func(t *testing.T, c Config) { wantQuery(t, c, `"a\\" (b)`) }},
 		{"unknown key", "foo = 1\n", "foo", nil},
 		{"wrong type", "max_sessions = \"3\"\n", "max_sessions", nil},
 		{"max_sessions zero", "max_sessions = 0\n", "max_sessions", nil},
@@ -149,4 +153,11 @@ func TestResolveRepo(t *testing.T) {
 			t.Errorf("got %v, %v", got, err)
 		}
 	})
+}
+
+func wantQuery(t *testing.T, c Config, want string) {
+	t.Helper()
+	if c.Query != want {
+		t.Errorf("Query = %q, want %q", c.Query, want)
+	}
 }

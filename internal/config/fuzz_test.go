@@ -7,6 +7,31 @@ import (
 	"unicode"
 )
 
+// wrapsAsOneGroup reports whether, outside double quotes, the parentheses of s
+// balance and its first "(" closes only at the last ")": the depth never
+// returns to 0 before the end, so an OR in the group cannot escape it.
+func wrapsAsOneGroup(s string, backslashEscapes bool) bool {
+	depth, quoted, opened := 0, false, false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case quoted && backslashEscapes && c == '\\':
+			i++
+		case c == '"':
+			quoted = !quoted
+		case quoted:
+		case c == '(':
+			depth++
+			opened = true
+		case c == ')':
+			depth--
+			if depth < 0 || (depth == 0 && i != len(s)-1) {
+				return false
+			}
+		}
+	}
+	return opened && !quoted && depth == 0
+}
+
 func FuzzParse(f *testing.F) {
 	for _, s := range []string{
 		"",
@@ -28,6 +53,8 @@ func FuzzParse(f *testing.F) {
 		`model = "x\u0085y"`,
 		`query = "a) OR (b"`,
 		`query = "\"a (b\" OR (c)"`,
+		`query = '"a\" x) OR (y"'`,
+		`query = '"a\\" (b)'`,
 		"query = \"line\\nbreak\\tand tab\"",
 	} {
 		f.Add(s)
@@ -37,8 +64,10 @@ func FuzzParse(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if err := checkQuery(c.Query); err != nil {
-			t.Fatalf("accepted query %q: %v", c.Query, err)
+		for _, escapes := range []bool{true, false} {
+			if !wrapsAsOneGroup("repo:x ("+c.Query+")", escapes) {
+				t.Fatalf("accepted query %q does not stay inside its group (backslash escapes: %v)", c.Query, escapes)
+			}
 		}
 		texts := []string{c.Query}
 		if m, ok := c.Model.Name(); ok {

@@ -176,6 +176,11 @@ func checkText(s string) error {
 // not pair up (`a) OR (b` would close the group early and let an OR escape the
 // repo: qualifier). Parentheses inside double quotes are not counted, and an
 // unterminated quote is rejected because it would hide the rest from this check.
+//
+// Whether GitHub reads a backslash inside quotes as an escape is not known, so
+// the condition must be well formed under both readings: with `\"` as an
+// escaped quote and with `\` as an ordinary character (where `"` closes the
+// quote). `"a\" x) OR (y"` is balanced under the first and not under the second.
 func checkQuery(s string) error {
 	if err := checkText(s); err != nil {
 		return err
@@ -183,10 +188,21 @@ func checkQuery(s string) error {
 	if strings.TrimSpace(s) == "" {
 		return errors.New("must not be empty")
 	}
+	for _, escapes := range []bool{true, false} {
+		if err := checkParens(s, escapes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkParens checks the parentheses and quotes of s under one reading of the
+// backslash inside double quotes.
+func checkParens(s string, backslashEscapes bool) error {
 	depth, quoted := 0, false
 	for i := 0; i < len(s); i++ {
 		switch c := s[i]; {
-		case quoted && c == '\\':
+		case quoted && backslashEscapes && c == '\\':
 			i++
 		case c == '"':
 			quoted = !quoted
