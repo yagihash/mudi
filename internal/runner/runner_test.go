@@ -333,3 +333,90 @@ func TestClaudeThatDoesNotExitAfterItsResultIsStopped(t *testing.T) {
 		t.Errorf("output has no note about the stop: %s", out)
 	}
 }
+
+// shortGraces makes the grace after a result short for the test.
+func shortGraces(t *testing.T) {
+	t.Helper()
+	oldR, oldK := resultGrace, killGrace
+	resultGrace, killGrace = 300*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { resultGrace, killGrace = oldR, oldK })
+}
+
+// runFakeClaude installs script as claude and runs the runner on a fresh
+// worktree, failing the test if it does not return.
+func runFakeClaude(t *testing.T, script string) (session.Record, error, string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	wt := worktree(t)
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 7})
+	type res struct {
+		rec session.Record
+		err error
+	}
+	done := make(chan res, 1)
+	go func() {
+		rec, err := Run(context.Background(), Options{Worktree: wt, Prompt: "p", SystemPrompt: "s", Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake)})
+		done <- res{rec, err}
+	}()
+	select {
+	case r := <-done:
+		out, _ := os.ReadFile(session.OutputPath(wt))
+		return r.rec, r.err, string(out)
+	case <-time.After(20 * time.Second):
+		t.Fatal("runner did not go on after the result")
+		return session.Record{}, nil, ""
+	}
+}
+
+// TestRunnerGoesOnWhenADescendantOutsideTheGroupHoldsStdout: a child that left
+// claude's process group (setsid) keeps stdout open after claude was stopped.
+// The runner must not wait for it.
+func TestRunnerGoesOnWhenADescendantOutsideTheGroupHoldsStdout(t *testing.T) {
+	shortGraces(t)
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	script := "#!/bin/sh\ntrap '' TERM\n" +
+		"perl -e 'use POSIX; setsid(); $SIG{TERM}=\"IGNORE\"; open(F,\">\",$ARGV[0]); print F $$; close F; POSIX::pause()' '" + pidFile + "' &\n" +
+		"while [ ! -s '" + pidFile + "' ]; do :; done\n" +
+		"printf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\ntail -f /dev/null\n"
+	t.Cleanup(func() {
+		if b, err := os.ReadFile(pidFile); err == nil {
+			if pid, _ := strconv.Atoi(strings.TrimSpace(string(b))); pid > 0 {
+				syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	rec, err, out := runFakeClaude(t, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State() != session.Written {
+		t.Fatalf("state = %v, want Written", rec.State())
+	}
+	if !strings.Contains(out, "mudi stopped it") {
+		t.Errorf("output has no note about the stop: %s", out)
+	}
+}
+
+// TestClaudeThatFailsOnItsOwnAfterItsResultIsReported: claude ends with an
+// error of its own when it is asked to stop, instead of being killed by the
+// signal; that error is not dropped.
+func TestClaudeThatFailsOnItsOwnAfterItsResultIsReported(t *testing.T) {
+	shortGraces(t)
+	script := "#!/bin/sh\ntrap 'exit 3' TERM\n" +
+		"printf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\ntail -f /dev/null & wait $!\n"
+	rec, err, out := runFakeClaude(t, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State() != session.Failed || !strings.Contains(rec.Error(), "claude failed") {
+		t.Fatalf("record = %v %q, want Failed with claude failed", rec.State(), rec.Error())
+	}
+	if strings.Contains(out, "mudi stopped it") {
+		t.Errorf("a failure of claude's own was noted as a stop: %s", out)
+	}
+}

@@ -4,7 +4,11 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -56,6 +60,28 @@ func runnerGroups(root string) []int {
 	return out
 }
 
+// claudeGroups lists the live process groups led by a process whose command
+// line names a file under root, such as the fake claude script. claude leads its
+// own group, so it is not in its runner's group; once the runner is killed it is
+// no longer anyone's child either, and only the process table shows it.
+func claudeGroups(root string) []int {
+	out, err := exec.Command("ps", "-axo", "pid=,pgid=,command=").Output()
+	if err != nil {
+		return nil
+	}
+	var groups []int
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 || f[0] != f[1] || !strings.Contains(line, root+string(filepath.Separator)) {
+			continue
+		}
+		if pid, err := strconv.Atoi(f[0]); err == nil && pid != os.Getpid() {
+			groups = append(groups, pid)
+		}
+	}
+	return groups
+}
+
 // isGroupLeader reports whether pid leads its own process group, as a runner
 // (started with Setsid) does.
 func isGroupLeader(pid int) bool {
@@ -72,6 +98,11 @@ var (
 // SIGKILL, then waits until they are gone. It returns the groups it had to stop.
 func reapRunners(root string) []int {
 	groups := runnerGroups(root)
+	for _, g := range claudeGroups(root) {
+		if !slices.Contains(groups, g) {
+			groups = append(groups, g)
+		}
+	}
 	for _, g := range groups {
 		syscall.Kill(-g, syscall.SIGTERM)
 	}
