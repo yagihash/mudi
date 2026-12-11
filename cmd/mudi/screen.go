@@ -54,7 +54,7 @@ func realScreenDeps() (screenDeps, error) {
 	host, _ := auth.DefaultHost()
 	return screenDeps{
 		Dir: dir, DataDir: data, Host: host,
-		NewClient: func() (*github.Client, error) { return github.NewClient(github.Options{}) },
+		NewClient: screenClient(github.Options{}),
 		Show: func(m tea.Model) error {
 			_, err := tea.NewProgram(m).Run()
 			return err

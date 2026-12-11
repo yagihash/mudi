@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -305,5 +306,42 @@ func TestScreenApprovesAPlanEndToEnd(t *testing.T) {
 		})
 	if !strings.Contains(calls, "--resume s1 -- "+launch.ApprovalPrompt) {
 		t.Errorf("claude calls:\n%s", calls)
+	}
+}
+
+// TestScreenReadsWithTheNewTokenAfterTheOldOneExpires opens the screen on a
+// fake GitHub, expires the token it started with, and reloads: the list is
+// read again with the token gh gives now, without a restart.
+func TestScreenReadsWithTheNewTokenAfterTheOldOneExpires(t *testing.T) {
+	d, fake := fakeDeps(t, "repo = \"o/r\"\nmax_sessions = 2\n")
+	var mu sync.Mutex
+	token := "old-token"
+	d.NewClient = screenClient(github.Options{Host: "github.com", Transport: fake.Transport(), Tokens: func(string) (string, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		return token, "keyring"
+	}})
+	d.Show = func(m tea.Model) error {
+		p := &pump{t: t, m: m, pending: []tea.Cmd{m.Init()}}
+		p.until("first issue")
+		// gh renews its token; the old one stops working.
+		mu.Lock()
+		token = "new-token"
+		mu.Unlock()
+		fake.AcceptOnlyToken("new-token")
+		fake.SetIssues(githubtest.Issue{Number: 2, Title: "second issue", URL: "https://github.com/o/r/issues/2"})
+		p.send(tea.KeyPressMsg{Code: 'r', Text: "r"})
+		got := p.until("second issue")
+		if strings.Contains(got, "token") {
+			t.Errorf("the screen shows a token or an error about one:\n%s", got)
+		}
+		return nil
+	}
+	var errOut bytes.Buffer
+	if code := runScreen(&errOut, d); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if a := fake.Authorizations(); len(a) < 3 || a[len(a)-1] != "token new-token" {
+		t.Errorf("Authorizations = %q, want the last read to use the new token", a)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/yagihash/mudi/internal/github"
@@ -166,5 +167,54 @@ func TestAnswerNeedsResume(t *testing.T) {
 	args := []string{"__session", "-worktree", t.TempDir(), "-repo", "o/r", "-issue", "7", "-prompt", "go", "-answer"}
 	if code := runWith(args, &out, &errOut, noGitHub); code != 2 {
 		t.Errorf("exit = %d, want 2", code)
+	}
+}
+
+// TestSessionRunnerWritesWithTheNewTokenAfterTheOldOneExpires runs a session
+// whose GitHub token expired while claude worked: the result is written with
+// the token gh gives now.
+func TestSessionRunnerWritesWithTheNewTokenAfterTheOldOneExpires(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s1\",\"structured_output\":{\"status\":\"done\",\"outcome\":\"commented\",\"labels\":[\"mudi-done\"],\"comment\":\"all good\"}}'\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 7})
+	// The runner made its client with the old token; by the time it writes,
+	// GitHub accepts only the new one, which gh gives from now on.
+	var mu sync.Mutex
+	token := "old-token"
+	newGitHub := sessionGitHub(github.Options{Host: "github.com", Transport: fake.Transport(), Tokens: func(string) (string, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		return token, "keyring"
+	}})
+	wt := t.TempDir()
+	args := []string{"__session", "-worktree", wt, "-repo", "o/r", "-issue", "7", "-prompt", "go", "-system-prompt", "sp"}
+	var out, errOut bytes.Buffer
+	gh := func() (runner.Publisher, error) {
+		p, err := newGitHub()
+		mu.Lock()
+		token = "new-token"
+		mu.Unlock()
+		fake.AcceptOnlyToken("new-token")
+		return p, err
+	}
+	if code := runWith(args, &out, &errOut, gh); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if got := fake.Labels(7); len(got) != 1 || got[0] != "mudi-done" {
+		t.Errorf("labels = %q", got)
+	}
+	if got := fake.Comments(7); len(got) != 1 || !strings.HasPrefix(got[0], "all good") {
+		t.Errorf("comments = %q", got)
+	}
+	if rec, _, _ := session.Load(wt); rec.State() != session.Written {
+		t.Errorf("record = %+v", rec)
+	}
+	if a := fake.Authorizations(); a[len(a)-1] != "token new-token" {
+		t.Errorf("Authorizations = %q, want the last write to use the new token", a)
 	}
 }
