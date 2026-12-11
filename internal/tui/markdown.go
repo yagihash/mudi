@@ -503,11 +503,12 @@ func blockWith(lead, cont string, indent int, runs []run, w int) []string {
 }
 
 var (
-	headingRe = regexp.MustCompile(`^(#{1,6}) +(.*)$`)
-	orderedRe = regexp.MustCompile(`^( *)(\d{1,9})[.)] +(.*)$`)
-	bulletRe  = regexp.MustCompile(`^( *)[-*] +(.*)$`)
-	taskRe    = regexp.MustCompile(`^\[([ xX])\](?: +(.*))?$`)
-	quoteRe   = regexp.MustCompile(`^ {0,3}>+ ?(.*)$`)
+	headingRe  = regexp.MustCompile(`^(#{1,6}) +(.*)$`)
+	orderedRe  = regexp.MustCompile(`^( *)(\d{1,9})[.)] +(.*)$`)
+	bulletRe   = regexp.MustCompile(`^( *)[-*] +(.*)$`)
+	listItemRe = regexp.MustCompile(`^ *([-*]|\d{1,9}[.)]) +`)
+	taskRe     = regexp.MustCompile(`^\[([ xX])\](?: +(.*))?$`)
+	quoteRe    = regexp.MustCompile(`^ {0,3}>+ ?(.*)$`)
 	// A line that is only an image is a block of its own.
 	imageLineRe = regexp.MustCompile(`^!\[[^\]]*\]\([^)\s]*\)$`)
 )

@@ -45,6 +45,12 @@ func TestRenderMarkdownHTMLTagsAreNotShown(t *testing.T) {
 		{"in list", "- <b>a</b>\n- b<br>c", 20, []string{"  • a", "  • b", "    c"}},
 		{"in quote", "> a<br>b", 20, []string{"  ┃ a", "  ┃ b"}},
 		{"in heading", "## a <sub>b</sub>", 20, []string{"  a b", "  ───"}},
+		{"list item div", "- item <div>x</div>", 30, []string{"  • item x"}},
+		{"list item p", "1. a <p>b</p>", 30, []string{"  1  a b"}},
+		{"list item details", "- a <details>b</details>\n- c", 30, []string{"  • a b", "  • c"}},
+		{"code hr", "<code><hr></code>", 30, []string{"  <hr>"}},
+		{"kbd br", "a <kbd><br></kbd> b", 30, []string{"  a <br> b"}},
+		{"code div between", "a <code>x <div> y</code> <div>z</div>", 40, []string{"  a x <div> y", "", "  z"}},
 		{"in table", "| a<br>b | <b>c</b> |\n|---|---|\n| <kbd>d</kbd> | e |", 30, []string{" a b  c ", " d  e "}},
 	}
 	for _, tc := range tests {
@@ -180,5 +186,35 @@ func TestParseInlineHTMLLinearOnUnclosed(t *testing.T) {
 		strings.Repeat("<details><summary>", 5000),
 	} {
 		renderMarkdown(in, 40, numbersInk)
+	}
+}
+
+func TestRenderMarkdownHTMLTagsInHTMLCodeAreText(t *testing.T) {
+	for in, inner := range map[string]string{"<code><hr></code>": "<hr>", "<kbd><br></kbd>": "<br>"} {
+		got := renderMarkdown(in, 40, numbersInk)
+		if len(got) != 1 {
+			t.Fatalf("%q: got %q, want one line", in, got)
+		}
+		if !strings.Contains(got[0], "48;2;46;36;48") || !strings.Contains(ansi.Strip(got[0]), inner) {
+			t.Errorf("%q: %q is not the tag as code text", in, got[0])
+		}
+	}
+}
+
+func TestRenderMarkdownHTMLBlockTagsInListItems(t *testing.T) {
+	in := "- item <div>x</div>\n- next\n\n1. a <p>b</p>\n2. c\n\n- aaaaaaaaaaaaaaaaaaaa <details>bbbbbbbbbbbbbbbbbbbb</details>"
+	got := plainLines(renderMarkdown(in, 40, numbersInk))
+	for _, l := range got {
+		if ansi.StringWidth(l) > 40 {
+			t.Errorf("%q is wider than 40", l)
+		}
+	}
+	want := "• item x\n• next\n\n1 a b\n2 c\n\n• aaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbb"
+	var norm []string
+	for _, l := range got {
+		norm = append(norm, strings.Join(strings.Fields(l), " "))
+	}
+	if g := strings.Join(norm, "\n"); !strings.Contains(g, "• item x\n• next") || !strings.Contains(g, "1 a b\n2 c") {
+		t.Errorf("got %q, want items like %q", g, want)
 	}
 }
