@@ -40,6 +40,7 @@ const (
 	kindH1      // the pale pink bold of an h1, on its band
 	kindBadge   // a small tag: dark on pink
 	kindRef     // an issue reference, and the alt of an image: lilac
+	kindDim     // small text (<sub>, <sup>, <small>): gray
 )
 
 func (k kind) style() lipgloss.Style {
@@ -65,6 +66,8 @@ func (k kind) style() lipgloss.Style {
 		return s.Bold(true).Foreground(colorBlack).Background(inkPink)
 	case kindRef:
 		return s.Foreground(inkLilac)
+	case kindDim:
+		return s.Foreground(colorGray)
 	}
 	return s
 }
@@ -93,10 +96,10 @@ const (
 	numbersBadge                    // a bold black number on a yellow ground
 )
 
-// parseInline turns the markers of a line (**bold**, `code`, _em_, *em*,
+// parseMarkup turns the markers of a line (**bold**, `code`, _em_, *em*,
 // [text](url)) into runs and drops them. A marker that is not closed stays as
-// text.
-func parseInline(s string) []run {
+// text. The HTML tags of a line are read by parseInline, before this.
+func parseMarkup(s string) []run {
 	var out []run
 	var buf strings.Builder
 	flush := func() {
@@ -396,6 +399,14 @@ func layout(cs []glyph, w int) [][]glyph {
 		cur, curW = nil, 0
 	}
 	for i := 0; i < len(cs); {
+		if cs[i].s == "\n" { // <br>: a line break
+			for len(cur) > 0 && cur[len(cur)-1].s == " " {
+				cur = cur[:len(cur)-1]
+			}
+			newLine()
+			i++
+			continue
+		}
 		if cs[i].s == " " {
 			if len(cur) > 0 && curW < w {
 				cur = append(cur, cs[i])
@@ -405,7 +416,7 @@ func layout(cs []glyph, w int) [][]glyph {
 			continue
 		}
 		j, ww := i, 0
-		for j < len(cs) && cs[j].s != " " {
+		for j < len(cs) && cs[j].s != " " && cs[j].s != "\n" {
 			ww += cs[j].w
 			j++
 		}
@@ -776,6 +787,7 @@ func layoutMarkdown(text string, w int, numbers numberStyle) []string {
 			out = append(out, codeBox(seg.lang, seg.info, seg.lines, w)...)
 			continue
 		}
+		seg.lines = expandHTMLBlocks(seg.lines)
 		for i := 0; i < len(seg.lines); i++ {
 			line := strings.TrimRight(strings.ReplaceAll(seg.lines[i], "\t", "  "), " ")
 			switch {
@@ -784,6 +796,18 @@ func layoutMarkdown(text string, w int, numbers numberStyle) []string {
 				// it are a list of their own.
 				flushTasks()
 				afterBlank = true
+			case line == blockHR:
+				reset()
+				begin(blkRule, 1)
+				out = append(out, horizontalRule(w))
+			case strings.HasPrefix(line, detailsMark) || strings.HasPrefix(line, summaryMark):
+				reset()
+				begin(blkHeading, 1)
+				title, folded := strings.CutPrefix(line, detailsMark)
+				if !folded {
+					title = strings.TrimPrefix(line, summaryMark)
+				}
+				out = append(out, detailsHeading(title, folded, w)...)
 			case i+1 < len(seg.lines) && isTableStart(line, seg.lines[i+1]):
 				reset()
 				begin(blkTable, 1)
@@ -864,7 +888,7 @@ func layoutMarkdown(text string, w int, numbers numberStyle) []string {
 				out = append(out, block(strings.Repeat(" ", ind)+mark+gap, hang, runs, w)...)
 			case hang > 0 && strings.HasPrefix(line, " "):
 				out = append(out, block(strings.Repeat(" ", hang), hang, parseInline(strings.TrimLeft(line, " ")), w)...)
-			case imageLineRe.MatchString(strings.TrimSpace(line)):
+			case isImageLine(line):
 				reset()
 				begin(blkImage, 1)
 				out = append(out, block(strings.Repeat(" ", m0), m0, parseInline(strings.TrimSpace(line)), w)...)

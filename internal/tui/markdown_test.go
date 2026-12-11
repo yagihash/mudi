@@ -43,7 +43,7 @@ func TestRenderMarkdownInlinePlain(t *testing.T) {
 		{"unclosed tick run is text", "x `a y", 30, []string{"  x `a y"}},
 		{"unclosed double tick run is text", "x ``a` y", 30, []string{"  x ``a` y"}},
 		{"comment unclosed", "a <!-- b", 20, []string{"  a <!-- b"}},
-		{"html tag", "a <b>x</b> c", 20, []string{"  a <b>x</b> c"}},
+		{"html tag", "a <b>x</b> c", 20, []string{"  a x c"}},
 		{"pink number", "1. first\n2. second", 20, []string{"  1  first", "  2  second"}},
 		{"control", "a\x1b]8;;x\x07b", 20, []string{"  a]8;;xb"}},
 	}
