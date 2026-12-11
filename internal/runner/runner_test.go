@@ -420,3 +420,81 @@ func TestClaudeThatFailsOnItsOwnAfterItsResultIsReported(t *testing.T) {
 		t.Errorf("a failure of claude's own was noted as a stop: %s", out)
 	}
 }
+
+// reapPidFile kills the process whose pid the fake claude wrote to pidFile.
+func reapPidFile(t *testing.T, pidFile string) {
+	t.Cleanup(func() {
+		if b, err := os.ReadFile(pidFile); err == nil {
+			if pid, _ := strconv.Atoi(strings.TrimSpace(string(b))); pid > 0 {
+				syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+}
+
+// TestClaudeThatExitsWithTheCodeOfSigtermAfterItsResultWasStopped: node exits
+// 143 on SIGTERM instead of dying of the signal; that is still mudi's stop.
+func TestClaudeThatExitsWithTheCodeOfSigtermAfterItsResultWasStopped(t *testing.T) {
+	shortGraces(t)
+	script := "#!/bin/sh\ntrap 'exit 143' TERM\n" +
+		"printf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\ntail -f /dev/null & wait $!\n"
+	rec, err, out := runFakeClaude(t, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State() != session.Written {
+		t.Fatalf("state = %v %q, want Written", rec.State(), rec.Error())
+	}
+	if !strings.Contains(out, "mudi stopped it") {
+		t.Errorf("output has no note about the stop: %s", out)
+	}
+}
+
+// TestRunnerGoesOnWhenADescendantOutsideTheGroupHoldsStderr: like the stdout
+// case, for stderr.
+func TestRunnerGoesOnWhenADescendantOutsideTheGroupHoldsStderr(t *testing.T) {
+	shortGraces(t)
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	reapPidFile(t, pidFile)
+	script := "#!/bin/sh\ntrap '' TERM\n" +
+		"perl -e 'use POSIX; setsid(); $SIG{TERM}=\"IGNORE\"; open(F,\">\",$ARGV[0]); print F $$; close F; POSIX::pause()' '" + pidFile + "' >/dev/null &\n" +
+		"while [ ! -s '" + pidFile + "' ]; do :; done\n" +
+		"printf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\ntail -f /dev/null\n"
+	rec, err, out := runFakeClaude(t, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State() != session.Written {
+		t.Fatalf("state = %v %q, want Written", rec.State(), rec.Error())
+	}
+	if !strings.Contains(out, "mudi stopped it") {
+		t.Errorf("output has no note about the stop: %s", out)
+	}
+}
+
+func TestClaudeThatExitsOneBeforeItsResultFails(t *testing.T) {
+	shortGraces(t)
+	script := "#!/bin/sh\nprintf '%s\\n' '" + initLine + "'\nexit 1\n"
+	rec, err, _ := runFakeClaude(t, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State() != session.Failed || !strings.Contains(rec.Error(), "claude failed") {
+		t.Fatalf("record = %v %q, want Failed with claude failed", rec.State(), rec.Error())
+	}
+}
+
+func TestClaudeThatExitsTwoRightAfterItsResultFails(t *testing.T) {
+	shortGraces(t)
+	script := "#!/bin/sh\nprintf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\nexit 2\n"
+	rec, err, out := runFakeClaude(t, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State() != session.Failed || !strings.Contains(rec.Error(), "claude failed") {
+		t.Fatalf("record = %v %q, want Failed with claude failed", rec.State(), rec.Error())
+	}
+	if strings.Contains(out, "mudi stopped it") {
+		t.Errorf("a failure of claude's own was noted as a stop: %s", out)
+	}
+}

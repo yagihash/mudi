@@ -433,7 +433,9 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 							case <-time.After(killGrace):
 								_ = signalGroup(cmd, syscall.SIGKILL)
 								// Stop reading: whatever still holds the pipe
-								// open is out of reach of the group.
+								// open is out of reach of the group. Lines still in
+								// the pipe may be lost, which does no harm: the
+								// result was read already.
 								_ = stdout.Close()
 							}
 						})
@@ -460,10 +462,9 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	// Nothing claude started stays behind, whether claude ended by itself or
 	// was stopped.
 	_ = signalGroup(cmd, syscall.SIGKILL)
-	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && stoppedAfterResult.Load() && ws.Signaled() {
+	if endedByMudiStop(stoppedAfterResult.Load(), werr, cmd.ProcessState) {
 		// claude had printed its result and did not end, so mudi stopped
-		// it with a signal; the result is what counts. Say so in the log.
-		// An exit on its own, even a failing one, is not ignored.
+		// it; the result is what counts. Say so in the log.
 		note := fmt.Sprintf("{\"type\":\"mudi_notice\",\"text\":\"claude did not exit %s after its result; mudi stopped it\"}\n", resultGrace)
 		_ = session.AppendLineTime(times, offset, time.Now())
 		_, _ = out.WriteString(note)
@@ -523,6 +524,35 @@ var (
 	resultGrace = 30 * time.Second
 	killGrace   = 5 * time.Second
 )
+
+// endedByMudiStop is the one place that decides whether claude's end counts as
+// the stop mudi asked for after the result. It does when mudi had sent its
+// signals (stopped) and claude then died of SIGTERM or SIGKILL, or exited with
+// the code of a shell for those (128+signal; node does this on SIGTERM), or
+// exited cleanly while something outside the group held stderr open
+// (exec.ErrWaitDelay). An exit on its own before the stop, or with any other
+// code, is a failure of claude and is not covered.
+func endedByMudiStop(stopped bool, werr error, ps *os.ProcessState) bool {
+	if !stopped {
+		return false
+	}
+	if errors.Is(werr, exec.ErrWaitDelay) {
+		return true
+	}
+	if ps == nil {
+		return false
+	}
+	if ws, ok := ps.Sys().(syscall.WaitStatus); ok {
+		if ws.Signaled() {
+			return ws.Signal() == syscall.SIGTERM || ws.Signal() == syscall.SIGKILL
+		}
+		if ws.Exited() {
+			c := ws.ExitStatus()
+			return c == 128+int(syscall.SIGTERM) || c == 128+int(syscall.SIGKILL)
+		}
+	}
+	return false
+}
 
 // signalGroup sends sig to claude's whole process group.
 func signalGroup(cmd *exec.Cmd, sig syscall.Signal) error {
