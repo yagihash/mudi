@@ -120,8 +120,8 @@ func moveTo(m Model, n int) Model {
 func startFromList(t *testing.T, m Model, policy string) (Model, tea.Cmd) {
 	t.Helper()
 	m, cmd := special(m, tea.KeyEnter)
-	if m.start == nil || cmd != nil {
-		t.Fatalf("enter did not open the start screen (start = %v)", m.start)
+	if m.startScreen() == nil || cmd != nil {
+		t.Fatalf("enter did not open the start screen (start = %v)", m.startScreen())
 	}
 	m = typeText(m, policy)
 	return special(m, tea.KeyEnter)
@@ -154,7 +154,7 @@ func TestEnterRetriesAFailedSession(t *testing.T) {
 	f := &fakeActions{}
 	m := moveTo(newActing(t, f), 5)
 	m, cmd := special(m, tea.KeyEnter)
-	if m.input != nil {
+	if m.listInput() != nil {
 		t.Fatal("retry opened an input")
 	}
 	m = settle(t, m, cmd)
@@ -173,7 +173,7 @@ func TestEnterDoesNothingWhereThereIsNoAction(t *testing.T) {
 		m = moveTo(m, n)
 		var cmd tea.Cmd
 		m, cmd = special(m, tea.KeyEnter)
-		if cmd != nil || m.input != nil {
+		if cmd != nil || m.listInput() != nil {
 			t.Errorf("#%d: enter did something", n)
 		}
 	}
@@ -214,7 +214,7 @@ func TestAnswerOpensTheInputAndSendsOnce(t *testing.T) {
 	f := &fakeActions{}
 	m := moveTo(newActing(t, f), 3)
 	m, _ = special(m, tea.KeyEnter)
-	if m.input == nil {
+	if m.listInput() == nil {
 		t.Fatal("no input after enter on needs input")
 	}
 	// keys that mean something on the list are text here
@@ -227,7 +227,7 @@ func TestAnswerOpensTheInputAndSendsOnce(t *testing.T) {
 	}
 	m, _ = special(m, tea.KeyBackspace)
 	m, cmd := special(m, tea.KeyEnter)
-	if m.input != nil {
+	if m.listInput() != nil {
 		t.Error("input still open after sending")
 	}
 	m = settle(t, m, cmd)
@@ -259,8 +259,8 @@ func TestEscClosesTheInputAndSendsNothing(t *testing.T) {
 	m, _ = special(m, tea.KeyEnter)
 	m = typeText(m, "no")
 	m, cmd := special(m, tea.KeyEscape)
-	if m.input != nil || cmd != nil || len(f.calls) != 0 {
-		t.Errorf("input=%v cmd=%v calls=%v", m.input, cmd != nil, f.calls)
+	if m.listInput() != nil || cmd != nil || len(f.calls) != 0 {
+		t.Errorf("input=%v cmd=%v calls=%v", m.listInput(), cmd != nil, f.calls)
 	}
 	// q is a key again
 	if _, cmd := press(m, "q"); cmd == nil {
@@ -274,8 +274,8 @@ func TestEmptyInputIsNotSent(t *testing.T) {
 	m, _ = special(m, tea.KeyEnter)
 	m = typeText(m, "  ")
 	m, cmd := special(m, tea.KeyEnter)
-	if cmd != nil || m.input == nil || len(f.calls) != 0 {
-		t.Errorf("empty input was sent: cmd=%v open=%v calls=%v", cmd != nil, m.input != nil, f.calls)
+	if cmd != nil || m.listInput() == nil || len(f.calls) != 0 {
+		t.Errorf("empty input was sent: cmd=%v open=%v calls=%v", cmd != nil, m.listInput() != nil, f.calls)
 	}
 }
 
@@ -414,8 +414,8 @@ func TestFailedSendReopensTheInputWithTheTypedText(t *testing.T) {
 		m = typeText(m, "yes please")
 		m, cmd := special(m, tea.KeyEnter)
 		m = settle(t, m, cmd)
-		if m.input == nil || string(m.input.text) != "yes please" || m.input.number != tc.issue {
-			t.Fatalf("%s: input = %+v", tc.verb, m.input)
+		if m.listInput() == nil || string(m.listInput().text) != "yes please" || m.listInput().number != tc.issue {
+			t.Fatalf("%s: input = %+v", tc.verb, m.listInput())
 		}
 		screen := strip(m.render())
 		if !strings.Contains(screen, "yes please") || !strings.Contains(screen, tc.message) {
@@ -432,8 +432,8 @@ func TestFailedSendReopensTheInputWithTheTypedText(t *testing.T) {
 		if got := strings.Join(f.calls, ","); got != tc.call+","+tc.call {
 			t.Errorf("%s: calls = %s", tc.verb, got)
 		}
-		if m.input != nil || !strings.HasPrefix(lastMessage(m), "Sent the "+tc.verb) {
-			t.Errorf("%s: input=%v message=%q", tc.verb, m.input, lastMessage(m))
+		if m.listInput() != nil || !strings.HasPrefix(lastMessage(m), "Sent the "+tc.verb) {
+			t.Errorf("%s: input=%v message=%q", tc.verb, m.listInput(), lastMessage(m))
 		}
 	}
 }
@@ -449,8 +449,8 @@ func TestFixRefusedForAQueuedIssueSaysSoAndKeepsTheText(t *testing.T) {
 	if !strings.Contains(screen, "a different request is already queued for this issue") || !strings.Contains(screen, "change it") {
 		t.Errorf("screen lacks the message or the kept text:\n%s", screen)
 	}
-	if m.input == nil || string(m.input.text) != "change it" {
-		t.Errorf("input = %+v, want the text kept", m.input)
+	if m.listInput() == nil || string(m.listInput().text) != "change it" {
+		t.Errorf("input = %+v, want the text kept", m.listInput())
 	}
 	m, _ = special(m, tea.KeyEscape)
 	if got := lastMessage(m); got != "Could not send the fix request for #4: a different request is already queued for this issue" {
@@ -466,7 +466,17 @@ func TestEscAfterFailedSendDropsTheText(t *testing.T) {
 	m, cmd := special(m, tea.KeyEnter)
 	m = settle(t, m, cmd)
 	m, _ = special(m, tea.KeyEscape)
-	if m.input != nil {
+	if m.listInput() != nil {
 		t.Error("input still open after esc")
+	}
+}
+
+func TestPasteGoesToTheListInput(t *testing.T) {
+	m := moveTo(newActing(t, &fakeActions{}), 3)
+	m, _ = special(m, tea.KeyEnter)
+	next, _ := m.Update(tea.PasteMsg{Content: "one\ntwo"})
+	m = next.(Model)
+	if m.listInput() == nil || string(m.listInput().text) != "one\ntwo" || m.startScreen() != nil || m.planScreen() != nil {
+		t.Errorf("input = %+v", m.listInput())
 	}
 }

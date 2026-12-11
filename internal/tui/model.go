@@ -104,10 +104,11 @@ type Model struct {
 	// selection moved on is dropped.
 	logOf int
 
-	plan  *planView  // the plan screen; nil when the list is shown
-	start *startView // the start screen; nil when it is not shown
-	input *input     // the text field of the message line; nil when closed
-	busy  bool       // an operation runs; enter waits for it
+	// screen is what is open over the list: the text field of the message
+	// line (*input), the plan screen or the start screen. nil when the list is
+	// shown. Only one is open at a time.
+	screen screen
+	busy   bool // an operation runs; enter waits for it
 
 	// Reads never overlap: loading says one is running, and a read asked for
 	// meanwhile is kept in wanted (the strongest one) and started when the
@@ -207,25 +208,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case openedMsg:
 		m = m.opened(msg)
 	case tea.PasteMsg:
-		if m.input != nil {
-			m.input = m.input.pasted(msg.Content)
-		} else if m.start != nil {
-			next := *m.start
-			next.input = m.start.input.pasted(msg.Content)
-			m.start = &next
-		} else if m.plan != nil && m.plan.input != nil {
-			next := *m.plan
-			next.input = m.plan.input.pasted(msg.Content)
-			m.plan = &next
+		if m.screen != nil {
+			m.screen = m.screen.withPaste(msg.Content)
 		}
 	case tea.KeyPressMsg:
-		if m.start != nil {
+		switch m.screen.(type) {
+		case *startView:
 			return m.updateStart(msg)
-		}
-		if m.plan != nil {
+		case *planView:
 			return m.updatePlan(msg)
-		}
-		if m.input != nil {
+		case *input:
 			return m.updateInput(msg)
 		}
 		switch msg.String() {
@@ -348,10 +340,10 @@ const chromeLines = 3
 // the key line. With a known height the list is padded to a fixed size, so the
 // key line is always on the last line.
 func (m Model) render() string {
-	if m.start != nil {
+	switch m.screen.(type) {
+	case *startView:
 		return m.renderStart()
-	}
-	if m.plan != nil {
+	case *planView:
 		return m.renderPlan()
 	}
 	leftW, rightW := m.split()
@@ -439,4 +431,48 @@ func (m Model) sectionHeader(sec state.Section, width int) string {
 		line = lipgloss.NewStyle().MaxWidth(width).Render(line)
 	}
 	return line
+}
+
+// screen is what is open over the list: *input, *planView or *startView. A
+// model holds one, so two can not be open together; keys and pastes go to it
+// from Update.
+type screen interface {
+	// withPaste is the screen after text was pasted into its input, if it has
+	// one open.
+	withPaste(text string) screen
+}
+
+func (in *input) withPaste(text string) screen { return in.pasted(text) }
+
+func (v *planView) withPaste(text string) screen {
+	if v.input == nil {
+		return v
+	}
+	next := *v
+	next.input = v.input.pasted(text)
+	return &next
+}
+
+func (v *startView) withPaste(text string) screen {
+	next := *v
+	next.input = v.input.pasted(text)
+	return &next
+}
+
+// listInput is the text field of the message line, nil when it is not open.
+func (m Model) listInput() *input {
+	in, _ := m.screen.(*input)
+	return in
+}
+
+// planScreen is the plan screen, nil when it is not open.
+func (m Model) planScreen() *planView {
+	p, _ := m.screen.(*planView)
+	return p
+}
+
+// startScreen is the start screen, nil when it is not open.
+func (m Model) startScreen() *startView {
+	v, _ := m.screen.(*startView)
+	return v
 }

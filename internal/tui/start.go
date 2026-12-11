@@ -33,18 +33,19 @@ type startView struct {
 // place that makes one; the caller has decided that enter on is starts a
 // session that takes a policy.
 func (m Model) openStart(is state.Issue, action state.Action) Model {
-	m.start = &startView{number: is.Number, action: action, input: &input{number: is.Number, action: action}}
+	m.screen = &startView{number: is.Number, action: action, input: &input{number: is.Number, action: action}}
 	return m
 }
 
 // startIssue is the issue the start screen is about, while enter on it still
 // does what the screen was opened for.
 func (m Model) startIssue() (state.Issue, bool) {
-	if m.start == nil {
+	v := m.startScreen()
+	if v == nil {
 		return state.Issue{}, false
 	}
 	for _, is := range m.issues {
-		if is.Number == m.start.number && state.EnterAction(is) == m.start.action {
+		if is.Number == v.number && state.EnterAction(is) == v.action {
 			return is, true
 		}
 	}
@@ -54,9 +55,9 @@ func (m Model) startIssue() (state.Issue, bool) {
 // keepStart closes the start screen when a read says its issue is gone or
 // enter on it does something else now (a session was started elsewhere).
 func (m Model) keepStart() Model {
-	if m.start != nil {
+	if m.startScreen() != nil {
 		if _, ok := m.startIssue(); !ok {
-			m.start = nil
+			m.screen = nil
 		}
 	}
 	return m
@@ -73,7 +74,7 @@ const startFixedLines = 6
 func (m Model) startInputLines() []string {
 	w := m.rowWidth()
 	bar := lipgloss.NewStyle().Foreground(colorBlue).Render("▎")
-	in := m.start.input
+	in := m.startScreen().input
 	if len(in.text) == 0 {
 		line := bar + "█ " + paint(toneMuted, "How should Claude handle it? Leave empty to go by the issue alone.")
 		return []string{lipgloss.NewStyle().MaxWidth(w).Render(line)}
@@ -114,7 +115,7 @@ func hardWrap(s string, w int) []string {
 // startChrome is the lines around the body: the fixed ones, the lines of the
 // input and the lines of the error of a failed send.
 func (m Model) startChrome() int {
-	return startFixedLines + len(m.startInputLines()) + len(m.errLines(m.start.input))
+	return startFixedLines + len(m.startInputLines()) + len(m.errLines(m.startScreen().input))
 }
 
 // startRoom is the number of lines of body that fit; 0 means all of it.
@@ -150,7 +151,7 @@ func (m Model) renderStart() string {
 	if room == 0 {
 		room = max(len(body), 1)
 	}
-	from := min(m.start.scroll, m.startMaxScroll())
+	from := min(m.startScreen().scroll, m.startMaxScroll())
 	to := min(from+room, len(body))
 	shown := body[from:to]
 
@@ -159,9 +160,9 @@ func (m Model) renderStart() string {
 	if is, ok := m.startIssue(); ok {
 		title = is.Title
 	}
-	all = append(all, m.titleLine(m.start.number, title, "Start", colorBlue), "")
+	all = append(all, m.titleLine(m.startScreen().number, title, "Start", colorBlue), "")
 	all = append(all, m.startInputLines()...)
-	all = append(all, m.errLines(m.start.input)...)
+	all = append(all, m.errLines(m.startScreen().input)...)
 	all = append(all, "", startRule(w))
 	all = append(all, shown...)
 	for i := len(shown); m.height > 0 && i < room; i++ {
@@ -218,12 +219,12 @@ func (m Model) titleLine(number int, title, label string, c color.Color) string 
 // updateStart handles a key on the start screen: PgUp and PgDn scroll the
 // body, every other key is the input's (j and k are text).
 func (m Model) updateStart(msg tea.KeyPressMsg) (Model, tea.Cmd) {
-	v := m.start
+	v := m.startScreen()
 	page := max(m.startRoom()-1, 1)
 	scroll := func(to int) {
 		next := *v
 		next.scroll = min(max(to, 0), m.startMaxScroll())
-		m.start = &next
+		m.screen = &next
 	}
 	switch msg.String() {
 	case "pgdown":
@@ -238,13 +239,13 @@ func (m Model) updateStart(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case keyQuit:
 		return m, tea.Quit
 	case keyCancel:
-		m.start = nil
+		m.screen = nil
 	case keySubmit:
 		return m.submitStart()
 	default:
 		next := *v
 		next.input = in
-		m.start = &next
+		m.screen = &next
 	}
 	return m, nil
 }
@@ -254,7 +255,7 @@ func (m Model) updateStart(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 // empty one going by the issue alone, and goes back to the list. When it
 // fails, the start screen is opened again with the typed text and the error.
 func (m Model) submitStart() (Model, tea.Cmd) {
-	v := m.start
+	v := m.startScreen()
 	acts, n, policy := m.opts.Actions, v.number, string(v.input.text)
 	next, cmd := m.act("starting…", func() actedMsg {
 		if v.action == state.ActionRetry {
@@ -272,7 +273,7 @@ func (m Model) submitStart() (Model, tea.Cmd) {
 		return actedMsg{text: fmt.Sprintf("Started a session for #%d.", n)}
 	})
 	if cmd != nil {
-		next.start = nil
+		next.screen = nil
 	}
 	return next, cmd
 }
