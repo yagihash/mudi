@@ -728,6 +728,24 @@ func layoutMarkdown(text string, w int, numbers numberStyle) []string {
 	var out []string
 	hang := 0         // the indent of the continuation of the last list item
 	var indents []int // the raw indents of the open list levels
+	// The tasks of the list that is open: how many are done, of how many, and
+	// how many lines of out the list has so far; a blank line does not end the
+	// tally, the list goes on over it, and begin ends it when another block starts (the last of them is where
+	// "N of M done" goes, at its right edge).
+	var tasks struct{ done, total, at int }
+	flushTasks := func() {
+		if tasks.total > 0 {
+			sum := fmt.Sprintf("%d of %d done", tasks.done, tasks.total)
+			sw := len(sum)
+			if last := out[tasks.at-1]; ansi.StringWidth(last)+1+sw <= w {
+				out[tasks.at-1] = last + strings.Repeat(" ", w-ansi.StringWidth(last)-sw) + paint(toneMuted, sum)
+			} else {
+				line := strings.Repeat(" ", max(w-sw, 0)) + paint(toneMuted, sum)
+				out = slices.Insert(out, tasks.at, ansi.Truncate(line, w, ""))
+			}
+		}
+		tasks.done, tasks.total = 0, 0
+	}
 	// The blocks, and the blank lines between them: begin is the one place that
 	// puts them. A block starts after need blank lines (none at the start of
 	// the text); a paragraph, a list and a quote go on as the same block over
@@ -739,6 +757,7 @@ func layoutMarkdown(text string, w int, numbers numberStyle) []string {
 		if len(out) > 0 {
 			merge := k == last && (k == blkOrdered || k == blkBullet || ((k == blkPara || k == blkQuote) && !afterBlank))
 			if !merge {
+				flushTasks()
 				out = append(out, make([]string, need)...)
 			}
 		}
@@ -762,23 +781,6 @@ func layoutMarkdown(text string, w int, numbers numberStyle) []string {
 		}
 		return len(indents) - 1
 	}
-	// The tasks of the list that is open: how many are done, of how many, and
-	// how many lines of out the list has so far (the last of them is where
-	// "N of M done" goes, at its right edge).
-	var tasks struct{ done, total, at int }
-	flushTasks := func() {
-		if tasks.total > 0 {
-			sum := fmt.Sprintf("%d of %d done", tasks.done, tasks.total)
-			sw := len(sum)
-			if last := out[tasks.at-1]; ansi.StringWidth(last)+1+sw <= w {
-				out[tasks.at-1] = last + strings.Repeat(" ", w-ansi.StringWidth(last)-sw) + paint(toneMuted, sum)
-			} else {
-				line := strings.Repeat(" ", max(w-sw, 0)) + paint(toneMuted, sum)
-				out = slices.Insert(out, tasks.at, ansi.Truncate(line, w, ""))
-			}
-		}
-		tasks.done, tasks.total = 0, 0
-	}
 	reset := func() { flushTasks(); hang, indents = 0, nil }
 	for _, seg := range segments(text) {
 		if seg.code {
@@ -792,9 +794,8 @@ func layoutMarkdown(text string, w int, numbers numberStyle) []string {
 			line := strings.TrimRight(strings.ReplaceAll(seg.lines[i], "\t", "  "), " ")
 			switch {
 			case line == "":
-				// A blank line ends the tally of a task list: the tasks after
-				// it are a list of their own.
-				flushTasks()
+				// A blank line does not end a list: the items after it are
+				// the same list when begin merges them.
 				afterBlank = true
 			case line == blockHR:
 				reset()
