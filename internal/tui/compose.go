@@ -179,7 +179,7 @@ func questionView(q string, w int) []string {
 	if q == "" {
 		return []string{paint(toneMuted, "No question.")}
 	}
-	return renderMarkdown(q, w, numbersGray)
+	return renderMarkdown(q, w, numbersInk)
 }
 
 // composeMaxScroll is the largest scroll that still shows the end of the body.

@@ -251,12 +251,12 @@ func prLabel(url string) string {
 }
 
 // bodyView is the body of the issue as Markdown laid out for w columns, from
-// the top, cut to room lines. Numbers of ordered lists are gray.
+// the top, cut to room lines. Numbers of ordered lists are pink.
 func bodyView(body string, w, room int) []string {
 	if strings.TrimSpace(body) == "" {
 		return []string{paint(toneMuted, "No description.")}
 	}
-	lines := renderMarkdown(strings.TrimSpace(body), w, numbersGray)
+	lines := renderMarkdown(strings.TrimSpace(body), w, numbersInk)
 	if len(lines) > room {
 		lines = lines[:max(room, 0)]
 	}

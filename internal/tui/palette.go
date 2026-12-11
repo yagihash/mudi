@@ -39,6 +39,17 @@ var (
 	colorSelected color.Color = lipgloss.Color("#2e3a4d")
 )
 
+// The ink of Markdown: the pink of a heading, a number, a bullet and a rule,
+// and the red of an inline `code`. Only markdown.go uses these, and no state
+// is shown in them, so a pink or a red on the screen is never a status.
+var (
+	inkPink       color.Color = lipgloss.Color("212")     // headings, numbers, bullets, the h1 band
+	inkPinkDim    color.Color = lipgloss.Color("132")     // rules, the quote bar, tags, the N of M done line
+	inkTableHead  color.Color = lipgloss.Color("#4a2a40") // the ground of a table header
+	inkCodeFg     color.Color = lipgloss.Color("210")     // an inline `code`
+	inkCodeGround color.Color = lipgloss.Color("#3b2229") // the shade behind an inline `code`
+)
+
 // headerColors is the color of a section header: the name in the strong one,
 // the count and the rule in the faint one. They are used by headers only.
 //

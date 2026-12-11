@@ -1,11 +1,14 @@
 package tui
 
 import (
+	"image/color"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/yagihash/mudi/internal/state"
 )
 
 func TestRenderMarkdownInlinePlain(t *testing.T) {
@@ -19,19 +22,19 @@ func TestRenderMarkdownInlinePlain(t *testing.T) {
 		{"link no url", "see [docs](https://x.example/a).", 40, []string{"see docs."}},
 		{"bare url", "go to https://x.example/a, now", 40, []string{"go to https://x.example/a, now"}},
 		{"bare url paren", "(see https://x.example/a)", 40, []string{"(see https://x.example/a)"}},
-		{"image", "![logo](https://x.example/l.png) here", 40, []string{"[image: logo] here"}},
-		{"image empty alt", "![](https://x.example/l.png)", 40, []string{"[image: ]"}},
+		{"image", "![logo](https://x.example/l.png) here", 40, []string{"\u00a0IMG\u00a0 logo here"}},
+		{"image empty alt", "![](https://x.example/l.png)", 40, []string{"\u00a0IMG\u00a0"}},
 		{"comment inline", "a <!-- hidden --> b", 20, []string{"a  b"}},
 		{"comment own line", "a\n<!-- hidden -->\nb", 20, []string{"a", "b"}},
 		{"comment multiline", "a\n<!--\nhidden\n-->\nb", 20, []string{"a", "b"}},
 		{"comment then text", "<!-- a --> keep me\n<!-- b -->\nafter", 20, []string{"keep me", "after"}},
 		{"comment text before", "keep <!-- a -->\n<!-- b -->\nafter", 20, []string{"keep", "after"}},
 		{"two comments after text", "x <!-- a --> <!-- b -->\ny", 20, []string{"x", "y"}},
-		{"two comments in a list", "- x <!-- a --><!-- b -->\n- y", 20, []string{"• x", "• y"}},
+		{"two comments in a list", "- x <!-- a --><!-- b -->\n- y", 20, []string{"◆ x", "◆ y"}},
 		{"comment in code span", "x `<!-- c -->` y", 20, []string{"x <!-- c --> y"}},
 		{"comment after code span", "`a` <!-- c --> b", 20, []string{"a  b"}},
 		{"fence in comment", "a\n<!--\n```\nhidden\n```\n-->\nb", 20, []string{"a", "b"}},
-		{"fence after comment", "a <!-- ``` -->\n```\ncode\n```", 20, []string{"a", "  code              "}},
+		{"fence after comment", "a <!-- ``` -->\n```\ncode\n```", 20, []string{"a", " 1  code            "}},
 		{"comment in double-tick span", "x ``a`<!-- c -->b`` y", 30, []string{"x a`<!-- c -->b y"}},
 		{"comment after double-tick span", "``a`b`` <!-- c --> d", 30, []string{"a`b  d"}},
 		{"comment in span of a longer run", "`` a ` <!-- c --> ``", 30, []string{"a ` <!-- c -->"}},
@@ -41,12 +44,12 @@ func TestRenderMarkdownInlinePlain(t *testing.T) {
 		{"unclosed double tick run is text", "x ``a` y", 30, []string{"x ``a` y"}},
 		{"comment unclosed", "a <!-- b", 20, []string{"a <!-- b"}},
 		{"html tag", "a <b>x</b> c", 20, []string{"a <b>x</b> c"}},
-		{"gray number", "1. first\n2. second", 20, []string{"1. first", "2. second"}},
+		{"pink number", "1. first\n2. second", 20, []string{"1. first", "2. second"}},
 		{"control", "a\x1b]8;;x\x07b", 20, []string{"a]8;;xb"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := plainLines(renderMarkdown(tc.in, tc.w, numbersGray))
+			got := plainLines(renderMarkdown(tc.in, tc.w, numbersInk))
 			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
@@ -55,15 +58,15 @@ func TestRenderMarkdownInlinePlain(t *testing.T) {
 }
 
 func TestRenderMarkdownNumbers(t *testing.T) {
-	gray := strings.Join(renderMarkdown("1. a", 20, numbersGray), "")
-	if !strings.Contains(gray, "38;5;244") || strings.Contains(gray, "48;5;220") {
-		t.Errorf("gray number: %q", gray)
+	pink := strings.Join(renderMarkdown("1. a", 20, numbersInk), "")
+	if !strings.Contains(pink, "1;38;5;212") || strings.Contains(pink, "48;5;220") {
+		t.Errorf("pink number: %q", pink)
 	}
 	badge := strings.Join(renderMarkdown("1. a", 20, numbersBadge), "")
 	if !strings.Contains(badge, "48;5;220") {
 		t.Errorf("badge: %q", badge)
 	}
-	ls := plainLines(renderMarkdown("1. aaa bbb ccc", 9, numbersGray))
+	ls := plainLines(renderMarkdown("1. aaa bbb ccc", 9, numbersInk))
 	if strings.Join(ls, "|") != "1. aaa|   bbb|   ccc" {
 		t.Errorf("hang: %q", ls)
 	}
@@ -77,10 +80,10 @@ func TestRenderMarkdownInlineColor(t *testing.T) {
 		{"~~x~~", []string{"\x1b[9m"}},
 		{"[t](https://x.example/a)", []string{"\x1b[4;", "\x1b]8;;https://x.example/a\a", "\x1b]8;;\a"}},
 		{"see https://x.example/a.", []string{"\x1b[4;", "\x1b]8;;https://x.example/a\a"}},
-		{"![a](https://x.example/l)", []string{"38;5;244"}},
+		{"![a](https://x.example/l)", []string{"48;5;132", "38;5;244"}},
 	}
 	for _, tc := range tests {
-		got := strings.Join(renderMarkdown(tc.in, 40, numbersGray), "\n")
+		got := strings.Join(renderMarkdown(tc.in, 40, numbersInk), "\n")
 		for _, s := range tc.subs {
 			if !strings.Contains(got, s) {
 				t.Errorf("%q: %q lacks %q", tc.in, got, s)
@@ -88,7 +91,7 @@ func TestRenderMarkdownInlineColor(t *testing.T) {
 		}
 	}
 	// A URL that is not http(s) is underlined but never made openable.
-	got := strings.Join(renderMarkdown("[t](file:///etc/passwd)", 40, numbersGray), "")
+	got := strings.Join(renderMarkdown("[t](file:///etc/passwd)", 40, numbersInk), "")
 	if strings.Contains(got, "\x1b]8") {
 		t.Errorf("non-http link opened: %q", got)
 	}
@@ -97,7 +100,7 @@ func TestRenderMarkdownInlineColor(t *testing.T) {
 func TestRenderMarkdownInlineWidth(t *testing.T) {
 	in := "全角の~~打ち消し~~と [リンクの文字](https://example.com/very/long/url) と https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa と ![画像](https://x.example/i)\n" +
 		"1. 番号つきの項目で https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa を含める"
-	for _, nm := range []numberStyle{numbersGray, numbersBadge} {
+	for _, nm := range []numberStyle{numbersInk, numbersBadge} {
 		for _, w := range []int{40, 20, 8} {
 			for _, l := range renderMarkdown(in, w, nm) {
 				if got := ansi.StringWidth(l); got > w {
@@ -114,27 +117,34 @@ func TestRenderMarkdownBlocks(t *testing.T) {
 		w        int
 		want     []string
 	}{
-		{"heading blank before", "intro\n# Title\ntext", 10, []string{"intro", "", "Title ────", "text"}},
+		{"heading blank before", "intro\n# Title\ntext", 10, []string{"intro", "", " Title ", "━━━━━━━━━━", "text"}},
+		{"h1 wraps in the band", "# aaa bbb", 7, []string{" aaa ", " bbb ", "━━━━━━━"}},
+		{"h2 rule", "## Sub", 10, []string{"Sub ──────"}},
 		{"heading first", "### Sub\ntext", 10, []string{"Sub", "text"}},
 		{"blanks collapse", "a\n\n\n\nb", 10, []string{"a", "", "b"}},
-		{"nested", "- a\n  - b\n    - c\n- d", 20, []string{"• a", "  • b", "    • c", "• d"}},
-		{"nested numbers", "1. a\n   - b long long long\n2. c", 12, []string{"1. a", "  • b long", "    long", "    long", "2. c"}},
-		{"nested odd indent", "- a\n   - b", 20, []string{"• a", "  • b"}},
-		{"tasks", "- [ ] todo\n- [x] done\n- [X] Done", 20, []string{"☐ todo", "☑ done", "☑ Done"}},
-		{"task hang", "- [ ] aaa bbb ccc", 8, []string{"☐ aaa", "  bbb", "  ccc"}},
-		{"task no text", "- [x]\n- [ ]\n- [ ] a", 20, []string{"☑ ", "☐ ", "☐ a"}},
-		{"quote in list", "- item\n  > q\n- next", 20, []string{"• item", "  ▏ q", "• next"}},
-		{"quote in nested list", "1. a\n   - b\n     > q long long", 14, []string{"1. a", "  • b", "    ▏ q long", "    ▏ long"}},
-		{"quote after list", "- item\n> q", 20, []string{"• item", "▏ q"}},
-		{"quote", "> quoted text here", 12, []string{"▏ quoted", "▏ text here"}},
-		{"quote bold", "> a **b**", 12, []string{"▏ a b"}},
+		{"nested", "- a\n  - b\n    - c\n- d", 20, []string{"◆ a", "  ◆ b", "    ◆ c", "◆ d"}},
+		{"nested numbers", "1. a\n   - b long long long\n2. c", 12, []string{"1. a", "  ◆ b long", "    long", "    long", "2. c"}},
+		{"nested odd indent", "- a\n   - b", 20, []string{"◆ a", "  ◆ b"}},
+		{"tasks", "- [ ] todo\n- [x] done\n- [X] Done", 20, []string{"☐ todo", "✔ done", "✔ Done", "2 of 3 done"}},
+		{"tasks summary stays before the blank", "- [x] a\n  more\n\nafter", 20, []string{"✔ a", "  more", "1 of 1 done", "", "after"}},
+		{"tasks summary of a list that starts under another", "  - [x] a\n  - [ ] b\n\n# H", 20, []string{"✔ a", "☐ b", "1 of 2 done", "", " H ", "━━━━━━━━━━━━━━━━━━━━"}},
+		{"two task lists", "- [x] a\n\ntext\n\n- [ ] b\n- [ ] c", 20, []string{"✔ a", "1 of 1 done", "", "text", "", "☐ b", "☐ c", "0 of 2 done"}},
+		{"a list without tasks has no summary", "- a\n- b", 20, []string{"◆ a", "◆ b"}},
+		{"task hang", "- [ ] aaa bbb ccc", 8, []string{"☐ aaa", "  bbb", "  ccc", "0 of 1 d"}},
+		{"task no text", "- [x]\n- [ ]\n- [ ] a", 20, []string{"✔ ", "☐ ", "☐ a", "1 of 3 done"}},
+		{"quote in list", "- item\n  > q\n- next", 20, []string{"◆ item", "  ┃ q", "◆ next"}},
+		{"quote in nested list", "1. a\n   - b\n     > q long long", 14, []string{"1. a", "  ◆ b", "    ┃ q long", "    ┃ long"}},
+		{"quote after list", "- item\n> q", 20, []string{"◆ item", "┃ q"}},
+		{"quote", "> quoted text here", 12, []string{"┃ quoted", "┃ text here"}},
+		{"quote bold", "> a **b**", 12, []string{"┃ a b"}},
+		{"rule ornament", "---", 11, []string{"──── ◆ ────"}},
 		{"rule dash", "a\n\n---\n\nb", 6, []string{"a", "", "──────", "", "b"}},
 		{"rule stars", "***", 4, []string{"────"}},
 		{"rule spaced", "- - -", 4, []string{"────"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := plainLines(renderMarkdown(tc.in, tc.w, numbersGray))
+			got := plainLines(renderMarkdown(tc.in, tc.w, numbersInk))
 			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
@@ -146,25 +156,31 @@ func TestRenderMarkdownBlocksColor(t *testing.T) {
 	tests := []struct {
 		in, sub string
 	}{
-		{"# T", "38;5;238"},
-		{"# T", "\x1b[1;"},
+		{"# T", "1;30;48;5;212"}, // a black bold title on the pink band
+		{"# T", "38;5;132"},      // the heavy rule under it
+		{"## T", "1;38;5;212"},
+		{"## T", "38;5;132"},
+		{"### T", "1;38;5;212"},
+		{"- a", "38;5;212"}, // ◆
 		{"- [x] a", "38;5;42"},
-		{"> q", "38;5;244"},
-		{"---", "38;5;244"},
+		{"- [x] a", "38;5;132"}, // N of M done
+		{"> q", "38;5;132"},     // the bar
+		{"> q", "38;5;244"},     // the text
+		{"---", "38;5;132"},
 	}
 	for _, tc := range tests {
-		if got := strings.Join(renderMarkdown(tc.in, 20, numbersGray), "\n"); !strings.Contains(got, tc.sub) {
+		if got := strings.Join(renderMarkdown(tc.in, 20, numbersInk), "\n"); !strings.Contains(got, tc.sub) {
 			t.Errorf("%q: %q lacks %q", tc.in, got, tc.sub)
 		}
 	}
-	if got := strings.Join(renderMarkdown("- [ ] a", 20, numbersGray), ""); strings.Contains(got, "38;5;42") {
+	if got := strings.Join(renderMarkdown("- [ ] a", 20, numbersInk), ""); strings.Contains(got, "38;5;42") {
 		t.Errorf("open task is green: %q", got)
 	}
 }
 
 func TestRenderMarkdownBlocksWidth(t *testing.T) {
 	in := "# 全角の見出しがとても長くなる\n- 親の項目 全角の文章が長く続いて折り返す\n  - 子の項目 全角の文章が長く続いて折り返す\n    - [x] 孫のタスク 全角の文章が長く続く\n> 引用の文章も全角で長く続いて折り返します\n---\n1. 番号 https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	for _, nm := range []numberStyle{numbersGray, numbersBadge} {
+	for _, nm := range []numberStyle{numbersInk, numbersBadge} {
 		for _, w := range []int{40, 20, 8, 3} {
 			for _, l := range renderMarkdown(in, w, nm) {
 				if got := ansi.StringWidth(l); got > w {
@@ -181,26 +197,28 @@ func TestRenderMarkdownCodeAndTables(t *testing.T) {
 		w        int
 		want     []string
 	}{
-		{"code", "```\nfoo\n  bar\n```", 10, []string{"  foo     ", "    bar   "}},
-		{"code lang", "a\n```go\nx := 1\n```\nb", 14, []string{"a", "  x := 1    go", "b"}},
-		{"code lang no room", "```go\nabcdefghij\n```", 14, []string{"            go", "  abcdefghij  "}},
-		{"code cut", "```\nabcdefghijkl\n```", 8, []string{"  abcde…"}},
-		{"code keeps markup", "```\n# no **bold** <!-- x -->\n```", 30, []string{"  # no **bold** <!-- x -->    "}},
-		{"code lang cut", "```golang\nx\n```", 8, []string{"   gola…", "  x     "}},
-		{"code unclosed", "```\nx", 5, []string{"  x  "}},
-		{"code tab", "```\n\tx\n```", 8, []string{"      x "}},
-		{"code empty lang only", "```go\n```", 6, []string{"    go"}},
-		{"table", "| a | bb |\n|---|---|\n| c | d |", 40, []string{
-			"┌───┬────┐", "│ a │ bb │", "├───┼────┤", "│ c │ d  │", "└───┴────┘"}},
-		{"table cut", "| aaaaaa | b |\n|---|---|\n| cccccc | d |", 13, []string{
-			"┌───────┬───┐", "│ aaaa… │ b │", "├───────┼───┤", "│ cccc… │ d │", "└───────┴───┘"}},
-		{"table inline", "| **a** |\n|---|\n| `c` |", 20, []string{"┌───┐", "│ a │", "├───┤", "│ c │", "└───┘"}},
+		{"code", "```\nfoo\n  bar\n```", 12, []string{" 1  foo     ", " 2    bar   "}},
+		{"code line numbers align", "```\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n```", 10, []string{
+			"  1  1    ", "  2  2    ", "  3  3    ", "  4  4    ", "  5  5    ", "  6  6    ", "  7  7    ", "  8  8    ", "  9  9    ", " 10  10   "}},
+		{"code lang", "a\n```go\nx := 1\n```\nb", 14, []string{"a", "  go          ", " 1  x := 1    ", "b"}},
+		{"code lang no room", "```go\nabcdefghij\n```", 14, []string{"  go          ", " 1  abcdefghij"}},
+		{"code cut", "```\nabcdefghijkl\n```", 8, []string{" 1  abc…"}},
+		{"code keeps markup", "```\n# no **bold** <!-- x -->\n```", 34, []string{" 1  # no **bold** <!-- x -->      "}},
+		{"code lang cut", "```golang\nx\n```", 8, []string{"  gola… ", " 1  x   "}},
+		{"code unclosed", "```\nx", 8, []string{" 1  x   "}},
+		{"code no room for numbers", "```\nx\n```", 6, []string{"  x   "}},
+		{"code tab", "```\n\tx\n```", 10, []string{" 1      x "}},
+		{"code empty lang only", "```go\n```", 6, []string{"  go  "}},
+		{"code empty", "```\n```", 4, []string{"    "}},
+		{"table", "| a | bb |\n|---|---|\n| c | d |", 40, []string{" a  bb ", " c  d  "}},
+		{"table cut", "| aaaaaa | b |\n|---|---|\n| cccccc | d |", 9, []string{" aaa…  b ", " ccc…  d "}},
+		{"table inline", "| **a** |\n|---|\n| `c` |", 20, []string{" a ", " c "}},
 		{"table not a table", "a | b\nc", 20, []string{"a | b", "c"}},
-		{"table short row", "| a | b |\n|---|---|\n| c |", 20, []string{"┌───┬───┐", "│ a │ b │", "├───┼───┤", "│ c │   │", "└───┴───┘"}},
+		{"table short row", "| a | b |\n|---|---|\n| c |", 20, []string{" a  b ", " c    "}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := plainLines(renderMarkdown(tc.in, tc.w, numbersGray))
+			got := plainLines(renderMarkdown(tc.in, tc.w, numbersInk))
 			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
@@ -209,14 +227,14 @@ func TestRenderMarkdownCodeAndTables(t *testing.T) {
 }
 
 func TestRenderMarkdownCodeAndTablesColor(t *testing.T) {
-	code := strings.Join(renderMarkdown("```go\nx\n```", 12, numbersGray), "\n")
+	code := strings.Join(renderMarkdown("```go\nx\n```", 12, numbersInk), "\n")
 	for _, s := range []string{"48;2;42;47;58", "38;5;244"} {
 		if !strings.Contains(code, s) {
 			t.Errorf("code box lacks %q: %q", s, code)
 		}
 	}
-	tab := strings.Join(renderMarkdown("| a |\n|---|\n| b |", 12, numbersGray), "\n")
-	for _, s := range []string{"38;5;244", "\x1b[1;"} {
+	tab := strings.Join(renderMarkdown("| a |\n|---|\n| b |", 12, numbersInk), "\n")
+	for _, s := range []string{"1;38;5;212;48;2;74;42;64"} {
 		if !strings.Contains(tab, s) {
 			t.Errorf("table lacks %q: %q", s, tab)
 		}
@@ -227,14 +245,14 @@ func TestRenderMarkdownCodeAndTablesWidth(t *testing.T) {
 	in := "```go\n全角のコード行がとても長く続いて、枠に入りきらない場合\nshort\n```\n\n" +
 		"| 見出し一 | header two | 三 |\n|---|:-:|--:|\n| 全角のセルがとても長い | https://example.com/aaaaaaaaaaaaaaaaaaaaaaaa | x |\n| a | [リンク](https://x.example/a) | y |\n"
 	for _, w := range []int{60, 40, 20, 12, 5, 1} {
-		for _, l := range renderMarkdown(in, w, numbersGray) {
+		for _, l := range renderMarkdown(in, w, numbersInk) {
 			if got := ansi.StringWidth(l); got > w {
 				t.Errorf("w=%d: line %q is %d wide", w, strip(l), got)
 			}
 		}
 	}
 	// Code boxes are full width.
-	for _, l := range renderMarkdown("```\nab\n```", 20, numbersGray) {
+	for _, l := range renderMarkdown("```\nab\n```", 20, numbersInk) {
 		if ansi.StringWidth(l) != 20 {
 			t.Errorf("box line %q is not 20 wide", strip(l))
 		}
@@ -243,7 +261,7 @@ func TestRenderMarkdownCodeAndTablesWidth(t *testing.T) {
 
 func TestRenderMarkdownNarrow(t *testing.T) {
 	// A number wider than the width keeps the first character of the text.
-	for _, nm := range []numberStyle{numbersGray, numbersBadge} {
+	for _, nm := range []numberStyle{numbersInk, numbersBadge} {
 		ls := renderMarkdown("123456. abcdef ghi", 6, nm)
 		if len(ls) == 0 || !strings.Contains(strip(ls[0]), "a") {
 			t.Errorf("numbers %v: lost the text: %q", nm, ls)
@@ -257,7 +275,7 @@ func TestRenderMarkdownNarrow(t *testing.T) {
 	// A full-width character wider than w is shown as "…", in headings and text.
 	for _, in := range []string{"# 全角", "## 全角", "全角", "- 全角", "> 全角", "1. 全角"} {
 		for _, w := range []int{1, 2} {
-			for _, l := range renderMarkdown(in, w, numbersGray) {
+			for _, l := range renderMarkdown(in, w, numbersInk) {
 				if got := ansi.StringWidth(l); got > w {
 					t.Errorf("%q w=%d: line %q is %d wide", in, w, strip(l), got)
 				}
@@ -274,7 +292,7 @@ func TestRenderMarkdownNarrow(t *testing.T) {
 		{"全角", 2, "全|角"},
 	} {
 		var got []string
-		for _, l := range renderMarkdown(c.in, c.w, numbersGray) {
+		for _, l := range renderMarkdown(c.in, c.w, numbersInk) {
 			got = append(got, strip(l))
 		}
 		if strings.Join(got, "|") != c.want {
@@ -286,7 +304,7 @@ func TestRenderMarkdownNarrow(t *testing.T) {
 func TestRenderMarkdownManyUnclosedComments(t *testing.T) {
 	// Each "<!--" has no "-->" after it; the text comes back as it is.
 	in := strings.Repeat("<!--", 5000)
-	got := plainLines(renderMarkdown(in, 40, numbersGray))
+	got := plainLines(renderMarkdown(in, 40, numbersInk))
 	if joined := strings.Join(got, ""); joined != in {
 		t.Fatalf("lost text: got %d bytes, want %d", len(joined), len(in))
 	}
@@ -295,13 +313,13 @@ func TestRenderMarkdownManyUnclosedComments(t *testing.T) {
 func TestRenderMarkdownQuoteInListNarrow(t *testing.T) {
 	in := "- a\n  > quoted words that wrap over lines"
 	for w := 3; w <= 9; w++ {
-		lines := renderMarkdown(in, w, numbersGray)
+		lines := renderMarkdown(in, w, numbersInk)
 		for i, l := range lines {
 			if got := ansi.StringWidth(l); got > w {
 				t.Errorf("w=%d: line %q is %d wide", w, strip(l), got)
 			}
 			// The item line has no bar; every line of the quote has one.
-			if has := strings.Contains(strip(l), "▏"); has != (i > 0) {
+			if has := strings.Contains(strip(l), "┃"); has != (i > 0) {
 				t.Errorf("w=%d: line %d %q: bar = %v", w, i, strip(l), has)
 			}
 		}
@@ -315,7 +333,7 @@ func unclosedComments(n int) string {
 
 func TestRenderMarkdownUnclosedCommentsAcrossLines(t *testing.T) {
 	const n = 20000
-	got := plainLines(renderMarkdown(unclosedComments(n), 40, numbersGray))
+	got := plainLines(renderMarkdown(unclosedComments(n), 40, numbersInk))
 	if len(got) != n+1 {
 		t.Fatalf("got %d lines, want %d", len(got), n+1)
 	}
@@ -327,7 +345,7 @@ func TestRenderMarkdownUnclosedCommentsAcrossLines(t *testing.T) {
 func BenchmarkRenderMarkdownUnclosedComments(b *testing.B) {
 	text := unclosedComments(5000)
 	for i := 0; i < b.N; i++ {
-		renderMarkdown(text, 40, numbersGray)
+		renderMarkdown(text, 40, numbersInk)
 	}
 }
 
@@ -342,7 +360,7 @@ func TestRenderMarkdownCodeSpanSpaces(t *testing.T) {
 		"a `` `b` `` z": "a `b` z",
 	}
 	for in, want := range cases {
-		got := strings.Join(plainLines(renderMarkdown(in, 40, numbersGray)), "\n")
+		got := strings.Join(plainLines(renderMarkdown(in, 40, numbersInk)), "\n")
 		if got != want {
 			t.Errorf("%q: got %q, want %q", in, got, want)
 		}
@@ -351,7 +369,7 @@ func TestRenderMarkdownCodeSpanSpaces(t *testing.T) {
 
 func TestRenderMarkdownUnclosedBoldLongLine(t *testing.T) {
 	in := strings.Repeat("**a ", 5000) + "~~b"
-	if got := renderMarkdown(in, 40, numbersGray); len(got) == 0 {
+	if got := renderMarkdown(in, 40, numbersInk); len(got) == 0 {
 		t.Fatal("no lines")
 	}
 }
@@ -373,7 +391,7 @@ func TestParseInlineMixedClosing(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := strings.Join(plainLines(renderMarkdown(tc.in, tc.w, numbersGray)), "\n")
+			got := strings.Join(plainLines(renderMarkdown(tc.in, tc.w, numbersInk)), "\n")
 			if got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
@@ -430,6 +448,39 @@ func TestMarkdownLinearOnUnclosed(t *testing.T) {
 			one, big := f(2000), f(32000)
 			if big > 64*one {
 				t.Errorf("%s %q: %v for 2000 units, %v for 32000", name, unit, one, big)
+			}
+		}
+	}
+}
+
+func TestInkIsNotAStateColor(t *testing.T) {
+	colors := []color.Color{colorBlue, colorLightBlue, colorYellow, colorGreen, colorGray, colorWhite, colorFaint, colorSelected}
+	for _, sec := range state.Sections() {
+		strong, faint := headerColors(sec)
+		colors = append(colors, strong, faint)
+	}
+	for name, ink := range map[string]color.Color{"pink": inkPink, "dim pink": inkPinkDim, "table head": inkTableHead, "code": inkCodeFg, "code ground": inkCodeGround} {
+		for _, c := range colors {
+			if ink == c {
+				t.Errorf("%s is the same as a state color %v", name, c)
+			}
+		}
+	}
+}
+
+func TestRenderMarkdownEveryElementAt40Columns(t *testing.T) {
+	in := "# 全角の見出しがとても長く続いて折り返す\n## Second heading that is longer than forty columns wide\n### Third\n" +
+		"text `code span that is long enough to wrap around` and ![a picture with a long alt text](https://x.example/i.png)\n\n" +
+		"1. numbered item that is long enough to wrap around the line\n- [x] done task that is long enough to wrap around the line\n- [ ] open\n\n" +
+		"> quote that is long enough to wrap around the line, and more\n\n---\n\n" +
+		"```golang\nline one is long enough to be cut at the right edge of the box\nshort\n```\n\n" +
+		"| header one | header two | header three |\n|---|---|---|\n| a long cell that makes the table wide | b | cc |\n"
+	for _, w := range []int{40, 30, 20, 10} {
+		for _, nm := range []numberStyle{numbersInk, numbersBadge} {
+			for _, l := range renderMarkdown(in, w, nm) {
+				if got := ansi.StringWidth(l); got > w {
+					t.Errorf("w=%d: %q is %d wide", w, strip(l), got)
+				}
 			}
 		}
 	}

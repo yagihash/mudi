@@ -45,7 +45,7 @@ func TestEnterOnAPlanOpensTheFullScreenPlan(t *testing.T) {
 	if !strings.HasPrefix(lines[0], "#47 Fix the thing") || !strings.HasSuffix(lines[0], "Plan") {
 		t.Errorf("top line = %q", lines[0])
 	}
-	for _, want := range []string{"Claude wants your OK on this plan before it goes on.", "1–4 of 4", "Plan", "step one", "step two"} {
+	for _, want := range []string{"Claude wants your OK on this plan before it goes on.", "1–5 of 5", "Plan", "step one", "step two"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("screen lacks %q:\n%s", want, got)
 		}
