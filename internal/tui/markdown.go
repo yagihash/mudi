@@ -398,15 +398,78 @@ func stripComments(text string) string {
 	return b.String()
 }
 
+// segment is a run of lines of a Markdown text: a fenced code block, or the
+// text between two of them.
+type segment struct {
+	code  bool
+	lang  string
+	lines []string
+}
+
+// fenceOpen reports whether line opens a fenced code block, and its language.
+func fenceOpen(line string) (lang string, ok bool) {
+	t := strings.TrimSpace(line)
+	if !strings.HasPrefix(t, "```") {
+		return "", false
+	}
+	t = strings.TrimLeft(t, "`")
+	if strings.Contains(t, "`") {
+		return "", false
+	}
+	f := strings.Fields(t)
+	if len(f) > 0 {
+		lang = f[0]
+	}
+	return lang, true
+}
+
+func fenceClose(line string) bool {
+	t := strings.TrimSpace(line)
+	return strings.HasPrefix(t, "```") && strings.Trim(t, "`") == ""
+}
+
+// segments splits text at its fences. The HTML comments of the text between
+// them are dropped here; a code block keeps everything it holds. A fence that
+// is not closed runs to the end.
+func segments(text string) []segment {
+	var segs []segment
+	var prose []string
+	flush := func() {
+		if len(prose) == 0 {
+			return
+		}
+		p := strings.Join(prose, "\n") + "\n"
+		p = stripComments(p)
+		p = strings.TrimSuffix(p, "\n")
+		segs = append(segs, segment{lines: strings.Split(p, "\n")})
+		prose = nil
+	}
+	lines := strings.Split(text, "\n")
+	for i := 0; i < len(lines); i++ {
+		lang, ok := fenceOpen(lines[i])
+		if !ok {
+			prose = append(prose, lines[i])
+			continue
+		}
+		flush()
+		seg := segment{code: true, lang: lang}
+		for i++; i < len(lines) && !fenceClose(lines[i]); i++ {
+			seg.lines = append(seg.lines, lines[i])
+		}
+		segs = append(segs, seg)
+	}
+	flush()
+	return segs
+}
+
 // renderMarkdown lays Markdown out as lines of at most w columns: headings,
-// numbered and bulleted lists, **bold**, `code`, _em_, ~~strike~~, links, bare
-// URLs and images. HTML comments are dropped. numbers is how the number of an
-// ordered list item is shown. Every other line is a paragraph.
+// numbered, bulleted and task lists, quotes, rules, fenced code blocks, tables,
+// **bold**, `code`, _em_, ~~strike~~, links, bare URLs and images. HTML
+// comments are dropped. numbers is how the number of an ordered list item is
+// shown. Every other line is a paragraph.
 func renderMarkdown(text string, w int, numbers numberStyle) []string {
 	w = max(w, 1)
 	text = textsafe.Multiline(text)
-	text = stripComments(text)
-	text = strings.TrimSpace(text)
 	var out []string
 	hang := 0         // the indent of the continuation of the last list item
 	var indents []int // the raw indents of the open list levels
@@ -425,60 +488,248 @@ func renderMarkdown(text string, w int, numbers numberStyle) []string {
 		return len(indents) - 1
 	}
 	reset := func() { hang, indents = 0, nil }
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimRight(strings.ReplaceAll(line, "\t", "  "), " ")
-		switch {
-		case line == "":
-			blank()
-		case headingRe.MatchString(line):
+	for _, seg := range segments(text) {
+		if seg.code {
 			reset()
-			m := headingRe.FindStringSubmatch(line)
-			blank()
-			out = append(out, heading(len(m[1]), m[2], w)...)
-		case isRule(line):
-			reset()
-			out = append(out, paint(toneMuted, strings.Repeat("─", w)))
-		case quoteRe.MatchString(line):
-			reset()
-			m := quoteRe.FindStringSubmatch(line)
-			bar := paint(toneMuted, "▏") + " "
-			runs := parseInline(m[1])
-			for i := range runs {
-				if runs[i].kind == kindPlain {
-					runs[i].kind = kindEm
-				}
-			}
-			out = append(out, blockWith(bar, bar, 2, runs, w)...)
-		case orderedRe.MatchString(line):
-			m := orderedRe.FindStringSubmatch(line)
-			ind := 2 * depthOf(len(m[1]))
-			var lead string
-			if numbers == numbersBadge {
-				lead = strings.Repeat(" ", ind) + style(toneNeedsInput).Bold(true).Render(" "+m[2]+" ") + " "
-				hang = ind + len(m[2]) + 3
-			} else {
-				lead = strings.Repeat(" ", ind) + paint(toneMuted, m[2]+".") + " "
-				hang = ind + len(m[2]) + 2
-			}
-			out = append(out, block(lead, hang, parseInline(m[3]), w)...)
-		case bulletRe.MatchString(line):
-			m := bulletRe.FindStringSubmatch(line)
-			ind := 2 * depthOf(len(m[1]))
-			hang = ind + 2
-			mark, body := "•", m[2]
-			if t := taskRe.FindStringSubmatch(body); t != nil {
-				mark, body = "☐", t[2]
-				if t[1] != " " {
-					mark = paint(toneGood, "☑")
-				}
-			}
-			out = append(out, block(strings.Repeat(" ", ind)+mark+" ", hang, parseInline(body), w)...)
-		case hang > 0 && strings.HasPrefix(line, " "):
-			out = append(out, block(strings.Repeat(" ", hang), hang, parseInline(strings.TrimLeft(line, " ")), w)...)
-		default:
-			reset()
-			out = append(out, block("", 0, parseInline(line), w)...)
+			out = append(out, codeBox(seg.lang, seg.lines, w)...)
+			continue
 		}
+		for i := 0; i < len(seg.lines); i++ {
+			line := strings.TrimRight(strings.ReplaceAll(seg.lines[i], "\t", "  "), " ")
+			switch {
+			case line == "":
+				blank()
+			case i+1 < len(seg.lines) && isTableStart(line, seg.lines[i+1]):
+				reset()
+				j := i + 2
+				for j < len(seg.lines) && strings.Contains(seg.lines[j], "|") {
+					j++
+				}
+				out = append(out, table(seg.lines[i], seg.lines[i+2:j], w)...)
+				i = j - 1
+			case headingRe.MatchString(line):
+				reset()
+				m := headingRe.FindStringSubmatch(line)
+				blank()
+				out = append(out, heading(len(m[1]), m[2], w)...)
+			case isRule(line):
+				reset()
+				out = append(out, paint(toneMuted, strings.Repeat("─", w)))
+			case quoteRe.MatchString(line):
+				reset()
+				m := quoteRe.FindStringSubmatch(line)
+				bar := paint(toneMuted, "▏") + " "
+				runs := parseInline(m[1])
+				for i := range runs {
+					if runs[i].kind == kindPlain {
+						runs[i].kind = kindEm
+					}
+				}
+				out = append(out, blockWith(bar, bar, 2, runs, w)...)
+			case orderedRe.MatchString(line):
+				m := orderedRe.FindStringSubmatch(line)
+				ind := 2 * depthOf(len(m[1]))
+				var lead string
+				if numbers == numbersBadge {
+					lead = strings.Repeat(" ", ind) + style(toneNeedsInput).Bold(true).Render(" "+m[2]+" ") + " "
+					hang = ind + len(m[2]) + 3
+				} else {
+					lead = strings.Repeat(" ", ind) + paint(toneMuted, m[2]+".") + " "
+					hang = ind + len(m[2]) + 2
+				}
+				out = append(out, block(lead, hang, parseInline(m[3]), w)...)
+			case bulletRe.MatchString(line):
+				m := bulletRe.FindStringSubmatch(line)
+				ind := 2 * depthOf(len(m[1]))
+				hang = ind + 2
+				mark, body := "•", m[2]
+				if t := taskRe.FindStringSubmatch(body); t != nil {
+					mark, body = "☐", t[2]
+					if t[1] != " " {
+						mark = paint(toneGood, "☑")
+					}
+				}
+				out = append(out, block(strings.Repeat(" ", ind)+mark+" ", hang, parseInline(body), w)...)
+			case hang > 0 && strings.HasPrefix(line, " "):
+				out = append(out, block(strings.Repeat(" ", hang), hang, parseInline(strings.TrimLeft(line, " ")), w)...)
+			default:
+				reset()
+				out = append(out, block("", 0, parseInline(line), w)...)
+			}
+		}
+	}
+	for len(out) > 0 && out[len(out)-1] == "" {
+		out = out[:len(out)-1]
+	}
+	return out
+}
+
+// codeBox is a fenced code block: a box of the code ground as wide as w, the
+// code two columns in. A line that does not fit is cut and ends in "…". The
+// language is at the right end of the first line, in gray; when the first
+// line has no room for it, it gets a line of its own.
+func codeBox(lang string, lines []string, w int) []string {
+	inner := max(w-2, 0)
+	label := ansi.Truncate(lang, max(w-3, 0), "")
+	labelW := ansi.StringWidth(label)
+	var rows [][2]string // the code, and what goes at the right end
+	for _, l := range lines {
+		l = strings.ReplaceAll(l, "\t", "    ")
+		rows = append(rows, [2]string{ansi.Truncate(l, inner, "…"), ""})
+	}
+	if label != "" {
+		if len(rows) == 0 || ansi.StringWidth(rows[0][0])+1+labelW > inner {
+			rows = append([][2]string{{"", ""}}, rows...)
+		}
+		rows[0][1] = label
+	}
+	if len(rows) == 0 {
+		rows = [][2]string{{"", ""}}
+	}
+	bg := lipgloss.NewStyle().Background(colorCode)
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		pad := max(w-2-ansi.StringWidth(r[0])-ansi.StringWidth(r[1]), 0)
+		if w < 2 {
+			out[i] = ansi.Truncate(bg.Render(r[0]), w, "")
+			continue
+		}
+		cell := bg.Render("  " + r[0] + strings.Repeat(" ", pad))
+		if r[1] != "" {
+			cell = bg.Render("  "+r[0]+strings.Repeat(" ", pad)) + bg.Foreground(colorGray).Render(r[1])
+		}
+		out[i] = cell
+	}
+	return out
+}
+
+var tableSepCellRe = regexp.MustCompile(`^:?-+:?$`)
+
+// tableCells splits a table row at its pipes (a pipe after a backslash stays).
+func tableCells(line string) []string {
+	t := strings.TrimSpace(line)
+	t = strings.TrimPrefix(t, "|")
+	var cells []string
+	var cur strings.Builder
+	rs := []rune(t)
+	for i := 0; i < len(rs); i++ {
+		switch {
+		case rs[i] == '\\' && i+1 < len(rs) && rs[i+1] == '|':
+			cur.WriteRune('|')
+			i++
+		case rs[i] == '|':
+			cells = append(cells, strings.TrimSpace(cur.String()))
+			cur.Reset()
+		default:
+			cur.WriteRune(rs[i])
+		}
+	}
+	if rest := strings.TrimSpace(cur.String()); rest != "" || len(cells) == 0 {
+		cells = append(cells, rest)
+	}
+	return cells
+}
+
+// isTableStart reports whether line is a header row and next its separator.
+func isTableStart(line, next string) bool {
+	if !strings.Contains(line, "|") || !strings.Contains(next, "|") {
+		return false
+	}
+	sep := tableCells(next)
+	if len(sep) != len(tableCells(line)) {
+		return false
+	}
+	for _, c := range sep {
+		if !tableSepCellRe.MatchString(c) {
+			return false
+		}
+	}
+	return true
+}
+
+// table draws a table with gray borders and a bold header. When it is too wide
+// for w the widest columns are cut, and end in "…".
+func table(header string, rows []string, w int) []string {
+	head := tableCells(header)
+	n := len(head)
+	cells := make([][]string, 0, len(rows)+1) // rendered, one line each
+	widths := make([]int, n)
+	add := func(cs []string, bold bool) {
+		row := make([]string, n)
+		for i := range row {
+			if i >= len(cs) {
+				continue
+			}
+			runs := parseInline(cs[i])
+			if bold {
+				for k := range runs {
+					if runs[k].kind == kindPlain || runs[k].kind == kindEm {
+						runs[k].kind = kindBold
+					}
+				}
+			}
+			gs := glyphs(runs)
+			for k := range gs {
+				if gs[k].s == "\n" || gs[k].s == "\t" {
+					gs[k].s, gs[k].w = " ", 1
+				}
+			}
+			row[i] = renderCells(gs)
+			widths[i] = max(widths[i], ansi.StringWidth(row[i]))
+		}
+		cells = append(cells, row)
+	}
+	add(head, true)
+	for _, r := range rows {
+		add(tableCells(r), false)
+	}
+	for i := range widths {
+		widths[i] = max(widths[i], 1)
+	}
+	total := func() int {
+		t := 3*n + 1
+		for _, cw := range widths {
+			t += cw
+		}
+		return t
+	}
+	for total() > w {
+		widest := 0
+		for i, cw := range widths {
+			if cw > widths[widest] {
+				widest = i
+			}
+		}
+		if widths[widest] <= 1 {
+			break
+		}
+		widths[widest]--
+	}
+	bar := paint(toneMuted, "│")
+	line := func(l, m, r string) string {
+		parts := make([]string, n)
+		for i, cw := range widths {
+			parts[i] = strings.Repeat("─", cw+2)
+		}
+		return paint(toneMuted, l+strings.Join(parts, m)+r)
+	}
+	var out []string
+	out = append(out, line("┌", "┬", "┐"))
+	for ri, row := range cells {
+		var b strings.Builder
+		b.WriteString(bar)
+		for i, c := range row {
+			c = ansi.Truncate(c, widths[i], "…")
+			b.WriteString(" " + c + strings.Repeat(" ", widths[i]-ansi.StringWidth(c)) + " " + bar)
+		}
+		out = append(out, b.String())
+		if ri == 0 {
+			out = append(out, line("├", "┼", "┤"))
+		}
+	}
+	out = append(out, line("└", "┴", "┘"))
+	for i := range out {
+		out[i] = ansi.Truncate(out[i], w, "")
 	}
 	return out
 }
