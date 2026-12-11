@@ -126,7 +126,7 @@ func TestListIssuesSendsRepoAndQuery(t *testing.T) {
 			t.Fatalf("got %v, %v", got, err)
 		}
 	}
-	want := "repo:o/r is:open assignee:@me label:x"
+	want := "repo:o/r (is:open assignee:@me label:x)"
 	for _, s := range fake.Searches() {
 		if s != want {
 			t.Errorf("search = %q, want %q", s, want)
@@ -150,6 +150,17 @@ func TestListIssuesDefaultQueryExcludesSubIssues(t *testing.T) {
 	}
 }
 
+func TestListIssuesGroupsOrQueryInsideRepo(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	c := client(t, fake)
+	if _, err := c.ListIssues(context.Background(), repo, "label:a OR label:b"); err != nil {
+		t.Fatal(err)
+	}
+	if ss := fake.Searches(); len(ss) != 1 || ss[0] != "repo:o/r (label:a OR label:b)" {
+		t.Errorf("searches = %q", ss)
+	}
+}
+
 func TestListIssuesSkipsPullRequests(t *testing.T) {
 	fake := githubtest.New(t, "o/r")
 	fake.SetRaw(githubtest.OpIssueList, `{"data":{"search":{"nodes":[null,{"__typename":"PullRequest"}]}}}`)
@@ -165,7 +176,7 @@ func TestListIssuesSearchRecordedForRawResponse(t *testing.T) {
 	if _, err := client(t, fake).ListIssues(context.Background(), repo, "is:open"); err != nil {
 		t.Fatal(err)
 	}
-	if ss := fake.Searches(); len(ss) != 1 || ss[0] != "repo:o/r is:open" {
+	if ss := fake.Searches(); len(ss) != 1 || ss[0] != "repo:o/r (is:open)" {
 		t.Errorf("searches = %q", ss)
 	}
 }
