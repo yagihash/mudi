@@ -73,25 +73,30 @@ func parseInline(s string) []run {
 		}
 	}
 	rs := []rune(s)
+	// find looks for a two-rune marker in rs[from:] without copying it.
 	find := func(from int, marker string) int {
-		i := strings.Index(string(rs[from:]), marker)
-		if i < 0 {
-			return -1
+		m := []rune(marker)
+		for j := from; j+len(m) <= len(rs); j++ {
+			if rs[j] == m[0] && rs[j+1] == m[1] {
+				return j
+			}
 		}
-		return from + len([]rune(string(rs[from:])[:i]))
+		return -1
+	}
+	hasMarker := func(i int, marker string) bool {
+		return i+1 < len(rs) && rs[i] == rune(marker[0]) && rs[i+1] == rune(marker[1])
 	}
 	for i := 0; i < len(rs); {
 		r := rs[i]
-		rest := string(rs[i:])
 		switch {
-		case strings.HasPrefix(rest, "**") && i+2 < len(rs) && !unicode.IsSpace(rs[i+2]):
+		case hasMarker(i, "**") && i+2 < len(rs) && !unicode.IsSpace(rs[i+2]):
 			if j := find(i+2, "**"); j > i+2 {
 				flush()
 				out = append(out, run{text: string(rs[i+2 : j]), kind: kindBold})
 				i = j + 2
 				continue
 			}
-		case strings.HasPrefix(rest, "~~") && i+2 < len(rs) && !unicode.IsSpace(rs[i+2]):
+		case hasMarker(i, "~~") && i+2 < len(rs) && !unicode.IsSpace(rs[i+2]):
 			if j := find(i+2, "~~"); j > i+2 {
 				flush()
 				out = append(out, run{text: string(rs[i+2 : j]), kind: kindStrike})
@@ -99,10 +104,11 @@ func parseInline(s string) []run {
 				continue
 			}
 		case r == '`':
+			rest := string(rs[i:])
 			n := backtickRun(rest)
 			if end := codeSpanEnd(rest, n, n); end >= 0 {
 				flush()
-				out = append(out, run{text: rest[n : end-n], kind: kindCode})
+				out = append(out, run{text: codeSpanText(rest[n : end-n]), kind: kindCode})
 				i += utf8.RuneCountInString(rest[:end])
 				continue
 			}
@@ -461,6 +467,15 @@ func proseLine(lines []string, i int, noEnd *bool) (out string, next int, keep b
 // backtickRun is the length of the run of backticks at the start of s.
 func backtickRun(s string) int {
 	return len(s) - len(strings.TrimLeft(s, "`"))
+}
+
+// codeSpanText strips one space from each side of a code span's content when
+// both sides have one and the content is not only spaces (as in CommonMark).
+func codeSpanText(s string) string {
+	if len(s) >= 2 && s[0] == ' ' && s[len(s)-1] == ' ' && strings.Trim(s, " ") != "" {
+		return s[1 : len(s)-1]
+	}
+	return s
 }
 
 // codeSpanEnd finds the end of a code span whose n backticks open before
