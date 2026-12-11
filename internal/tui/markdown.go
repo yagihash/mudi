@@ -379,38 +379,6 @@ func planMarkdown(text string, w int) []string {
 	return renderMarkdown(text, w, numbersBadge)
 }
 
-// stripComments drops the HTML comments of text. A comment that is alone on
-// its line takes the line with it; a comment that is not closed stays.
-func stripComments(text string) string {
-	var b strings.Builder
-	for {
-		i := strings.Index(text, "<!--")
-		if i < 0 {
-			break
-		}
-		j := strings.Index(text[i+4:], "-->")
-		if j < 0 {
-			break
-		}
-		end := i + 4 + j + 3
-		before, after := text[:i], text[end:]
-		ls := strings.LastIndex(before, "\n") + 1
-		le := strings.Index(after, "\n")
-		if le < 0 {
-			le = len(after)
-		}
-		if strings.TrimSpace(before[ls:]) == "" && strings.TrimSpace(after[:le]) == "" {
-			b.WriteString(before[:ls])
-			text = strings.TrimPrefix(after[le:], "\n")
-			continue
-		}
-		b.WriteString(before)
-		text = after
-	}
-	b.WriteString(text)
-	return b.String()
-}
-
 // segment is a run of lines of a Markdown text: a fenced code block, or the
 // text between two of them.
 type segment struct {
@@ -441,9 +409,57 @@ func fenceClose(line string) bool {
 	return strings.HasPrefix(t, "```") && strings.Trim(t, "`") == ""
 }
 
+// proseLine reads the prose line lines[i] without its HTML comments. This is
+// the one place that decides where a comment goes: a comment is dropped
+// unless it is inside an inline `code` span of its line, and a comment that
+// is not closed anywhere stays as text. A comment may run over several lines
+// (and hold fences); the line after its end goes on from there, so next is the
+// index of the last line read. A line that held a comment and has nothing but
+// blanks left is dropped (keep is false); a line without a comment is kept as
+// it is.
+func proseLine(lines []string, i int) (out string, next int, keep bool) {
+	var b strings.Builder
+	cut := false
+	line := lines[i]
+	for p := 0; p < len(line); {
+		switch {
+		case strings.HasPrefix(line[p:], "<!--"):
+			if k, q, ok := commentEnd(lines, i, p+4); ok {
+				i, line, p, cut = k, lines[k], q, true
+				continue
+			}
+		case line[p] == '`':
+			if j := strings.IndexByte(line[p+1:], '`'); j > 0 {
+				b.WriteString(line[p : p+j+2])
+				p += j + 2
+				continue
+			}
+		}
+		b.WriteByte(line[p])
+		p++
+	}
+	out = b.String()
+	return out, i, !cut || strings.TrimSpace(out) != ""
+}
+
+// commentEnd finds the "-->" that closes a comment whose text starts at lines[i][from:]:
+// the line it is on and the offset just after it.
+func commentEnd(lines []string, i, from int) (k, q int, ok bool) {
+	for k = i; k < len(lines); k++ {
+		start := 0
+		if k == i {
+			start = from
+		}
+		if j := strings.Index(lines[k][start:], "-->"); j >= 0 {
+			return k, start + j + 3, true
+		}
+	}
+	return 0, 0, false
+}
+
 // segments splits text at its fences. The HTML comments of the text between
-// them are dropped here; a code block keeps everything it holds. A fence that
-// is not closed runs to the end.
+// them are dropped (see proseLine); a code block keeps everything it holds. A
+// fence that is not closed runs to the end.
 func segments(text string) []segment {
 	var segs []segment
 	var prose []string
@@ -451,25 +467,25 @@ func segments(text string) []segment {
 		if len(prose) == 0 {
 			return
 		}
-		p := strings.Join(prose, "\n") + "\n"
-		p = stripComments(p)
-		p = strings.TrimSuffix(p, "\n")
-		segs = append(segs, segment{lines: strings.Split(p, "\n")})
+		segs = append(segs, segment{lines: prose})
 		prose = nil
 	}
 	lines := strings.Split(text, "\n")
 	for i := 0; i < len(lines); i++ {
-		lang, ok := fenceOpen(lines[i])
-		if !ok {
-			prose = append(prose, lines[i])
+		if lang, ok := fenceOpen(lines[i]); ok {
+			flush()
+			seg := segment{code: true, lang: lang}
+			for i++; i < len(lines) && !fenceClose(lines[i]); i++ {
+				seg.lines = append(seg.lines, lines[i])
+			}
+			segs = append(segs, seg)
 			continue
 		}
-		flush()
-		seg := segment{code: true, lang: lang}
-		for i++; i < len(lines) && !fenceClose(lines[i]); i++ {
-			seg.lines = append(seg.lines, lines[i])
+		out, next, keep := proseLine(lines, i)
+		if keep {
+			prose = append(prose, out)
 		}
-		segs = append(segs, seg)
+		i = next
 	}
 	flush()
 	return segs
