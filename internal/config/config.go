@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	DefaultQuery       = "is:open assignee:@me"
+	DefaultQuery       = "is:open assignee:@me no:parent-issue"
 	DefaultMaxSessions = 3
 )
 

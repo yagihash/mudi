@@ -137,6 +137,19 @@ func TestListIssuesSendsRepoAndQuery(t *testing.T) {
 	}
 }
 
+func TestListIssuesDefaultQueryExcludesSubIssues(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	c := client(t, fake)
+	// The fake fails the test unless the search type is ISSUE_ADVANCED.
+	if _, err := c.ListIssues(context.Background(), repo, config.DefaultQuery); err != nil {
+		t.Fatal(err)
+	}
+	ss := fake.Searches()
+	if len(ss) != 1 || !strings.Contains(ss[0], "no:parent-issue") {
+		t.Errorf("searches = %q, want one with no:parent-issue", ss)
+	}
+}
+
 func TestListIssuesSkipsPullRequests(t *testing.T) {
 	fake := githubtest.New(t, "o/r")
 	fake.SetRaw(githubtest.OpIssueList, `{"data":{"search":{"nodes":[null,{"__typename":"PullRequest"}]}}}`)

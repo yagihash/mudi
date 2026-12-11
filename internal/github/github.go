@@ -39,7 +39,7 @@ const OpIssueList = "MudiIssueList"
 const OpIssueParent = "MudiIssueParent"
 
 var issueListQuery = fmt.Sprintf(`query %s($q: String!) {
-  search(type: ISSUE, query: $q, first: %d) {
+  search(type: ISSUE_ADVANCED, query: $q, first: %d) {
     nodes {
       __typename
       ... on Issue {

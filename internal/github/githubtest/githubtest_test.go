@@ -38,7 +38,7 @@ func TestIssueListFromState(t *testing.T) {
 			{Number: 3, Title: "b", State: githubtest.IssueOpen},
 		},
 	})
-	code, out := post(t, s, "query MudiIssueList($q: String!) { search }", map[string]any{"q": "repo:o/r is:open"})
+	code, out := post(t, s, "query MudiIssueList($q: String!) { search(type: ISSUE_ADVANCED, query: $q) }", map[string]any{"q": "repo:o/r is:open"})
 	if code != 200 {
 		t.Fatalf("status %d: %v", code, out)
 	}
@@ -61,7 +61,7 @@ func TestIssueListFromState(t *testing.T) {
 func TestIssueListOtherRepoIsEmpty(t *testing.T) {
 	s := githubtest.New(t, "o/r")
 	s.SetIssues(githubtest.Issue{Number: 1})
-	_, out := post(t, s, "query MudiIssueList($q: String!) { search }", map[string]any{"q": "repo:o/other"})
+	_, out := post(t, s, "query MudiIssueList($q: String!) { search(type: ISSUE_ADVANCED, query: $q) }", map[string]any{"q": "repo:o/other"})
 	got, _ := json.Marshal(out)
 	if string(got) != `{"data":{"search":{"issueCount":0,"nodes":[]}}}` {
 		t.Errorf("got %s", got)
@@ -71,7 +71,7 @@ func TestIssueListOtherRepoIsEmpty(t *testing.T) {
 func TestSetRaw(t *testing.T) {
 	s := githubtest.New(t, "o/r")
 	s.SetRaw(githubtest.OpIssueList, `{"data":{"search":null}}`)
-	_, out := post(t, s, "query MudiIssueList { x }", nil)
+	_, out := post(t, s, "query MudiIssueList { search(type: ISSUE_ADVANCED, query: $q) }", nil)
 	if d := out["data"].(map[string]any); d["search"] != nil {
 		t.Errorf("got %v", out)
 	}
