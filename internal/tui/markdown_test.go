@@ -332,7 +332,7 @@ func BenchmarkRenderMarkdownUnclosedComments(b *testing.B) {
 
 func TestRenderMarkdownCodeSpanSpaces(t *testing.T) {
 	cases := map[string]string{
-		"a`` x ``z":     "ax z"[:1] + "xz",
+		"a`` x ``z":     "axz",
 		"a`` x``z":      "a xz",
 		"a``x ``z":      "ax z",
 		"a` `z":         "a z",
