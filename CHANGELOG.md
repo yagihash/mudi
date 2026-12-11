@@ -1,5 +1,25 @@
 # Changelog
 
+## [v0.2.0](https://github.com/yagihash/mudi/compare/v0.1.2...v0.2.0) - 2026-12-11
+
+### Features
+- feat: keep the line breaks of a pasted answer or fix request by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/98
+- feat: style section headers and the selected row of the list by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/111
+- feat: lay out the right side's PR list and tab rule like the mock by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/112
+- feat: add the user's policy to a new session's first instruction by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/110
+- feat: add the start screen's model and rendering by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/115
+- feat: open the start screen from enter and start with its policy by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/116
+- feat: leave sub-issues out of the list by default by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/114
+### Bug Fixes
+- fix: explain the fix heading in the system prompt, reject bad system-prompt.md by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/96
+- fix: refuse a different request for an already queued issue by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/105
+- fix: reload readAt from the wall clock; sleep-free tests by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/106
+- fix: keep small-terminal screens readable (error wrap, grapheme cut, reload message) by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/103
+- fix: address follow-ups of #103-#106 by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/108
+- fix: start screen scroll clamp and retry wording by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/118
+- fix: reject empty and unbalanced-parenthesis queries in config by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/122
+- fix: validate list query under both backslash readings by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/123
+
 ## [v0.1.2](https://github.com/yagihash/mudi/compare/v0.1.1...v0.1.2) - 2026-12-10
 
 ### Bug Fixes
