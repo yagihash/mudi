@@ -39,7 +39,7 @@ const OpIssueList = "MudiIssueList"
 const OpIssueParent = "MudiIssueParent"
 
 var issueListQuery = fmt.Sprintf(`query %s($q: String!) {
-  search(type: ISSUE, query: $q, first: %d) {
+  search(type: ISSUE_ADVANCED, query: $q, first: %d) {
     nodes {
       __typename
       ... on Issue {
@@ -138,7 +138,9 @@ type prNode struct {
 // sub-issues and the pull requests that close them. The sessions are not
 // known here: every issue comes back with a nil Session.
 func (c *Client) ListIssues(ctx context.Context, repo config.Repo, query string) ([]state.Issue, error) {
-	q := "repo:" + repo.String() + " " + query
+	// The advanced search binds OR looser than the repo: qualifier, so the
+	// user's query is grouped to keep the search inside the repository.
+	q := "repo:" + repo.String() + " (" + query + ")"
 	var resp response
 	if err := c.gql.DoWithContext(ctx, issueListQuery, map[string]any{"q": q}, &resp); err != nil {
 		return nil, fmt.Errorf("list issues of %s: %w", repo, err)

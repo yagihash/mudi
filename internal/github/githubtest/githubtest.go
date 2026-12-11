@@ -200,6 +200,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if m[1] == OpIssueList {
+		// no:parent-issue is silently ignored by the other search types.
+		if !strings.Contains(req.Query, "search(type: ISSUE_ADVANCED,") {
+			s.fail(w, http.StatusBadRequest, "githubtest: the issue list must search with type ISSUE_ADVANCED")
+			return
+		}
 		// Recorded even when the answer is a raw one.
 		q, _ := req.Variables["q"].(string)
 		s.searches = append(s.searches, q)

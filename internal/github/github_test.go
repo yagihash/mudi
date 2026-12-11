@@ -126,7 +126,7 @@ func TestListIssuesSendsRepoAndQuery(t *testing.T) {
 			t.Fatalf("got %v, %v", got, err)
 		}
 	}
-	want := "repo:o/r is:open assignee:@me label:x"
+	want := "repo:o/r (is:open assignee:@me label:x)"
 	for _, s := range fake.Searches() {
 		if s != want {
 			t.Errorf("search = %q, want %q", s, want)
@@ -134,6 +134,30 @@ func TestListIssuesSendsRepoAndQuery(t *testing.T) {
 	}
 	if len(fake.Searches()) != 2 {
 		t.Errorf("searches = %q", fake.Searches())
+	}
+}
+
+func TestListIssuesDefaultQueryExcludesSubIssues(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	c := client(t, fake)
+	// The fake fails the test unless the search type is ISSUE_ADVANCED.
+	if _, err := c.ListIssues(context.Background(), repo, config.DefaultQuery); err != nil {
+		t.Fatal(err)
+	}
+	ss := fake.Searches()
+	if len(ss) != 1 || !strings.Contains(ss[0], "no:parent-issue") {
+		t.Errorf("searches = %q, want one with no:parent-issue", ss)
+	}
+}
+
+func TestListIssuesGroupsOrQueryInsideRepo(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	c := client(t, fake)
+	if _, err := c.ListIssues(context.Background(), repo, "label:a OR label:b"); err != nil {
+		t.Fatal(err)
+	}
+	if ss := fake.Searches(); len(ss) != 1 || ss[0] != "repo:o/r (label:a OR label:b)" {
+		t.Errorf("searches = %q", ss)
 	}
 }
 
@@ -152,7 +176,7 @@ func TestListIssuesSearchRecordedForRawResponse(t *testing.T) {
 	if _, err := client(t, fake).ListIssues(context.Background(), repo, "is:open"); err != nil {
 		t.Fatal(err)
 	}
-	if ss := fake.Searches(); len(ss) != 1 || ss[0] != "repo:o/r is:open" {
+	if ss := fake.Searches(); len(ss) != 1 || ss[0] != "repo:o/r (is:open)" {
 		t.Errorf("searches = %q", ss)
 	}
 }

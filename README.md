@@ -38,7 +38,7 @@ mudi reads `~/.config/mudi/config.toml` (or `$XDG_CONFIG_HOME/mudi/config.toml`)
 | Key            | Default                | Meaning |
 | -------------- | ---------------------- | ------- |
 | `repo`         | unset                  | Management repository as `owner/name`, used when mudi is not started inside a clone of a GitHub repository. |
-| `query`        | `is:open assignee:@me` | GitHub issue search qualifiers selecting the issues to list. |
+| `query`        | `is:open assignee:@me no:parent-issue` | GitHub issue search qualifiers selecting the issues to list. The default leaves out sub-issues. |
 | `max_sessions` | `3`                    | How many `claude` sessions run at once (1 or more); the rest are queued. |
 | `model`        | unset                  | Model passed to `claude` with `--model`. When unset or empty, `--model` is not passed. |
 
@@ -48,6 +48,8 @@ query = "is:open assignee:@me label:ready"
 max_sessions = 2
 model = "sonnet"
 ```
+
+`query` is sent to GitHub's advanced issue search (GraphQL `search(type: ISSUE_ADVANCED)`), so write it in that syntax: it reads `AND`, `OR` and parentheses, and understands qualifiers such as `no:parent-issue`, which the legacy search silently ignores. mudi wraps it in parentheses after `repo:`, so an `OR` stays inside the management repository. A `query` in the config file replaces the default entirely, including `no:parent-issue`.
 
 To replace the built-in system prompt given to Claude, put your own in `system-prompt.md` next to `config.toml`; an unreadable or empty file is an error, not a fallback to the default.
 
