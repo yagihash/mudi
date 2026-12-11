@@ -225,7 +225,7 @@ func prLines(prs []state.PR, w int) []string {
 		link := "\x1b]8;;" + pr.URL + "\x1b\\" + style(tn).Underline(true).Render(ref) + "\x1b]8;;\x1b\\"
 		line := indent + paint(tn, mark) + gap + link
 		room := w - len(indent) - prMarkWidth - len(gap) - refW - len(gap)
-		if title := textsafe.Line(pr.Title); title != "" && room > 0 {
+		if title := pr.Title; title != "" && room > 0 {
 			line += strings.Repeat(" ", refW-lipgloss.Width(ref)) + gap + paint(toneMuted, truncate(title, room))
 		}
 		out = append(out, line)

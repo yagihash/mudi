@@ -41,6 +41,11 @@ var (
 
 // headerColors is the color of a section header: the name in the strong one,
 // the count and the rule in the faint one. They are used by headers only.
+//
+// A header is an exception to "one color, one meaning": its color names the
+// section. In progress is blue and Done is green because the user chose them
+// so, and they happen to be the same as the colors of the busy and good
+// tones, as intended. Purple (In review) is used by headers only.
 func headerColors(sec state.Section) (strong, faint color.Color) {
 	switch sec {
 	case state.InReview:
