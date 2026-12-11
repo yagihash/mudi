@@ -250,13 +250,13 @@ func prLabel(url string) string {
 	return path
 }
 
-// bodyView is the body of the issue wrapped to w columns, from the top, cut
-// to room lines. It is plain text: no Markdown is rendered.
+// bodyView is the body of the issue as Markdown laid out for w columns, from
+// the top, cut to room lines. Numbers of ordered lists are gray.
 func bodyView(body string, w, room int) []string {
 	if strings.TrimSpace(body) == "" {
 		return []string{paint(toneMuted, "No description.")}
 	}
-	lines := wrap(strings.TrimSpace(body), w)
+	lines := renderMarkdown(strings.TrimSpace(body), w, numbersGray)
 	if len(lines) > room {
 		lines = lines[:max(room, 0)]
 	}
