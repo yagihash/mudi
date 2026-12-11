@@ -83,6 +83,8 @@ type Server struct {
 	created  []createdIssue
 	links    map[int][]int // parent number -> numbers of created issues
 	fails    []failRule
+	token    string   // when set, the only token accepted
+	auths    []string // the Authorization of each request, in order
 }
 
 // Login is the user the fake's token belongs to, and the author of every
@@ -122,6 +124,10 @@ func New(t testing.TB, repo string) *Server {
 	mux.HandleFunc("GET api.github.com/repos/{owner}/{repo}/issues/{n}/sub_issues", s.restListSubIssues)
 	mux.HandleFunc("POST api.github.com/repos/{owner}/{repo}/issues/{n}/sub_issues", s.restLinkSubIssue)
 	s.srv = httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.authorized(r) {
+			s.restError(w, http.StatusUnauthorized, "Bad credentials")
+			return
+		}
 		if code, ok := s.failed(r); ok {
 			s.restError(w, code, "injected failure")
 			return
@@ -138,6 +144,31 @@ func New(t testing.TB, repo string) *Server {
 
 // Transport sends every request to the fake, whatever its host.
 func (s *Server) Transport() http.RoundTripper { return s.srv.Client().Transport }
+
+// AcceptOnlyToken makes the fake answer 401 to every request that does not
+// carry token, as GitHub does for an expired one. Before it is called every
+// token is accepted.
+func (s *Server) AcceptOnlyToken(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.token = token
+}
+
+// Authorizations returns the Authorization header of each request the fake
+// received, in order (an empty string when there was none).
+func (s *Server) Authorizations() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.auths...)
+}
+
+func (s *Server) authorized(r *http.Request) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := r.Header.Get("Authorization")
+	s.auths = append(s.auths, a)
+	return s.token == "" || a == "token "+s.token
+}
 
 // SetIssues replaces the issues of the repository.
 func (s *Server) SetIssues(issues ...Issue) {
