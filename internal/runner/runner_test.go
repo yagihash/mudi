@@ -6,8 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/github"
@@ -268,5 +271,65 @@ func TestDashPromptIsDeliveredByTheRunner(t *testing.T) {
 	args := readArgs(t, argsFile)
 	if n := len(args); n < 2 || args[n-2] != "--" || args[n-1] != "--foo bar" {
 		t.Errorf("args = %q", args)
+	}
+}
+
+// TestClaudeThatDoesNotExitAfterItsResultIsStopped: claude prints its result
+// and then sleeps with a child that holds stdout. After the grace the runner
+// goes on, the record is Written, and nothing is left running.
+func TestClaudeThatDoesNotExitAfterItsResultIsStopped(t *testing.T) {
+	oldR, oldK := resultGrace, killGrace
+	resultGrace, killGrace = 300*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { resultGrace, killGrace = oldR, oldK })
+
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child.pid")
+	script := "#!/bin/sh\ntrap '' TERM\n(trap '' TERM; exec tail -f /dev/null) &\necho $! > '" + pidFile + "'\n" +
+		"printf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\ntail -f /dev/null\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	wt := worktree(t)
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 7})
+	done := make(chan error, 1)
+	var rec session.Record
+	go func() {
+		var err error
+		rec, err = Run(context.Background(), Options{Worktree: wt, Prompt: "p", SystemPrompt: "s", Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake)})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("runner did not go on after the result")
+	}
+	if rec.State() != session.Written {
+		t.Fatalf("state = %v, want Written", rec.State())
+	}
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	if pid <= 0 {
+		t.Fatalf("bad pid %q", b)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for syscall.Kill(pid, 0) == nil && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if syscall.Kill(pid, 0) == nil {
+		syscall.Kill(pid, syscall.SIGKILL)
+		t.Error("the child of claude is still running")
+	}
+	out, _ := os.ReadFile(session.OutputPath(wt))
+	if !strings.Contains(string(out), "mudi stopped it") {
+		t.Errorf("output has no note about the stop: %s", out)
 	}
 }
