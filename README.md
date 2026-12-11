@@ -49,7 +49,7 @@ max_sessions = 2
 model = "sonnet"
 ```
 
-`query` is sent to GitHub's advanced issue search (GraphQL `search(type: ISSUE_ADVANCED)`), so write it in that syntax: it reads `AND`, `OR` and parentheses, and understands qualifiers such as `no:parent-issue`, which the legacy search silently ignores. mudi wraps it in parentheses after `repo:`, so an `OR` stays inside the management repository. A `query` in the config file replaces the default entirely, including `no:parent-issue`.
+`query` is sent to GitHub's advanced issue search (GraphQL `search(type: ISSUE_ADVANCED)`), so write it in that syntax: it reads `AND`, `OR` and parentheses, and understands qualifiers such as `no:parent-issue`, which the legacy search silently ignores. mudi wraps it in parentheses after `repo:`, so an `OR` stays inside the management repository. mudi refuses an empty `query` and one whose parentheses do not pair up (outside double quotes) when it reads the config file. A `query` in the config file replaces the default entirely, including `no:parent-issue`.
 
 To replace the built-in system prompt given to Claude, put your own in `system-prompt.md` next to `config.toml`; an unreadable or empty file is an error, not a fallback to the default.
 

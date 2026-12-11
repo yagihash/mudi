@@ -132,7 +132,7 @@ func Parse(data []byte) (Config, error) {
 		c.Repo, c.HasRepo = repo, true
 	}
 	if r.Query != nil {
-		if err := checkText(*r.Query); err != nil {
+		if err := checkQuery(*r.Query); err != nil {
 			return Config{}, fmt.Errorf("query: %w", err)
 		}
 		c.Query = *r.Query
@@ -167,6 +167,43 @@ func checkText(s string) error {
 		if textsafe.IsUnsafe(r) {
 			return fmt.Errorf("contains control or direction-changing character %U", r)
 		}
+	}
+	return nil
+}
+
+// checkQuery rejects a search condition that cannot sit inside the
+// parentheses ListIssues wraps it in: an empty one, or one whose parentheses do
+// not pair up (`a) OR (b` would close the group early and let an OR escape the
+// repo: qualifier). Parentheses inside double quotes are not counted, and an
+// unterminated quote is rejected because it would hide the rest from this check.
+func checkQuery(s string) error {
+	if err := checkText(s); err != nil {
+		return err
+	}
+	if strings.TrimSpace(s) == "" {
+		return errors.New("must not be empty")
+	}
+	depth, quoted := 0, false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case quoted && c == '\\':
+			i++
+		case c == '"':
+			quoted = !quoted
+		case quoted:
+		case c == '(':
+			depth++
+		case c == ')':
+			if depth--; depth < 0 {
+				return errors.New("has a closing parenthesis without an opening one")
+			}
+		}
+	}
+	if quoted {
+		return errors.New("has an unterminated double quote")
+	}
+	if depth != 0 {
+		return errors.New("has an opening parenthesis without a closing one")
 	}
 	return nil
 }

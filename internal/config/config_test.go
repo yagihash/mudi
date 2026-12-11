@@ -39,6 +39,15 @@ func TestParse(t *testing.T) {
 				t.Error("model should be unset")
 			}
 		}},
+		{"empty query", "query = \"\"\n", "query:", nil},
+		{"blank query", "query = \" \\t\\n\"\n", "query:", nil},
+		{"closing first", "query = \"a) OR (b\"\n", "query:", nil},
+		{"unclosed", "query = \"(a\"\n", "query:", nil},
+		{"unopened", "query = \"a)\"\n", "query:", nil},
+		{"unterminated quote", "query = \"\\\"a)\"\n", "query:", nil},
+		{"paren in quotes", "query = \"\\\"a (b\\\" OR (c AND d)\"\n", "", func(t *testing.T, c Config) {}},
+		{"escaped quote in quotes", "query = \"\\\"a \\\\\\\" (\\\" x\"\n", "", func(t *testing.T, c Config) {}},
+		{"plain query", "query = \"is:open (label:a OR label:b)\"\n", "", func(t *testing.T, c Config) {}},
 		{"unknown key", "foo = 1\n", "foo", nil},
 		{"wrong type", "max_sessions = \"3\"\n", "max_sessions", nil},
 		{"max_sessions zero", "max_sessions = 0\n", "max_sessions", nil},

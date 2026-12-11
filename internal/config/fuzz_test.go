@@ -26,6 +26,8 @@ func FuzzParse(f *testing.F) {
 		`query = "a\u061cb"`,
 		`model = "m\u007f"`,
 		`model = "x\u0085y"`,
+		`query = "a) OR (b"`,
+		`query = "\"a (b\" OR (c)"`,
 		"query = \"line\\nbreak\\tand tab\"",
 	} {
 		f.Add(s)
@@ -34,6 +36,9 @@ func FuzzParse(f *testing.F) {
 		c, err := Parse([]byte(in))
 		if err != nil {
 			return
+		}
+		if err := checkQuery(c.Query); err != nil {
+			t.Fatalf("accepted query %q: %v", c.Query, err)
 		}
 		texts := []string{c.Query}
 		if m, ok := c.Model.Name(); ok {
