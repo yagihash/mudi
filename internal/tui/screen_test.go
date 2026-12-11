@@ -132,7 +132,7 @@ func TestSectionHeaderStaysWithItsFirstRow(t *testing.T) {
 		m, _ = press(m, "j")
 	}
 	got := strip(m.render())
-	if !strings.Contains(got, "In progress (4)") || !strings.Contains(got, "busy5") {
+	if !strings.Contains(got, "In progress 4") || !strings.Contains(got, "busy5") {
 		t.Errorf("cursor on the first row of a section without its header:\n%s", got)
 	}
 }

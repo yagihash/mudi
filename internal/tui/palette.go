@@ -6,6 +6,8 @@ import (
 	"image/color"
 
 	"charm.land/lipgloss/v2"
+
+	"github.com/yagihash/mudi/internal/state"
 )
 
 // tone is the meaning of a color. One tone is one color and one color is one
@@ -29,7 +31,24 @@ var (
 	colorGreen     color.Color = lipgloss.Color("42")
 	colorGray      color.Color = lipgloss.Color("244")
 	colorBlack     color.Color = lipgloss.Color("0")
+
+	// The background of the selected row: calm, and no tone's color.
+	colorSelected color.Color = lipgloss.Color("#2e3a4d")
 )
+
+// headerColors is the color of a section header: the name in the strong one,
+// the count and the rule in the faint one. They are used by headers only.
+func headerColors(sec state.Section) (strong, faint color.Color) {
+	switch sec {
+	case state.InReview:
+		return lipgloss.Color("141"), lipgloss.Color("97")
+	case state.InProgress:
+		return colorBlue, lipgloss.Color("31")
+	case state.Done:
+		return colorGreen, lipgloss.Color("29")
+	}
+	return lipgloss.Color("252"), lipgloss.Color("243") // Not started
+}
 
 // style returns the style of a tone. No style changes the width of a text.
 func style(t tone) lipgloss.Style {
@@ -57,4 +76,20 @@ func paint(t tone, text string) string {
 		return text
 	}
 	return style(t).Render(text)
+}
+
+// paintOn renders text in the style of a tone; on is the selected row, which
+// puts its background under every cell (a tone that has a background keeps it).
+func paintOn(t tone, text string, on bool) string {
+	if !on {
+		return paint(t, text)
+	}
+	if text == "" {
+		return text
+	}
+	s := style(t)
+	if t != toneNeedsInput {
+		s = s.Background(colorSelected)
+	}
+	return s.Render(text)
 }

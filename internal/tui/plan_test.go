@@ -199,10 +199,10 @@ func TestRejectedOutcomeIsGrayInDone(t *testing.T) {
 	m := load(t, newTest(listOf([]state.Issue{{Number: 3, Title: "no", Session: rej}}, nil)))
 	m = sized(m, 80, 10)
 	out := m.render()
-	if !strings.Contains(strip(out), "Done (1)") || !strings.Contains(strip(out), "Rejected") {
+	if !strings.Contains(strip(out), "Done 1") || !strings.Contains(strip(out), "Rejected") {
 		t.Fatalf("screen:\n%s", strip(out))
 	}
-	if want := paint(toneMuted, "Rejected"); !strings.Contains(out, want) {
+	if want := paintOn(toneMuted, "Rejected", true); !strings.Contains(out, want) {
 		t.Errorf("Rejected is not gray: %q", out)
 	}
 }
