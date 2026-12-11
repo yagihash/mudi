@@ -154,3 +154,68 @@ func TestRenderMarkdownBlocksWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderMarkdownCodeAndTables(t *testing.T) {
+	tests := []struct {
+		name, in string
+		w        int
+		want     []string
+	}{
+		{"code", "```\nfoo\n  bar\n```", 10, []string{"  foo     ", "    bar   "}},
+		{"code lang", "a\n```go\nx := 1\n```\nb", 14, []string{"a", "  x := 1    go", "b"}},
+		{"code lang no room", "```go\nabcdefghij\n```", 14, []string{"            go", "  abcdefghij  "}},
+		{"code cut", "```\nabcdefghijkl\n```", 8, []string{"  abcde…"}},
+		{"code keeps markup", "```\n# no **bold** <!-- x -->\n```", 30, []string{"  # no **bold** <!-- x -->    "}},
+		{"code unclosed", "```\nx", 5, []string{"  x  "}},
+		{"code tab", "```\n\tx\n```", 8, []string{"      x "}},
+		{"code empty lang only", "```go\n```", 6, []string{"    go"}},
+		{"table", "| a | bb |\n|---|---|\n| c | d |", 40, []string{
+			"┌───┬────┐", "│ a │ bb │", "├───┼────┤", "│ c │ d  │", "└───┴────┘"}},
+		{"table cut", "| aaaaaa | b |\n|---|---|\n| cccccc | d |", 13, []string{
+			"┌───────┬───┐", "│ aaaa… │ b │", "├───────┼───┤", "│ cccc… │ d │", "└───────┴───┘"}},
+		{"table inline", "| **a** |\n|---|\n| `c` |", 20, []string{"┌───┐", "│ a │", "├───┤", "│ c │", "└───┘"}},
+		{"table not a table", "a | b\nc", 20, []string{"a | b", "c"}},
+		{"table short row", "| a | b |\n|---|---|\n| c |", 20, []string{"┌───┬───┐", "│ a │ b │", "├───┼───┤", "│ c │   │", "└───┴───┘"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := plainLines(renderMarkdown(tc.in, tc.w, numbersGray))
+			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRenderMarkdownCodeAndTablesColor(t *testing.T) {
+	code := strings.Join(renderMarkdown("```go\nx\n```", 12, numbersGray), "\n")
+	for _, s := range []string{"48;2;42;47;58", "38;5;244"} {
+		if !strings.Contains(code, s) {
+			t.Errorf("code box lacks %q: %q", s, code)
+		}
+	}
+	tab := strings.Join(renderMarkdown("| a |\n|---|\n| b |", 12, numbersGray), "\n")
+	for _, s := range []string{"38;5;244", "\x1b[1;"} {
+		if !strings.Contains(tab, s) {
+			t.Errorf("table lacks %q: %q", s, tab)
+		}
+	}
+}
+
+func TestRenderMarkdownCodeAndTablesWidth(t *testing.T) {
+	in := "```go\n全角のコード行がとても長く続いて、枠に入りきらない場合\nshort\n```\n\n" +
+		"| 見出し一 | header two | 三 |\n|---|:-:|--:|\n| 全角のセルがとても長い | https://example.com/aaaaaaaaaaaaaaaaaaaaaaaa | x |\n| a | [リンク](https://x.example/a) | y |\n"
+	for _, w := range []int{60, 40, 20, 12, 5, 1} {
+		for _, l := range renderMarkdown(in, w, numbersGray) {
+			if got := ansi.StringWidth(l); got > w {
+				t.Errorf("w=%d: line %q is %d wide", w, strip(l), got)
+			}
+		}
+	}
+	// Code boxes are full width.
+	for _, l := range renderMarkdown("```\nab\n```", 20, numbersGray) {
+		if ansi.StringWidth(l) != 20 {
+			t.Errorf("box line %q is not 20 wide", strip(l))
+		}
+	}
+}
