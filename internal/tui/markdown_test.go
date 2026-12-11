@@ -31,6 +31,10 @@ func TestRenderMarkdownInlinePlain(t *testing.T) {
 		{"comment after code span", "`a` <!-- c --> b", 20, []string{"a  b"}},
 		{"fence in comment", "a\n<!--\n```\nhidden\n```\n-->\nb", 20, []string{"a", "b"}},
 		{"fence after comment", "a <!-- ``` -->\n```\ncode\n```", 20, []string{"a", "  code              "}},
+		{"comment in double-tick span", "x ``a`<!-- c -->b`` y", 30, []string{"x `a<!-- c -->b`` y"}},
+		{"comment after double-tick span", "``a`b`` <!-- c --> d", 30, []string{"`ab``  d"}},
+		{"comment in span of a longer run", "`` a ` <!-- c --> ``", 30, []string{"` a  <!-- c --> ``"}},
+		{"comment after unmatched ticks", "`` a <!-- c --> b", 30, []string{"`` a  b"}},
 		{"comment unclosed", "a <!-- b", 20, []string{"a <!-- b"}},
 		{"html tag", "a <b>x</b> c", 20, []string{"a <b>x</b> c"}},
 		{"gray number", "1. first\n2. second", 20, []string{"1. first", "2. second"}},
@@ -271,6 +275,40 @@ func TestRenderMarkdownNarrow(t *testing.T) {
 		}
 		if strings.Join(got, "|") != c.want {
 			t.Errorf("%q w=%d = %q, want %q", c.in, c.w, got, c.want)
+		}
+	}
+}
+
+func TestRenderMarkdownManyUnclosedComments(t *testing.T) {
+	// Each "<!--" has no "-->" after it; the text comes back as it is.
+	in := strings.Repeat("<!--", 5000)
+	got := plainLines(renderMarkdown(in, 40, numbersGray))
+	if joined := strings.Join(got, ""); joined != in {
+		t.Fatalf("lost text: got %d bytes, want %d", len(joined), len(in))
+	}
+}
+
+func TestRenderMarkdownQuoteInListNarrow(t *testing.T) {
+	in := "- a\n  > quoted words that wrap over lines"
+	for w := 3; w <= 9; w++ {
+		var quoted int
+		for _, l := range renderMarkdown(in, w, numbersGray) {
+			if got := ansi.StringWidth(l); got > w {
+				t.Errorf("w=%d: line %q is %d wide", w, strip(l), got)
+			}
+			if strings.Contains(strip(l), "▏") {
+				quoted++
+			}
+		}
+		// Every line of the quote, the first and the ones after it, has the bar.
+		lines := renderMarkdown(in, w, numbersGray)
+		for _, l := range lines[1:] {
+			if !strings.Contains(strip(l), "▏") {
+				t.Errorf("w=%d: quote line %q lost its bar", w, strip(l))
+			}
+		}
+		if quoted != len(lines)-1 {
+			t.Errorf("w=%d: %d of %d quote lines have a bar", w, quoted, len(lines)-1)
 		}
 	}
 }
