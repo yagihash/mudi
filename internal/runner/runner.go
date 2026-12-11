@@ -361,11 +361,18 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	cmd.WaitDelay = time.Second
 	stderr := &tail{max: 2048}
 	cmd.Stderr = stderr
-	stdout, err := cmd.StdoutPipe()
+	// The pipe is made here, not with StdoutPipe, so that mudi can close the
+	// read end itself: a descendant that left claude's process group can hold
+	// the write end open, and the read must not wait for it.
+	stdout, stdoutW, err := os.Pipe()
 	if err != nil {
 		return fail(err.Error())
 	}
-	if err := cmd.Start(); err != nil {
+	defer stdout.Close()
+	cmd.Stdout = stdoutW
+	err = cmd.Start()
+	stdoutW.Close()
+	if err != nil {
 		return fail("start claude: " + err.Error())
 	}
 
@@ -425,6 +432,9 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 							case <-ended:
 							case <-time.After(killGrace):
 								_ = signalGroup(cmd, syscall.SIGKILL)
+								// Stop reading: whatever still holds the pipe
+								// open is out of reach of the group.
+								_ = stdout.Close()
 							}
 						})
 					}
@@ -432,6 +442,9 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 			}
 		}
 		if rerr != nil {
+			if stoppedAfterResult.Load() && errors.Is(rerr, os.ErrClosed) {
+				break // mudi closed the pipe after stopping claude
+			}
 			if rerr != io.EOF {
 				_ = signalGroup(cmd, syscall.SIGKILL)
 				_ = cmd.Wait()
@@ -447,9 +460,10 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	// Nothing claude started stays behind, whether claude ended by itself or
 	// was stopped.
 	_ = signalGroup(cmd, syscall.SIGKILL)
-	if stoppedAfterResult.Load() {
+	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && stoppedAfterResult.Load() && ws.Signaled() {
 		// claude had printed its result and did not end, so mudi stopped
-		// it; the result is what counts. Say so in the log.
+		// it with a signal; the result is what counts. Say so in the log.
+		// An exit on its own, even a failing one, is not ignored.
 		note := fmt.Sprintf("{\"type\":\"mudi_notice\",\"text\":\"claude did not exit %s after its result; mudi stopped it\"}\n", resultGrace)
 		_ = session.AppendLineTime(times, offset, time.Now())
 		_, _ = out.WriteString(note)
