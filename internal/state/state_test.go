@@ -178,3 +178,18 @@ func TestPlanActions(t *testing.T) {
 		t.Errorf("Rejected.String() = %q", got)
 	}
 }
+
+// An ordered job whose first stage is merged and whose second has no PR yet
+// stays In review, and enter sends a rework ("go on to the next step").
+func TestMergedFirstStageWithWaitingSecondStageIsInReviewAndReworkable(t *testing.T) {
+	i := Issue{Number: 1, Session: endedSession(t, PRsOpened), SubIssues: []SubIssue{
+		{Number: 2, Closed: true, ClosedBy: &PR{State: PRMerged}},
+		{Number: 3},
+	}}
+	if got := SectionOf(i); got != InReview {
+		t.Errorf("section = %v, want In review", got)
+	}
+	if got := EnterAction(i); got != ActionRequestFix {
+		t.Errorf("action = %v, want request fix", got)
+	}
+}
