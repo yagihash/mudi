@@ -11,7 +11,8 @@ func TestDefaultCoversEveryBehavior(t *testing.T) {
 	cases := map[string]string{
 		"needs_human outcome":         "needs_human",
 		"unclear outcome":             "`unclear`:",
-		"unclear label":               "unclear_description",
+		"needs human label":           "`labels` に `needs human` を",
+		"unclear label":               "`labels` に `unclear description` を",
 		"sub_issues status":           `"status": "sub_issues"`,
 		"question status":             `"status": "question"`,
 		"done status":                 `"status": "done"`,
@@ -31,6 +32,14 @@ func TestDefaultCoversEveryBehavior(t *testing.T) {
 	for name, want := range cases {
 		if !strings.Contains(Default(), want) {
 			t.Errorf("%s: default prompt lacks %q", name, want)
+		}
+	}
+}
+
+func TestDefaultDoesNotUseOldLabelNames(t *testing.T) {
+	for _, old := range []string{"`labels` に `needs_human`", "unclear_description"} {
+		if strings.Contains(Default(), old) {
+			t.Errorf("default prompt still uses old label name %q", old)
 		}
 	}
 }
