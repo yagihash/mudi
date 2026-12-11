@@ -74,8 +74,8 @@ func TestListKeyLineAndEnterOfOtherIssuesAreUnchanged(t *testing.T) {
 	m, _ = press(m, "k")
 	m, cmd := startFromList(t, m, "") // on "fresh"
 	m = settle(t, m, cmd)
-	if m.plan != nil || strings.Join(f.calls, ",") != "Start(2)" {
-		t.Errorf("plan = %v, calls = %q", m.plan, f.calls)
+	if m.planScreen() != nil || strings.Join(f.calls, ",") != "Start(2)" {
+		t.Errorf("plan = %v, calls = %q", m.planScreen(), f.calls)
 	}
 }
 
@@ -134,7 +134,7 @@ func TestPlanKeysCallTheirActionsAndGoBackToTheList(t *testing.T) {
 			f := &fakeActions{}
 			m := planModel(t, "the plan", f)
 			m, cmd := c.keys(m)
-			if m.plan != nil {
+			if m.planScreen() != nil {
 				t.Error("the plan screen stayed")
 			}
 			m = settle(t, m, cmd)
@@ -155,15 +155,15 @@ func TestPlanEscGoesBackWithoutAnswerAndEscClosesTheInput(t *testing.T) {
 	m, _ = press(m, "enter")
 	m = typeText(m, "abc")
 	m, _ = special(m, tea.KeyEscape)
-	if m.plan == nil || m.plan.input != nil {
-		t.Fatalf("esc in the input: plan = %+v", m.plan)
+	if m.planScreen() == nil || m.planScreen().input != nil {
+		t.Fatalf("esc in the input: plan = %+v", m.planScreen())
 	}
 	if got := strip(m.render()); !strings.Contains(got, "a approve") {
 		t.Errorf("keys:\n%s", got)
 	}
 	m, _ = special(m, tea.KeyEscape)
-	if m.plan != nil || len(f.calls) != 0 {
-		t.Errorf("plan = %v, calls = %q", m.plan, f.calls)
+	if m.planScreen() != nil || len(f.calls) != 0 {
+		t.Errorf("plan = %v, calls = %q", m.planScreen(), f.calls)
 	}
 	if got := strip(m.render()); !strings.Contains(got, "fresh") {
 		t.Errorf("list:\n%s", got)
@@ -175,7 +175,7 @@ func TestPlanEmptyRevisionIsNotSentAndFailureShowsTheSanitizedError(t *testing.T
 	m := planModel(t, "the plan", f)
 	m, _ = press(m, "enter")
 	m, cmd := special(m, tea.KeyEnter)
-	if cmd != nil || m.plan == nil || m.plan.input == nil {
+	if cmd != nil || m.planScreen() == nil || m.planScreen().input == nil {
 		t.Fatal("an empty revision was sent")
 	}
 	m, _ = special(m, tea.KeyEscape)
@@ -215,8 +215,8 @@ func TestPlanRevisionFailureReopensThePlanWithTheTypedText(t *testing.T) {
 	m, cmd := special(m, tea.KeyEnter)
 	m = settle(t, m, cmd)
 	m = sized(m, 120, 12)
-	if m.plan == nil || m.plan.input == nil {
-		t.Fatalf("the plan screen did not reopen: %+v", m.plan)
+	if m.planScreen() == nil || m.planScreen().input == nil {
+		t.Fatalf("the plan screen did not reopen: %+v", m.planScreen())
 	}
 	got := strip(m.render())
 	for _, want := range []string{"Request changes to the plan for #47: split it up", "Could not send the revision request for #47: launch timed out"} {
@@ -250,12 +250,12 @@ func TestPlanBackspaceClearsTheErrorLikeTheList(t *testing.T) {
 	m = typeText(m, "abc")
 	m, cmd := special(m, tea.KeyEnter)
 	m = settle(t, m, cmd)
-	if m.plan == nil || m.plan.input.err == "" {
-		t.Fatalf("no error on the reopened input: %+v", m.plan)
+	if m.planScreen() == nil || m.planScreen().input.err == "" {
+		t.Fatalf("no error on the reopened input: %+v", m.planScreen())
 	}
 	m, _ = special(m, tea.KeyBackspace)
-	if m.plan.input.err != "" || string(m.plan.input.text) != "ab" {
-		t.Errorf("input after backspace = %+v", m.plan.input)
+	if m.planScreen().input.err != "" || string(m.planScreen().input.text) != "ab" {
+		t.Errorf("input after backspace = %+v", m.planScreen().input)
 	}
 }
 
@@ -265,8 +265,8 @@ func TestPlanApproveAndRejectFailuresGoBackToTheListWithoutAnInput(t *testing.T)
 		m := planModel(t, "the plan", f)
 		m, cmd := press(m, k)
 		m = settle(t, m, cmd)
-		if m.plan != nil || m.input != nil {
-			t.Errorf("%s: plan = %+v, input = %+v", k, m.plan, m.input)
+		if m.planScreen() != nil || m.listInput() != nil {
+			t.Errorf("%s: plan = %+v, input = %+v", k, m.planScreen(), m.listInput())
 		}
 		if got := strip(m.render()); !strings.Contains(got, "boom") || !strings.Contains(got, "fresh") {
 			t.Errorf("%s: list:\n%s", k, got)
@@ -288,7 +288,7 @@ func TestPlanPasteKeepsLineBreaksLikeTheList(t *testing.T) {
 		t.Errorf("input lines = %q", lines[n-4:n-1])
 	}
 	m, cmd := special(m, tea.KeyEnter)
-	if m.plan != nil {
+	if m.planScreen() != nil {
 		t.Error("the plan screen stayed after the revision started")
 	}
 	settle(t, m, cmd)
@@ -304,10 +304,27 @@ func TestPlanRevisionThatDoesNotStartKeepsTheScreenAndText(t *testing.T) {
 	m = typeText(m, "split it")
 	m.busy = true
 	m, cmd := special(m, tea.KeyEnter)
-	if cmd != nil || m.plan == nil || m.plan.input == nil || string(m.plan.input.text) != "split it" {
-		t.Errorf("cmd=%v plan=%+v", cmd != nil, m.plan)
+	if cmd != nil || m.planScreen() == nil || m.planScreen().input == nil || string(m.planScreen().input.text) != "split it" {
+		t.Errorf("cmd=%v plan=%+v", cmd != nil, m.planScreen())
 	}
 	if len(f.calls) != 0 {
 		t.Errorf("calls = %q", f.calls)
+	}
+}
+
+func TestPasteGoesToTheOpenScreenOnly(t *testing.T) {
+	// the plan screen without its input takes no paste
+	f := &fakeActions{}
+	m := planModel(t, "the plan", f)
+	next, _ := m.Update(tea.PasteMsg{Content: "xx"})
+	if got := strip(next.(Model).render()); strings.Contains(got, "xx") || next.(Model).planScreen().input != nil {
+		t.Errorf("paste reached the closed input:\n%s", got)
+	}
+	// the plan screen's input takes it, and the list's is not open
+	m, _ = press(m, "enter")
+	next, _ = m.Update(tea.PasteMsg{Content: "a\nb"})
+	m = next.(Model)
+	if got := string(m.planScreen().input.text); got != "a\nb" || m.listInput() != nil {
+		t.Errorf("plan input = %q, list input = %v", got, m.listInput())
 	}
 }

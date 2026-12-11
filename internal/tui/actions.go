@@ -95,9 +95,9 @@ func (m Model) enter() (Model, tea.Cmd) {
 	acts, n := m.opts.Actions, is.Number
 	switch a := state.EnterAction(is); a {
 	case state.ActionAnswer, state.ActionRequestFix:
-		m.input = &input{number: n, action: a}
+		m.screen = &input{number: n, action: a}
 	case state.ActionOpenPlan:
-		m.plan = &planView{number: n}
+		m.screen = &planView{number: n}
 	case state.ActionStart:
 		return m.openStart(is, a), nil
 	case state.ActionRetry:
@@ -140,21 +140,21 @@ func (m Model) acted(msg actedMsg) (Model, tea.Cmd) {
 		if msg.reopen != nil {
 			in := *msg.reopen
 			in.err = m.msg
-			m.input = &in
+			m.screen = &in
 		}
 		if msg.reopenStart != nil {
 			v := *msg.reopenStart
 			in := *v.input
 			in.err = m.msg
 			v.input = &in
-			m.start = &v
+			m.screen = &v
 		}
 		if msg.reopenPlan != nil {
 			p := *msg.reopenPlan
 			in := *p.input
 			in.err = m.msg
 			p.input = &in
-			m.plan = &p
+			m.screen = &p
 		}
 	} else {
 		m.msg, m.msgTone = msg.text, toneMuted
@@ -251,10 +251,10 @@ func (in *input) extraLines() int {
 
 // openInput is the input the screen shows, if one is open.
 func (m Model) openInput() *input {
-	if m.plan != nil {
-		return m.plan.input
+	if p := m.planScreen(); p != nil {
+		return p.input
 	}
-	return m.input
+	return m.listInput()
 }
 
 // chrome is the lines around the body: the top line, the message line (a line
@@ -269,16 +269,16 @@ func (m Model) chrome() int {
 
 // updateInput handles a key while the input is open.
 func (m Model) updateInput(msg tea.KeyPressMsg) (Model, tea.Cmd) {
-	next, k := m.input.press(msg)
+	next, k := m.listInput().press(msg)
 	switch k {
 	case keyQuit:
 		return m, tea.Quit
 	case keyCancel:
-		m.input = nil
+		m.screen = nil
 	case keySubmit:
 		return m.send()
 	default:
-		m.input = next
+		m.screen = next
 	}
 	return m, nil
 }
@@ -286,7 +286,7 @@ func (m Model) updateInput(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 // send sends the typed text with the action the input was opened for. An empty
 // text is not sent and the input stays open.
 func (m Model) send() (Model, tea.Cmd) {
-	in := m.input
+	in := m.listInput()
 	text := strings.TrimSpace(string(in.text))
 	if text == "" {
 		return m, nil
@@ -303,7 +303,7 @@ func (m Model) send() (Model, tea.Cmd) {
 		return actedMsg{text: fmt.Sprintf("%s for #%d.", done, n)}
 	})
 	if cmd != nil {
-		next.input = nil
+		next.screen = nil
 	}
 	return next, cmd
 }

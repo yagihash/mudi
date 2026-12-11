@@ -26,11 +26,12 @@ type planView struct {
 // planIssue is the issue the plan screen is about, when it still stopped
 // with a plan.
 func (m Model) planIssue() (state.Issue, string, bool) {
-	if m.plan == nil {
+	p := m.planScreen()
+	if p == nil {
 		return state.Issue{}, "", false
 	}
 	for _, is := range m.issues {
-		if is.Number == m.plan.number && state.PlanActions(is) {
+		if is.Number == p.number && state.PlanActions(is) {
 			text, _ := state.Question(is.Session)
 			return is, text, true
 		}
@@ -41,9 +42,9 @@ func (m Model) planIssue() (state.Issue, string, bool) {
 // keepPlan closes the plan screen when a read says its issue no longer waits
 // on a plan (it was answered somewhere else, or it is gone).
 func (m Model) keepPlan() Model {
-	if m.plan != nil {
+	if m.planScreen() != nil {
 		if _, _, ok := m.planIssue(); !ok {
-			m.plan = nil
+			m.screen = nil
 		}
 	}
 	return m
@@ -76,17 +77,18 @@ func (m Model) maxScroll() int {
 }
 
 func (m Model) renderPlan() string {
+	p := m.planScreen()
 	lines := m.planLines()
 	if h := m.planBodyHeight(); h > 0 {
-		start := min(m.plan.scroll, m.maxScroll())
+		start := min(p.scroll, m.maxScroll())
 		lines = lines[start:min(start+h, len(lines))]
 		for len(lines) < h {
 			lines = append(lines, "")
 		}
 	}
 	msg := []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(m.messageText())}
-	if m.plan.input != nil {
-		msg = m.inputBlock(m.plan.input)
+	if p.input != nil {
+		msg = m.inputBlock(p.input)
 	}
 	all := append([]string{m.planTopLine()}, lines...)
 	all = append(all, msg...)
@@ -108,10 +110,10 @@ func (m Model) planTopLine() string {
 
 func (m Model) planKeyLine() string {
 	var line string
-	if m.plan.input != nil {
+	if p := m.planScreen(); p.input != nil {
 		line = key("enter") + " send  " + key("esc") + " cancel"
-		if m.plan.input.err != "" {
-			line += "  " + paint(toneAttention, m.plan.input.err)
+		if p.input.err != "" {
+			line += "  " + paint(toneAttention, p.input.err)
 		}
 	} else {
 		line = strings.Join([]string{
@@ -126,7 +128,7 @@ func (m Model) planKeyLine() string {
 
 // updatePlan handles a key on the plan screen.
 func (m Model) updatePlan(msg tea.KeyPressMsg) (Model, tea.Cmd) {
-	p := m.plan
+	p := m.planScreen()
 	if p.input != nil {
 		return m.updatePlanInput(msg)
 	}
@@ -134,13 +136,13 @@ func (m Model) updatePlan(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	scroll := func(to int) {
 		next := *p
 		next.scroll = min(max(to, 0), m.maxScroll())
-		m.plan = &next
+		m.screen = &next
 	}
 	switch msg.String() {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "esc":
-		m.plan = nil
+		m.screen = nil
 	case "j", "down":
 		scroll(p.scroll + 1)
 	case "k", "up":
@@ -163,7 +165,7 @@ func (m Model) updatePlan(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		if !m.busy {
 			next := *p
 			next.input = &input{number: p.number, action: state.ActionOpenPlan}
-			m.plan = &next
+			m.screen = &next
 		}
 	}
 	return m, nil
@@ -172,10 +174,10 @@ func (m Model) updatePlan(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 // planOperation runs op for the issue of the plan screen through act and goes
 // back to the list, where the message of the operation is shown.
 func (m Model) planOperation(op func(acts Actions, n int) actedMsg, working string) (Model, tea.Cmd) {
-	acts, n := m.opts.Actions, m.plan.number
+	acts, n := m.opts.Actions, m.planScreen().number
 	next, cmd := m.act(working, func() actedMsg { return op(acts, n) })
 	if cmd != nil {
-		next.plan = nil
+		next.screen = nil
 	}
 	return next, cmd
 }
@@ -184,7 +186,7 @@ func (m Model) planOperation(op func(acts Actions, n int) actedMsg, working stri
 // the revision fails, the plan screen is opened again with the typed text, so
 // it is not lost.
 func (m Model) updatePlanInput(msg tea.KeyPressMsg) (Model, tea.Cmd) {
-	p := m.plan
+	p := m.planScreen()
 	in, k := p.input.press(msg)
 	switch k {
 	case keyQuit:
@@ -192,7 +194,7 @@ func (m Model) updatePlanInput(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case keyCancel:
 		next := *p
 		next.input = nil
-		m.plan = &next
+		m.screen = &next
 	case keySubmit:
 		text := strings.TrimSpace(string(in.text))
 		if text == "" {
@@ -208,7 +210,7 @@ func (m Model) updatePlanInput(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	default:
 		next := *p
 		next.input = in
-		m.plan = &next
+		m.screen = &next
 	}
 	return m, nil
 }
