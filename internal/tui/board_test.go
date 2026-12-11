@@ -61,9 +61,18 @@ func TestScreenFromTheFakeGitHubAndWorktreeRecords(t *testing.T) {
 
 	var m tea.Model = tui.New(list, tui.Options{Repo: repo, Query: config.DefaultQuery, MaxSessions: 3})
 	m, _ = m.Update(m.Init()())
-	m, _ = m.Update(tea.WindowSizeMsg{Width: 160, Height: 14})
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 164, Height: 16})
 	raw := m.View().Content
 	plain := ansi.ReplaceAllString(raw, "")
+	// the margin: a line above and below, two columns at the left
+	rows := strings.Split(plain, "\n")
+	if len(rows) != 16 || rows[0] != "" || rows[15] != "" || !strings.HasPrefix(rows[1], "  mudi") {
+		t.Fatalf("no margin around the screen:\n%s", plain)
+	}
+	for i, l := range rows[1:15] {
+		rows[i+1] = strings.TrimPrefix(l, "  ")
+	}
+	plain = strings.Join(rows[1:15], "\n")
 
 	order := []string{"mudi", "o/r", "1 needs input", "0/3 running",
 		"In review 1", "#124", "Not started 1", "#7", "In progress 1", "#123", "…", "◐ needs input"}

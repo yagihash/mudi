@@ -145,7 +145,7 @@ func TestSmallWindowKeepsTheCursorInView(t *testing.T) {
 		is = append(is, state.Issue{Number: i, Title: "t"})
 	}
 	m := load(t, newTest(listOf(is, nil)))
-	next, _ := m.Update(tea.WindowSizeMsg{Width: 50, Height: 5})
+	next, _ := m.Update(insideMargin(50, 5))
 	m = next.(Model)
 	for range 12 {
 		m, _ = press(m, "j")
@@ -160,7 +160,7 @@ func TestSmallWindowKeepsTheCursorInView(t *testing.T) {
 }
 
 func screenOf(m Model, w, h int) []string {
-	next, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+	next, _ := m.Update(insideMargin(w, h))
 	return strings.Split(strip(next.(Model).render()), "\n")
 }
 

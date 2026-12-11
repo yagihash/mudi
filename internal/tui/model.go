@@ -121,9 +121,12 @@ type Model struct {
 
 	readFailed bool // the message on the screen is that the last read failed
 
-	width, height int
-	msg           string
-	msgTone       tone
+	// termWidth and termHeight are the terminal's size, 0 until it has told;
+	// width and height are what is left inside the margin (see margins).
+	termWidth, termHeight int
+	width, height         int
+	msg                   string
+	msgTone               tone
 	// msgTail is the end of msg that a reload added after the message of an
 	// operation; messageText paints it apart from the rest.
 	msgTail string
@@ -188,7 +191,7 @@ func (m Model) afterLoad() (Model, tea.Cmd) {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width, m.height = msg.Width, msg.Height
+		m = m.resized(msg.Width, msg.Height)
 	case loadedMsg:
 		m, logCmd := m.loaded(msg)
 		m, next := m.afterLoad()
@@ -327,7 +330,7 @@ func oneLine(s string) string { return strings.Join(strings.Fields(textsafe.Line
 
 // View draws the list.
 func (m Model) View() tea.View {
-	v := tea.NewView(m.render())
+	v := tea.NewView(m.framed(m.render()))
 	v.AltScreen = true
 	return v
 }
@@ -336,8 +339,57 @@ func (m Model) View() tea.View {
 // and the key line.
 const chromeLines = 3
 
-// render is the whole screen: the top line, the list, the message line and
-// the key line. With a known height the list is padded to a fixed size, so the
+// Margins around every screen: the lines above and below and the columns at
+// each side. A terminal too small for them gets none, so a screen never
+// outgrows the terminal.
+const (
+	marginY = 1
+	marginX = 2
+)
+
+// margins is the margin of a terminal of this size.
+func margins(termWidth, termHeight int) (x, y int) {
+	if termWidth > 2*marginX {
+		x = marginX
+	}
+	if termHeight > 2*marginY {
+		y = marginY
+	}
+	return x, y
+}
+
+// resized remembers the terminal's size and the room inside the margin. This
+// is the only place that subtracts the margin, and framed the only one that
+// adds it.
+func (m Model) resized(termWidth, termHeight int) Model {
+	m.termWidth, m.termHeight = termWidth, termHeight
+	m.width, m.height = termWidth, termHeight
+	if termWidth > 0 && termHeight > 0 {
+		x, y := margins(termWidth, termHeight)
+		m.width, m.height = termWidth-2*x, termHeight-2*y
+	}
+	return m
+}
+
+// framed puts the margin around a screen made for the room inside it.
+func (m Model) framed(screen string) string {
+	if m.termWidth <= 0 || m.termHeight <= 0 {
+		return screen
+	}
+	x, y := margins(m.termWidth, m.termHeight)
+	pad := strings.Repeat(" ", x)
+	lines := strings.Split(screen, "\n")
+	for i, l := range lines {
+		if l != "" {
+			lines[i] = pad + l
+		}
+	}
+	blank := make([]string, y)
+	return strings.Join(append(append(append([]string{}, blank...), lines...), blank...), "\n")
+}
+
+// render is the whole screen, without the margin (View adds it): the top
+// line, the list, the message line and the key line. With a known height the list is padded to a fixed size, so the
 // key line is always on the last line.
 func (m Model) render() string {
 	switch m.screen.(type) {

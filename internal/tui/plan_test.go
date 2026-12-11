@@ -278,7 +278,7 @@ func TestPlanApproveAndRejectFailuresGoBackToTheListWithoutAnInput(t *testing.T)
 func TestPlanPasteKeepsLineBreaksLikeTheList(t *testing.T) {
 	f := &fakeActions{}
 	m := planModel(t, "the plan", f)
-	next, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: 14})
+	next, _ := m.Update(insideMargin(60, 14))
 	m, _ = press(next.(Model), "enter")
 	next, _ = m.Update(tea.PasteMsg{Content: "first\r\nsecond\n\tthird"})
 	m = next.(Model)
