@@ -20,6 +20,8 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -352,6 +354,11 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 
 	cmd := exec.CommandContext(ctx, claude, Args(o, prompt, resume, sessionID)...)
 	cmd.Dir = o.Worktree
+	// claude runs in its own process group so that it and everything it
+	// starts can be stopped together.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return signalGroup(cmd, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
 	stderr := &tail{max: 2048}
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
@@ -363,6 +370,15 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	}
 
 	var lastResult []byte
+	var stoppedAfterResult atomic.Bool
+	var stopTimer *time.Timer
+	ended := make(chan struct{}) // closed when runClaude returns
+	defer close(ended)
+	defer func() {
+		if stopTimer != nil {
+			stopTimer.Stop()
+		}
+	}()
 	r := bufio.NewReader(stdout)
 	for {
 		line, rerr := r.ReadBytes('\n')
@@ -372,7 +388,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 			_ = session.AppendLineTime(times, offset, time.Now())
 			offset += int64(len(line))
 			if _, werr := out.Write(line); werr != nil {
-				_ = cmd.Process.Kill()
+				_ = signalGroup(cmd, syscall.SIGKILL)
 				_ = cmd.Wait()
 				return fail("write output file: " + werr.Error())
 			}
@@ -384,7 +400,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 			if json.Unmarshal(trimmed, &head) == nil {
 				if head.SessionID != "" && head.SessionID != rec.SessionID() {
 					if err := checkSessionID(head.SessionID); err != nil {
-						_ = cmd.Process.Kill()
+						_ = signalGroup(cmd, syscall.SIGKILL)
 						_ = cmd.Wait()
 						return fail("claude printed an unusable session_id: " + err.Error())
 					}
@@ -393,7 +409,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 						err = session.Save(o.Worktree, next)
 					}
 					if err != nil {
-						_ = cmd.Process.Kill()
+						_ = signalGroup(cmd, syscall.SIGKILL)
 						_ = cmd.Wait()
 						return session.Record{}, err
 					}
@@ -401,19 +417,45 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 				}
 				if head.Type == "result" {
 					lastResult = append(lastResult[:0], trimmed...)
+					if stopTimer == nil {
+						stopTimer = time.AfterFunc(resultGrace, func() {
+							stoppedAfterResult.Store(true)
+							_ = signalGroup(cmd, syscall.SIGTERM)
+							select {
+							case <-ended:
+							case <-time.After(killGrace):
+								_ = signalGroup(cmd, syscall.SIGKILL)
+							}
+						})
+					}
 				}
 			}
 		}
 		if rerr != nil {
 			if rerr != io.EOF {
-				_ = cmd.Process.Kill()
+				_ = signalGroup(cmd, syscall.SIGKILL)
 				_ = cmd.Wait()
 				return fail("read claude output: " + rerr.Error())
 			}
 			break
 		}
 	}
-	if err := cmd.Wait(); err != nil {
+	werr := cmd.Wait()
+	if stopTimer != nil {
+		stopTimer.Stop()
+	}
+	// Nothing claude started stays behind, whether claude ended by itself or
+	// was stopped.
+	_ = signalGroup(cmd, syscall.SIGKILL)
+	if stoppedAfterResult.Load() {
+		// claude had printed its result and did not end, so mudi stopped
+		// it; the result is what counts. Say so in the log.
+		note := fmt.Sprintf("{\"type\":\"mudi_notice\",\"text\":\"claude did not exit %s after its result; mudi stopped it\"}\n", resultGrace)
+		_ = session.AppendLineTime(times, offset, time.Now())
+		_, _ = out.WriteString(note)
+		werr = nil
+	}
+	if err := werr; err != nil {
 		msg := "claude failed: " + err.Error()
 		if s := strings.TrimSpace(textsafe.Multiline(stderr.String())); s != "" {
 			msg += ": " + s
@@ -458,6 +500,22 @@ func checkSessionID(id string) error {
 		return errors.New("holds a control or direction-changing character")
 	}
 	return nil
+}
+
+// resultGrace is how long claude may stay alive after it printed its result
+// line before mudi stops it; killGrace is the time between SIGTERM and SIGKILL.
+// They are variables so tests can shorten them.
+var (
+	resultGrace = 30 * time.Second
+	killGrace   = 5 * time.Second
+)
+
+// signalGroup sends sig to claude's whole process group.
+func signalGroup(cmd *exec.Cmd, sig syscall.Signal) error {
+	if cmd.Process == nil {
+		return nil
+	}
+	return syscall.Kill(-cmd.Process.Pid, sig)
 }
 
 // tail keeps the last max bytes written to it.

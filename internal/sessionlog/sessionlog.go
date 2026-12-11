@@ -80,6 +80,7 @@ type content struct {
 
 type line struct {
 	Type    string `json:"type"`
+	Text    string `json:"text"`
 	Message struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
@@ -146,6 +147,12 @@ func entriesOf(raw []byte) []Entry {
 			}
 		}
 		return out
+	case "mudi_notice":
+		// Written by the runner when it stopped a claude that did not exit.
+		if t := oneLine(l.Text); t != "" {
+			return []Entry{{Kind: Run, Text: t}}
+		}
+		return nil
 	case "result":
 		res, err := result.ParseStreamLine(raw)
 		if err != nil {

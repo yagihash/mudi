@@ -28,6 +28,7 @@ var allowed = map[string]struct {
 	"internal/launch/launch_test.go":   {3, "waitKind-style polls of a session record under a deadline"},
 	"internal/launch/main_test.go":     {2, "reaping polls whether the runner groups are gone, under a deadline"},
 	"internal/launch/queue_test.go":    {1, "waitCalls polls the fake claude's call log under a deadline"},
+	"internal/runner/runner_test.go":   {1, "polls whether the child of a stopped claude is gone, under a deadline"},
 	"internal/reload/reload_test.go":   {6, "waitCalls, waitNoneBusy and the screen helpers poll observable state under a deadline"},
 }
 
