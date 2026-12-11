@@ -212,35 +212,6 @@ func TestOperationErrorIsOneLineOnTheMessageLine(t *testing.T) {
 	}
 }
 
-func TestAnswerOpensTheInputAndSendsOnce(t *testing.T) {
-	f := &fakeActions{}
-	m := moveTo(newActing(t, f), 3)
-	m, _ = special(m, tea.KeyEnter)
-	if m.listInput() == nil {
-		t.Fatal("no input after enter on needs input")
-	}
-	// keys that mean something on the list are text here
-	m = typeText(m, "jkqro yes")
-	if got := lastMessage(m); !strings.HasPrefix(got, "Answer #3: jkqro yes") {
-		t.Errorf("input line = %q", got)
-	}
-	if got := strip(m.keyLine()); !strings.Contains(got, "esc cancel") {
-		t.Errorf("key line = %q", got)
-	}
-	m, _ = special(m, tea.KeyBackspace)
-	m, cmd := special(m, tea.KeyEnter)
-	if m.listInput() != nil {
-		t.Error("input still open after sending")
-	}
-	m = settle(t, m, cmd)
-	if got := strings.Join(f.calls, ","); got != `Answer(3,"jkqro ye")` {
-		t.Errorf("calls = %s", got)
-	}
-	if got := lastMessage(m); got != "Sent the answer for #3." {
-		t.Errorf("message = %q", got)
-	}
-}
-
 func TestSecondEnterWhileSendingSendsNothing(t *testing.T) {
 	f := &fakeActions{}
 	m := moveTo(newActing(t, f), 2)
@@ -257,7 +228,7 @@ func TestSecondEnterWhileSendingSendsNothing(t *testing.T) {
 
 func TestEscClosesTheInputAndSendsNothing(t *testing.T) {
 	f := &fakeActions{}
-	m := moveTo(newActing(t, f), 3)
+	m := moveTo(newActing(t, f), 4)
 	m, _ = special(m, tea.KeyEnter)
 	m = typeText(m, "no")
 	m, cmd := special(m, tea.KeyEscape)
@@ -272,7 +243,7 @@ func TestEscClosesTheInputAndSendsNothing(t *testing.T) {
 
 func TestEmptyInputIsNotSent(t *testing.T) {
 	f := &fakeActions{}
-	m := moveTo(newActing(t, f), 3)
+	m := moveTo(newActing(t, f), 4)
 	m, _ = special(m, tea.KeyEnter)
 	m = typeText(m, "  ")
 	m, cmd := special(m, tea.KeyEnter)
@@ -282,7 +253,7 @@ func TestEmptyInputIsNotSent(t *testing.T) {
 }
 
 func TestQInInputIsTextNotQuit(t *testing.T) {
-	m := moveTo(newActing(t, &fakeActions{}), 3)
+	m := moveTo(newActing(t, &fakeActions{}), 4)
 	m, _ = special(m, tea.KeyEnter)
 	if _, cmd := press(m, "q"); cmd != nil {
 		t.Error("q in the input returned a command")
@@ -322,7 +293,7 @@ func TestPasteIsTextWithoutControlCharacters(t *testing.T) {
 
 func TestPastedLineBreaksMakeAMultiLineInputAndShrinkTheList(t *testing.T) {
 	f := &fakeActions{}
-	m := moveTo(newActing(t, f), 3)
+	m := moveTo(newActing(t, f), 4)
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: 14})
 	m, _ = special(next.(Model), tea.KeyEnter)
 	before := strings.Split(strip(m.render()), "\n")
@@ -333,7 +304,7 @@ func TestPastedLineBreaksMakeAMultiLineInputAndShrinkTheList(t *testing.T) {
 		t.Fatalf("height %d, was %d", len(got), len(before))
 	}
 	n := len(got)
-	if !strings.HasPrefix(got[n-4], "Answer #3: first") || strings.TrimSpace(got[n-3]) != "second" ||
+	if !strings.HasPrefix(got[n-4], "Request fix for #4: first") || strings.TrimSpace(got[n-3]) != "second" ||
 		strings.TrimSpace(got[n-2]) != "third" {
 		t.Errorf("input lines = %q", got[n-4:n-1])
 	}
@@ -344,13 +315,13 @@ func TestPastedLineBreaksMakeAMultiLineInputAndShrinkTheList(t *testing.T) {
 	m = typeText(m, "!")
 	m, cmd := special(m, tea.KeyEnter)
 	settle(t, m, cmd)
-	if want := `Answer(3,"first\nsecond\n\tthird!")`; strings.Join(f.calls, ",") != want {
+	if want := `RequestFix(4,"first\nsecond\n\tthird!")`; strings.Join(f.calls, ",") != want {
 		t.Errorf("calls = %q, want %s", f.calls, want)
 	}
 }
 
 func TestTallInputStaysWithinTheTerminal(t *testing.T) {
-	m := moveTo(newActing(t, &fakeActions{}), 3)
+	m := moveTo(newActing(t, &fakeActions{}), 4)
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 8})
 	m, _ = special(next.(Model), tea.KeyEnter)
 	next, _ = m.Update(tea.PasteMsg{Content: strings.Repeat("x\n", 20) + "END"})
@@ -361,7 +332,7 @@ func TestTallInputStaysWithinTheTerminal(t *testing.T) {
 }
 
 func TestLongInputShowsItsEndWithinTheLine(t *testing.T) {
-	m := moveTo(newActing(t, &fakeActions{}), 3)
+	m := moveTo(newActing(t, &fakeActions{}), 4)
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 30, Height: 14})
 	m, _ = special(next.(Model), tea.KeyEnter)
 	m = typeText(m, strings.Repeat("x", 60)+"END")
@@ -407,7 +378,6 @@ func TestFailedSendReopensTheInputWithTheTypedText(t *testing.T) {
 		prompt, verb  string
 		call, message string
 	}{
-		{3, "Answer #3: ", "answer", `Answer(3,"yes please")`, "Could not send the answer for #3: boom"},
 		{4, "Request fix for #4: ", "fix request", `RequestFix(4,"yes please")`, "Could not send the fix request for #4: boom"},
 	} {
 		f := &fakeActions{err: errors.New("boom\x1b[31m\nmore")}
@@ -462,7 +432,7 @@ func TestFixRefusedForAQueuedIssueSaysSoAndKeepsTheText(t *testing.T) {
 
 func TestEscAfterFailedSendDropsTheText(t *testing.T) {
 	f := &fakeActions{err: errors.New("boom")}
-	m := moveTo(newActing(t, f), 3)
+	m := moveTo(newActing(t, f), 4)
 	m, _ = special(m, tea.KeyEnter)
 	m = typeText(m, "no")
 	m, cmd := special(m, tea.KeyEnter)
@@ -474,7 +444,7 @@ func TestEscAfterFailedSendDropsTheText(t *testing.T) {
 }
 
 func TestPasteGoesToTheListInput(t *testing.T) {
-	m := moveTo(newActing(t, &fakeActions{}), 3)
+	m := moveTo(newActing(t, &fakeActions{}), 4)
 	m, _ = special(m, tea.KeyEnter)
 	next, _ := m.Update(tea.PasteMsg{Content: "one\ntwo"})
 	got := strip(next.(Model).render())
