@@ -18,7 +18,7 @@ func startModel(t *testing.T, body string, w, h int) Model {
 	is := state.Issue{Number: 47, Title: "Add retry to the sync job", Body: body}
 	m := New(listOf([]state.Issue{is}, nil), Options{MaxSessions: 3})
 	m = sized(settleModel(m, m.Init()), w, h)
-	return m.openStart(m.issues[0], state.ActionStart)
+	return m.openCompose(m.issues[0], state.ActionStart)
 }
 
 func numberedBody(n int) string {
@@ -83,7 +83,7 @@ func TestStartInputTakesLineBreaksAndGrowsWhileTheBodyShrinks(t *testing.T) {
 	m = typeText(m, "two")
 	m, _ = update(m, tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
 	m = typeText(m, "three")
-	if got := string(m.startScreen().input.text); got != "one\ntwo\nthree" {
+	if got := string(m.composeScreen().input.text); got != "one\ntwo\nthree" {
 		t.Fatalf("text = %q", got)
 	}
 	out := strip(m.render())
@@ -111,7 +111,7 @@ func TestStartPasteKeepsLineBreaks(t *testing.T) {
 	m := startModel(t, "body", 60, 16)
 	next, _ := m.Update(tea.PasteMsg{Content: "a\r\nb\rc"})
 	m = next.(Model)
-	if got := string(m.startScreen().input.text); got != "a\nb\nc" {
+	if got := string(m.composeScreen().input.text); got != "a\nb\nc" {
 		t.Errorf("text = %q", got)
 	}
 }
@@ -141,7 +141,7 @@ func TestStartScrollsTheBodyWithPgUpAndPgDn(t *testing.T) {
 	}
 	m, _ = press(m, "j")
 	m, _ = press(m, "k")
-	if got := string(m.startScreen().input.text); got != "jk" {
+	if got := string(m.composeScreen().input.text); got != "jk" {
 		t.Errorf("j and k are text, got %q", got)
 	}
 }
@@ -151,24 +151,24 @@ func TestStartEscGoesBackWithoutStarting(t *testing.T) {
 	is := state.Issue{Number: 47, Title: "t"}
 	m := New(listOf([]state.Issue{is}, nil), Options{MaxSessions: 3, Actions: f})
 	m = sized(settleModel(m, m.Init()), 60, 14)
-	m = m.openStart(m.issues[0], state.ActionStart)
+	m = m.openCompose(m.issues[0], state.ActionStart)
 	m = typeText(m, "policy")
 	m, cmd := special(m, tea.KeyEscape)
-	if m.startScreen() != nil || cmd != nil || len(f.calls) != 0 {
-		t.Errorf("start = %v, calls = %q", m.startScreen(), f.calls)
+	if m.composeScreen() != nil || cmd != nil || len(f.calls) != 0 {
+		t.Errorf("start = %v, calls = %q", m.composeScreen(), f.calls)
 	}
 }
 
 func TestStartScreenClosesWhenTheIssueIsNoLongerStartable(t *testing.T) {
 	m := startModel(t, "body", 60, 14)
 	next, _ := m.Update(loadedMsg{issues: []state.Issue{{Number: 47, Title: "t", Session: state.Running()}}, kind: loadPeriodic})
-	if next.(Model).startScreen() != nil {
+	if next.(Model).composeScreen() != nil {
 		t.Error("the start screen stayed after the issue started running")
 	}
 	m = startModel(t, "body", 60, 14)
 	next, _ = m.Update(loadedMsg{issues: []state.Issue{{Number: 47, Title: "new title", Body: "new"}}, kind: loadPeriodic})
 	got := strip(next.(Model).render())
-	if next.(Model).startScreen() == nil || !strings.Contains(got, "new title") || !strings.Contains(got, "new") {
+	if next.(Model).composeScreen() == nil || !strings.Contains(got, "new title") || !strings.Contains(got, "new") {
 		t.Errorf("the screen did not follow the read:\n%s", got)
 	}
 }
@@ -182,13 +182,13 @@ func TestEnterOnNotStartedOpensTheStartScreenAndEscStartsNothing(t *testing.T) {
 	f := &fakeActions{}
 	m := moveTo(newActing(t, f), 2)
 	m, cmd := special(m, tea.KeyEnter)
-	if m.startScreen() == nil || cmd != nil || m.busy || len(f.calls) != 0 {
-		t.Fatalf("start = %v, cmd = %v, calls = %q", m.startScreen(), cmd, f.calls)
+	if m.composeScreen() == nil || cmd != nil || m.busy || len(f.calls) != 0 {
+		t.Fatalf("start = %v, cmd = %v, calls = %q", m.composeScreen(), cmd, f.calls)
 	}
 	m = typeText(m, "never sent")
 	m, cmd = special(m, tea.KeyEscape)
-	if m.startScreen() != nil || cmd != nil || len(f.calls) != 0 {
-		t.Errorf("after esc: start = %v, calls = %q", m.startScreen(), f.calls)
+	if m.composeScreen() != nil || cmd != nil || len(f.calls) != 0 {
+		t.Errorf("after esc: start = %v, calls = %q", m.composeScreen(), f.calls)
 	}
 	if got := strip(m.render()); !strings.Contains(got, "Not started") {
 		t.Errorf("not back on the list:\n%s", got)
@@ -209,7 +209,7 @@ func TestStartSendsThePolicyAndGoesBackToTheList(t *testing.T) {
 			f := &fakeActions{queued: c.queued}
 			m := moveTo(newActing(t, f), 2)
 			m, cmd := startFromList(t, m, c.typed)
-			if m.startScreen() != nil {
+			if m.composeScreen() != nil {
 				t.Error("the start screen stayed")
 			}
 			m = settle(t, m, cmd)
@@ -242,8 +242,8 @@ func TestFailedStartOpensTheStartScreenAgainWithTheTypedText(t *testing.T) {
 	m := moveTo(newActing(t, f), 2)
 	m, cmd := startFromList(t, m, "keep me")
 	m = settle(t, m, cmd)
-	if m.startScreen() == nil || string(m.startScreen().input.text) != "keep me" {
-		t.Fatalf("start = %+v", m.startScreen())
+	if m.composeScreen() == nil || string(m.composeScreen().input.text) != "keep me" {
+		t.Fatalf("start = %+v", m.composeScreen())
 	}
 	got := strip(m.render())
 	if !strings.Contains(got, "▎keep me█") || !strings.Contains(got, "Could not start the session for #2: no slot") {
@@ -257,8 +257,8 @@ func TestFailedStartOpensTheStartScreenAgainWithTheTypedText(t *testing.T) {
 	}
 	m, cmd = special(m, tea.KeyEnter)
 	m = settle(t, m, cmd)
-	if m.startScreen() != nil || f.policies[len(f.policies)-1] != "keep me!" {
-		t.Errorf("start = %v, policies = %q", m.startScreen(), f.policies)
+	if m.composeScreen() != nil || f.policies[len(f.policies)-1] != "keep me!" {
+		t.Errorf("start = %v, policies = %q", m.composeScreen(), f.policies)
 	}
 }
 
@@ -266,8 +266,8 @@ func TestFailedWithoutASessionIdOpensTheStartScreenAndRetriesWithThePolicy(t *te
 	f := &fakeActions{startsOver: true}
 	m := moveTo(newActing(t, f), 5)
 	m, cmd := special(m, tea.KeyEnter)
-	if m.startScreen() == nil || cmd != nil || len(f.calls) != 0 {
-		t.Fatalf("start = %v, calls = %q", m.startScreen(), f.calls)
+	if m.composeScreen() == nil || cmd != nil || len(f.calls) != 0 {
+		t.Fatalf("start = %v, calls = %q", m.composeScreen(), f.calls)
 	}
 	m = typeText(m, "try again")
 	m, cmd = special(m, tea.KeyEnter)
@@ -284,7 +284,7 @@ func TestFailedWithASessionIdStillContinuesAtOnce(t *testing.T) {
 	f := &fakeActions{startsOver: false}
 	m := moveTo(newActing(t, f), 5)
 	m, cmd := special(m, tea.KeyEnter)
-	if m.startScreen() != nil {
+	if m.composeScreen() != nil {
 		t.Fatal("the start screen opened for a session that resumes")
 	}
 	settle(t, m, cmd)
@@ -297,8 +297,8 @@ func TestAnswerAndRequestFixDoNotOpenTheStartScreen(t *testing.T) {
 	for _, n := range []int{3, 4} { // asks, in review
 		m := moveTo(newActing(t, &fakeActions{}), n)
 		m, _ = special(m, tea.KeyEnter)
-		if m.startScreen() != nil || m.listInput() == nil {
-			t.Errorf("#%d: start = %v, input = %v", n, m.startScreen(), m.listInput())
+		if m.composeScreen() != nil || m.listInput() == nil {
+			t.Errorf("#%d: start = %v, input = %v", n, m.composeScreen(), m.listInput())
 		}
 	}
 }

@@ -14,33 +14,56 @@ import (
 	"github.com/yagihash/mudi/internal/textsafe"
 )
 
-// startView is the full-screen start of a session: the issue's body under a
-// field for the user's policy. It remembers the issue, which operation it is
-// for (action) and where the body is scrolled to; the body itself is read from
-// the issue, so a read of the issues under it shows the current body. The
+// composeView is a full-screen screen for typing a message to a session while
+// reading the text it is about: the start of a session (the issue's body under a
+// field for the user's policy) today. It remembers the issue, which operation
+// it is for (action) and where the text is scrolled to; the text itself is read
+// from the issue, so a read of the issues under it shows the current text. The
 // input is always open: the screen is for typing.
-type startView struct {
+type composeView struct {
 	number int
 	// action is state.ActionStart or state.ActionRetry (a failed session that
-	// starts over). A read that says the issue's enter does something else
-	// closes the screen.
+	// starts over). It decides everything that differs between the screens
+	// (see composeSpec). A read that says the issue's enter does something
+	// else closes the screen.
 	action state.Action
 	scroll int
 	input  *input
 }
 
-// openStart is the start screen of is, with an empty policy. It is the only
+// composeSpec is what differs between the operations a composeView is for: the
+// label at the top right, the guide of an empty input, the label on the rule
+// above the text and the verb of enter. specOf is the only place that says it.
+type composeSpec struct {
+	label      string
+	labelColor color.Color
+	guide      string
+	rule       string
+	enter      string
+}
+
+func specOf(a state.Action) composeSpec {
+	return composeSpec{
+		label:      "Start",
+		labelColor: colorBlue,
+		guide:      "How should Claude handle it? Leave empty to go by the issue alone.",
+		rule:       "Issue",
+		enter:      "start",
+	}
+}
+
+// openCompose is the start screen of is, with an empty policy. It is the only
 // place that makes one; the caller has decided that enter on is starts a
 // session that takes a policy.
-func (m Model) openStart(is state.Issue, action state.Action) Model {
-	m.screen = &startView{number: is.Number, action: action, input: &input{number: is.Number, action: action}}
+func (m Model) openCompose(is state.Issue, action state.Action) Model {
+	m.screen = &composeView{number: is.Number, action: action, input: &input{number: is.Number, action: action}}
 	return m
 }
 
-// startIssue is the issue the start screen is about, while enter on it still
+// composeIssue is the issue the start screen is about, while enter on it still
 // does what the screen was opened for.
-func (m Model) startIssue() (state.Issue, bool) {
-	v := m.startScreen()
+func (m Model) composeIssue() (state.Issue, bool) {
+	v := m.composeScreen()
 	if v == nil {
 		return state.Issue{}, false
 	}
@@ -52,31 +75,31 @@ func (m Model) startIssue() (state.Issue, bool) {
 	return state.Issue{}, false
 }
 
-// keepStart closes the start screen when a read says its issue is gone or
+// keepCompose closes the start screen when a read says its issue is gone or
 // enter on it does something else now (a session was started elsewhere).
-func (m Model) keepStart() Model {
-	if m.startScreen() != nil {
-		if _, ok := m.startIssue(); !ok {
+func (m Model) keepCompose() Model {
+	if m.composeScreen() != nil {
+		if _, ok := m.composeIssue(); !ok {
 			m.screen = nil
 		}
 	}
 	return m
 }
 
-// startFixedLines is the lines of the start screen that are not the input and
+// composeFixedLines is the lines of the compose screen that are not the input and
 // not the body: the top line, a blank line above and below the input, the rule,
 // the line of the range and the key line.
-const startFixedLines = 6
+const composeFixedLines = 6
 
-// startInputLines is the input drawn: a bar before each line, the policy
+// composeInputLines is the input drawn: a bar before each line, the policy
 // wrapped to the width of the screen, the caret after the last character; or
 // the caret and the guide when it is empty.
-func (m Model) startInputLines() []string {
+func (m Model) composeInputLines() []string {
 	w := m.rowWidth()
 	bar := lipgloss.NewStyle().Foreground(colorBlue).Render("▎")
-	in := m.startScreen().input
+	in := m.composeScreen().input
 	if len(in.text) == 0 {
-		line := bar + "█ " + paint(toneMuted, "How should Claude handle it? Leave empty to go by the issue alone.")
+		line := bar + "█ " + paint(toneMuted, specOf(m.composeScreen().action).guide)
 		return []string{lipgloss.NewStyle().MaxWidth(w).Render(line)}
 	}
 	text := strings.ReplaceAll(string(in.text), "\t", "    ")
@@ -112,72 +135,74 @@ func hardWrap(s string, w int) []string {
 	return append(out, cur.String())
 }
 
-// startChrome is the lines around the body: the fixed ones, the lines of the
+// composeChrome is the lines around the body: the fixed ones, the lines of the
 // input and the lines of the error of a failed send.
-func (m Model) startChrome() int {
-	return startFixedLines + len(m.startInputLines()) + len(m.errLines(m.startScreen().input))
+func (m Model) composeChrome() int {
+	return composeFixedLines + len(m.composeInputLines()) + len(m.errLines(m.composeScreen().input))
 }
 
-// startRoom is the number of lines of body that fit; 0 means all of it.
-func (m Model) startRoom() int {
+// composeRoom is the number of lines of body that fit; 0 means all of it.
+func (m Model) composeRoom() int {
 	if m.height <= 0 {
 		return 0
 	}
-	return max(m.height-m.startChrome(), 1)
+	return max(m.height-m.composeChrome(), 1)
 }
 
-// startBody is the body of the issue wrapped to the width of the screen.
-func (m Model) startBody() []string {
-	is, ok := m.startIssue()
+// composeBody is the text under the rule wrapped to the width of the screen:
+// the body of the issue.
+func (m Model) composeBody() []string {
+	is, ok := m.composeIssue()
 	if !ok {
 		return nil
 	}
 	return bodyView(is.Body, m.rowWidth(), 1<<20)
 }
 
-// startMaxScroll is the largest scroll that still shows the end of the body.
-func (m Model) startMaxScroll() int {
-	room := m.startRoom()
+// composeMaxScroll is the largest scroll that still shows the end of the body.
+func (m Model) composeMaxScroll() int {
+	room := m.composeRoom()
 	if room == 0 {
 		return 0
 	}
-	return max(len(m.startBody())-room, 0)
+	return max(len(m.composeBody())-room, 0)
 }
 
-func (m Model) renderStart() string {
+func (m Model) renderCompose() string {
 	w := m.rowWidth()
-	body := m.startBody()
-	room := m.startRoom()
+	body := m.composeBody()
+	room := m.composeRoom()
 	if room == 0 {
 		room = max(len(body), 1)
 	}
-	from := min(m.startScreen().scroll, m.startMaxScroll())
+	from := min(m.composeScreen().scroll, m.composeMaxScroll())
 	to := min(from+room, len(body))
 	shown := body[from:to]
 
+	spec := specOf(m.composeScreen().action)
 	var all []string
 	title := ""
-	if is, ok := m.startIssue(); ok {
+	if is, ok := m.composeIssue(); ok {
 		title = is.Title
 	}
-	all = append(all, m.titleLine(m.startScreen().number, title, "Start", colorBlue), "")
-	all = append(all, m.startInputLines()...)
-	all = append(all, m.errLines(m.startScreen().input)...)
-	all = append(all, "", startRule(w))
+	all = append(all, m.titleLine(m.composeScreen().number, title, spec.label, spec.labelColor), "")
+	all = append(all, m.composeInputLines()...)
+	all = append(all, m.errLines(m.composeScreen().input)...)
+	all = append(all, "", composeRule(w, spec.rule))
 	all = append(all, shown...)
 	for i := len(shown); m.height > 0 && i < room; i++ {
 		all = append(all, "")
 	}
-	all = append(all, m.rangeLine(from+1, to, len(body)), m.startKeyLine())
+	all = append(all, m.rangeLine(from+1, to, len(body)), m.composeKeyLine())
 	if m.height > 0 && len(all) > m.height {
 		all = all[len(all)-m.height:]
 	}
 	return strings.Join(all, "\n")
 }
 
-// startRule is the faint rule above the body, with "Issue" at its right end.
-func startRule(w int) string {
-	const label = " Issue ──"
+// composeRule is the faint rule above the text, with label at its right end.
+func composeRule(w int, name string) string {
+	label := " " + name + " ──"
 	rule := strings.Repeat("─", max(w-lipgloss.Width(label), 0)) + label
 	return lipgloss.NewStyle().Foreground(colorFaint).MaxWidth(w).Render(rule)
 }
@@ -192,9 +217,9 @@ func (m Model) rangeLine(from, to, total int) string {
 	return strings.Repeat(" ", pad) + text
 }
 
-func (m Model) startKeyLine() string {
+func (m Model) composeKeyLine() string {
 	line := strings.Join([]string{
-		key("enter") + " start",
+		key("enter") + " " + specOf(m.composeScreen().action).enter,
 		key("shift+enter") + " new line",
 		key("pgup/pgdn") + " scroll",
 		key("esc") + " back",
@@ -216,22 +241,22 @@ func (m Model) titleLine(number int, title, label string, c color.Color) string 
 	return lipgloss.NewStyle().MaxWidth(w).Render(left + strings.Repeat(" ", free) + right)
 }
 
-// updateStart handles a key on the start screen: PgUp and PgDn scroll the
+// updateCompose handles a key on the start screen: PgUp and PgDn scroll the
 // body, every other key is the input's (j and k are text).
-func (m Model) updateStart(msg tea.KeyPressMsg) (Model, tea.Cmd) {
-	v := m.startScreen()
-	page := max(m.startRoom()-1, 1)
+func (m Model) updateCompose(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	v := m.composeScreen()
+	page := max(m.composeRoom()-1, 1)
 	scroll := func(to int) {
 		next := *v
-		next.scroll = min(max(to, 0), m.startMaxScroll())
+		next.scroll = min(max(to, 0), m.composeMaxScroll())
 		m.screen = &next
 	}
 	switch msg.String() {
 	case "pgdown":
-		scroll(min(v.scroll, m.startMaxScroll()) + page)
+		scroll(min(v.scroll, m.composeMaxScroll()) + page)
 		return m, nil
 	case "pgup":
-		scroll(min(v.scroll, m.startMaxScroll()) - page)
+		scroll(min(v.scroll, m.composeMaxScroll()) - page)
 		return m, nil
 	}
 	in, k := v.input.press(msg)
@@ -241,7 +266,7 @@ func (m Model) updateStart(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case keyCancel:
 		m.screen = nil
 	case keySubmit:
-		return m.submitStart()
+		return m.submitCompose()
 	default:
 		next := *v
 		next.input = in
@@ -250,12 +275,12 @@ func (m Model) updateStart(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// submitStart is what enter does on the start screen: it starts the session
+// submitCompose is what enter does on the start screen: it starts the session
 // (or runs the failed one again from the start) with the typed policy, an
 // empty one going by the issue alone, and goes back to the list. When it
 // fails, the start screen is opened again with the typed text and the error.
-func (m Model) submitStart() (Model, tea.Cmd) {
-	v := m.startScreen()
+func (m Model) submitCompose() (Model, tea.Cmd) {
+	v := m.composeScreen()
 	acts, n, policy := m.opts.Actions, v.number, string(v.input.text)
 	working := "starting…"
 	if v.action == state.ActionRetry {
@@ -264,13 +289,13 @@ func (m Model) submitStart() (Model, tea.Cmd) {
 	next, cmd := m.act(working, func() actedMsg {
 		if v.action == state.ActionRetry {
 			err := acts.Retry(context.Background(), n, policy)
-			return actedMsg{text: fmt.Sprintf("Retrying the session for #%d.", n), err: err, reopenStart: v,
+			return actedMsg{text: fmt.Sprintf("Retrying the session for #%d.", n), err: err, reopenCompose: v,
 				failed: fmt.Sprintf("Could not retry the session for #%d: ", n)}
 		}
 		queued, err := acts.Start(context.Background(), n, policy)
 		switch {
 		case err != nil:
-			return actedMsg{err: err, reopenStart: v, failed: fmt.Sprintf("Could not start the session for #%d: ", n)}
+			return actedMsg{err: err, reopenCompose: v, failed: fmt.Sprintf("Could not start the session for #%d: ", n)}
 		case queued:
 			return actedMsg{text: fmt.Sprintf("Queued a session for #%d.", n)}
 		}
