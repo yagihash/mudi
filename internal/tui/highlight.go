@@ -44,12 +44,30 @@ func inkOf(t chroma.TokenType) codeInk {
 	return inkNone
 }
 
+// Blocks larger than these are not colored: chroma's lexers backtrack, and a
+// crafted block takes time that grows quickly with its size. The only place
+// the limit is set.
+const (
+	maxHighlightBytes = 4 << 10
+	maxHighlightLines = 400
+)
+
 // highlight splits the lines of a code block into spans, one list for each
 // line. It returns nil when the block is not to be colored: no language, a
-// language chroma does not know, or a text it cannot split. The text of the
+// language chroma does not know, or a text it cannot split, or a block over the size limit. The text of the
 // spans of a line joins to that line, whatever the lexer did.
 func highlight(lang string, lines []string) [][]span {
 	if lang == "" || len(lines) == 0 {
+		return nil
+	}
+	if len(lines) > maxHighlightLines {
+		return nil
+	}
+	size := len(lines)
+	for _, l := range lines {
+		size += len(l)
+	}
+	if size > maxHighlightBytes {
 		return nil
 	}
 	lex := lexers.Get(lang)
