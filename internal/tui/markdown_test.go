@@ -295,7 +295,8 @@ func TestRenderMarkdownQuoteInListNarrow(t *testing.T) {
 	in := "- a\n  > quoted words that wrap over lines"
 	for w := 3; w <= 9; w++ {
 		var quoted int
-		for _, l := range renderMarkdown(in, w, numbersGray) {
+		lines := renderMarkdown(in, w, numbersGray)
+		for _, l := range lines {
 			if got := ansi.StringWidth(l); got > w {
 				t.Errorf("w=%d: line %q is %d wide", w, strip(l), got)
 			}
@@ -304,14 +305,31 @@ func TestRenderMarkdownQuoteInListNarrow(t *testing.T) {
 			}
 		}
 		// Every line of the quote, the first and the ones after it, has the bar.
-		lines := renderMarkdown(in, w, numbersGray)
-		for _, l := range lines[1:] {
-			if !strings.Contains(strip(l), "▏") {
-				t.Errorf("w=%d: quote line %q lost its bar", w, strip(l))
-			}
-		}
 		if quoted != len(lines)-1 {
 			t.Errorf("w=%d: %d of %d quote lines have a bar", w, quoted, len(lines)-1)
 		}
+	}
+}
+
+// unclosedComments is a text of n lines that each open a comment nothing closes.
+func unclosedComments(n int) string {
+	return strings.Repeat("a <!-- b\n", n) + "end"
+}
+
+func TestRenderMarkdownUnclosedCommentsAcrossLines(t *testing.T) {
+	const n = 20000
+	got := plainLines(renderMarkdown(unclosedComments(n), 40, numbersGray))
+	if len(got) != n+1 {
+		t.Fatalf("got %d lines, want %d", len(got), n+1)
+	}
+	if got[0] != "a <!-- b" || got[n] != "end" {
+		t.Errorf("lines changed: first %q, last %q", got[0], got[n])
+	}
+}
+
+func BenchmarkRenderMarkdownUnclosedComments(b *testing.B) {
+	text := unclosedComments(5000)
+	for i := 0; i < b.N; i++ {
+		renderMarkdown(text, 40, numbersGray)
 	}
 }
