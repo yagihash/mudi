@@ -3,6 +3,7 @@ package tui
 import (
 	"image/color"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -255,9 +256,16 @@ func glyphs(runs []run) []glyph {
 }
 
 // layout breaks cells into lines of at most w columns, at spaces where it can
-// and inside a word that is longer than a line.
+// and inside a word that is longer than a line. A grapheme wider than w (a
+// full-width character at w=1) is shown as "…", so no line is wider than w.
 func layout(cs []glyph, w int) [][]glyph {
 	w = max(w, 1)
+	cs = slices.Clone(cs)
+	for i := range cs {
+		if cs[i].w > w {
+			cs[i].s, cs[i].w = "…", 1
+		}
+	}
 	var lines [][]glyph
 	var cur []glyph
 	curW := 0
@@ -340,6 +348,11 @@ func blockWith(lead, cont string, indent int, runs []run, w int) []string {
 	indent = min(indent, max(w-1, 0))
 	if indent < len(cont) && ansi.StringWidth(cont) > indent {
 		cont = ansi.Truncate(cont, indent, "")
+	}
+	if ansi.StringWidth(lead) > indent {
+		// A lead wider than the indent (a long number at a narrow width)
+		// is cut so the text after it keeps its columns.
+		lead = ansi.Truncate(lead, indent, "…")
 	}
 	lines := layout(glyphs(runs), w-indent)
 	out := make([]string, len(lines))
