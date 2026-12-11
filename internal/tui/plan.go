@@ -9,7 +9,6 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/yagihash/mudi/internal/state"
-	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 // planView is the full-screen plan of an issue whose session stopped with a
@@ -55,16 +54,21 @@ func (m Model) planBodyHeight() int {
 	if m.height <= 0 {
 		return 0
 	}
-	return max(m.height-m.chrome(), 1)
+	return max(m.height-m.chrome()-planExtraLines, 1)
 }
 
-// planLines is the plan wrapped to the width of the screen, like a body.
+// planExtraLines is the lines the plan screen has on top of chrome: the line
+// that says what the plan is for, the blank line under it and the line of the
+// range.
+const planExtraLines = 3
+
+// planLines is the plan laid out for the width of the screen.
 func (m Model) planLines() []string {
 	_, text, ok := m.planIssue()
 	if !ok || strings.TrimSpace(text) == "" {
 		return []string{paint(toneMuted, "No plan.")}
 	}
-	return wrap(strings.TrimSpace(textsafe.Multiline(text)), m.rowWidth())
+	return planMarkdown(text, m.rowWidth())
 }
 
 // maxScroll is the largest scroll that still shows the end of the plan.
@@ -78,26 +82,33 @@ func (m Model) maxScroll() int {
 
 func (m Model) renderPlan() string {
 	p := m.planScreen()
-	lines := m.planLines()
+	all := m.planLines()
+	lines, start := all, 0
 	if h := m.planBodyHeight(); h > 0 {
-		start := min(p.scroll, m.maxScroll())
-		lines = lines[start:min(start+h, len(lines))]
+		start = min(p.scroll, m.maxScroll())
+		lines = all[start:min(start+h, len(all))]
 		for len(lines) < h {
 			lines = append(lines, "")
 		}
 	}
+	shown := min(len(all)-start, len(lines))
 	msg := []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(m.messageText())}
 	if p.input != nil {
 		msg = m.inputBlock(p.input)
 	}
-	all := append([]string{m.planTopLine()}, lines...)
-	all = append(all, msg...)
-	all = append(all, m.planKeyLine())
-	if m.height > 0 && len(all) > m.height {
-		all = all[len(all)-m.height:]
+	out := []string{m.planTopLine(), lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(paint(toneMuted, planAbout)), ""}
+	out = append(out, lines...)
+	out = append(out, m.rangeLine(start+1, start+shown, len(all)))
+	out = append(out, msg...)
+	out = append(out, m.planKeyLine())
+	if m.height > 0 && len(out) > m.height {
+		out = out[len(out)-m.height:]
 	}
-	return strings.Join(all, "\n")
+	return strings.Join(out, "\n")
 }
+
+// planAbout is the line under the top line that says what the screen asks.
+const planAbout = "Claude wants your OK on this plan before it goes on."
 
 func (m Model) planTopLine() string {
 	var number int
@@ -117,9 +128,10 @@ func (m Model) planKeyLine() string {
 		}
 	} else {
 		line = strings.Join([]string{
-			key("a") + " approve",
+			key("a") + " " + lipgloss.NewStyle().Foreground(colorGreen).Render("approve"),
 			key("x") + " reject",
 			key("enter") + " request changes",
+			key("pgup/pgdn") + " scroll",
 			key("esc") + " back",
 		}, "  ")
 	}
