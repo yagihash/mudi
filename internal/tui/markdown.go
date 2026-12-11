@@ -336,8 +336,8 @@ func renderCells(cs []glyph) string {
 	return b.String()
 }
 
-// block lays runs out after a lead (its width is leadW) and under a hanging
-// indent of indent columns for the lines after the first.
+// block lays runs out after a lead (at most indent columns wide) and under a
+// hanging indent of indent columns for the lines after the first.
 func block(lead string, indent int, runs []run, w int) []string {
 	return blockWith(lead, strings.Repeat(" ", indent), indent, runs, w)
 }
@@ -370,7 +370,7 @@ var (
 	headingRe = regexp.MustCompile(`^(#{1,3}) +(.*)$`)
 	orderedRe = regexp.MustCompile(`^( *)(\d{1,9})[.)] +(.*)$`)
 	bulletRe  = regexp.MustCompile(`^( *)[-*] +(.*)$`)
-	taskRe    = regexp.MustCompile(`^\[([ xX])\] +(.*)$`)
+	taskRe    = regexp.MustCompile(`^\[([ xX])\](?: +(.*))?$`)
 	quoteRe   = regexp.MustCompile(`^ {0,3}>+ ?(.*)$`)
 )
 
@@ -544,17 +544,15 @@ func renderMarkdown(text string, w int, numbers numberStyle) []string {
 			case isRule(line):
 				reset()
 				out = append(out, paint(toneMuted, strings.Repeat("─", w)))
+			case hang > 0 && strings.HasPrefix(line, " ") && quoteRe.MatchString(strings.TrimLeft(line, " ")):
+				// A quote under a list item stays in the item: its bar is at
+				// the start of the item's text.
+				m := quoteRe.FindStringSubmatch(strings.TrimLeft(line, " "))
+				out = append(out, quote(strings.Repeat(" ", hang), m[1], w)...)
 			case quoteRe.MatchString(line):
 				reset()
 				m := quoteRe.FindStringSubmatch(line)
-				bar := paint(toneMuted, "▏") + " "
-				runs := parseInline(m[1])
-				for i := range runs {
-					if runs[i].kind == kindPlain {
-						runs[i].kind = kindEm
-					}
-				}
-				out = append(out, blockWith(bar, bar, 2, runs, w)...)
+				out = append(out, quote("", m[1], w)...)
 			case orderedRe.MatchString(line):
 				m := orderedRe.FindStringSubmatch(line)
 				ind := 2 * depthOf(len(m[1]))
@@ -593,13 +591,25 @@ func renderMarkdown(text string, w int, numbers numberStyle) []string {
 	return out
 }
 
+// quote is a quoted line: gray italics after a bar, under a margin of spaces.
+func quote(margin, text string, w int) []string {
+	bar := margin + paint(toneMuted, "▏") + " "
+	runs := parseInline(text)
+	for i := range runs {
+		if runs[i].kind == kindPlain {
+			runs[i].kind = kindEm
+		}
+	}
+	return blockWith(bar, bar, len(margin)+2, runs, w)
+}
+
 // codeBox is a fenced code block: a box of the code ground as wide as w, the
 // code two columns in. A line that does not fit is cut and ends in "…". The
 // language is at the right end of the first line, in gray; when the first
 // line has no room for it, it gets a line of its own.
 func codeBox(lang string, lines []string, w int) []string {
 	inner := max(w-2, 0)
-	label := ansi.Truncate(lang, max(w-3, 0), "")
+	label := ansi.Truncate(lang, max(w-3, 0), "…")
 	labelW := ansi.StringWidth(label)
 	var rows [][2]string // the code, and what goes at the right end
 	for _, l := range lines {
