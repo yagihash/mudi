@@ -419,27 +419,58 @@ func fenceClose(line string) bool {
 // it is.
 func proseLine(lines []string, i int) (out string, next int, keep bool) {
 	var b strings.Builder
-	cut := false
+	cut, unclosed := false, false
 	line := lines[i]
 	for p := 0; p < len(line); {
 		switch {
-		case strings.HasPrefix(line[p:], "<!--"):
+		case !unclosed && strings.HasPrefix(line[p:], "<!--"):
 			if k, q, ok := commentEnd(lines, i, p+4); ok {
 				i, line, p, cut = k, lines[k], q, true
 				continue
 			}
+			// No "-->" is left anywhere after this point, so no later
+			// "<!--" can be closed either: do not look again.
+			unclosed = true
 		case line[p] == '`':
-			if j := strings.IndexByte(line[p+1:], '`'); j > 0 {
-				b.WriteString(line[p : p+j+2])
-				p += j + 2
+			n := backtickRun(line[p:])
+			if end := codeSpanEnd(line, p+n, n); end >= 0 {
+				b.WriteString(line[p:end])
+				p = end
 				continue
 			}
+			// No closing run: the backticks are text.
+			b.WriteString(line[p : p+n])
+			p += n
+			continue
 		}
 		b.WriteByte(line[p])
 		p++
 	}
 	out = b.String()
 	return out, i, !cut || strings.TrimSpace(out) != ""
+}
+
+// backtickRun is the length of the run of backticks at the start of s.
+func backtickRun(s string) int {
+	return len(s) - len(strings.TrimLeft(s, "`"))
+}
+
+// codeSpanEnd finds the end of a code span whose n backticks open before
+// line[from:]: the offset just after the first run of exactly n backticks, or
+// -1 when there is none (as in CommonMark, a longer or shorter run is code).
+func codeSpanEnd(line string, from, n int) int {
+	for p := from; p < len(line); {
+		if line[p] != '`' {
+			p++
+			continue
+		}
+		m := backtickRun(line[p:])
+		if m == n {
+			return p + m
+		}
+		p += m
+	}
+	return -1
 }
 
 // commentEnd finds the "-->" that closes a comment whose text starts at lines[i][from:]:
@@ -593,6 +624,9 @@ func renderMarkdown(text string, w int, numbers numberStyle) []string {
 
 // quote is a quoted line: gray italics after a bar, under a margin of spaces.
 func quote(margin, text string, w int) []string {
+	// The bar and one column of text must fit: a margin wider than that gives
+	// way, so blockWith does not cut the bar off the lines after the first.
+	margin = margin[:min(len(margin), max(w-3, 0))]
 	bar := margin + paint(toneMuted, "▏") + " "
 	runs := parseInline(text)
 	for i := range runs {
