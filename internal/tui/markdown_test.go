@@ -457,24 +457,25 @@ func TestParseInlineLinearOnUnclosed(t *testing.T) {
 }
 
 // A line full of markers that never close is read in linear time. This takes
-// no clock, which a busy runner would skew: it sets one line of about half a
-// megabyte for each kind of marker and renders it once. A linear reader
-// finishes in a fraction of a second; a quadratic one needs tens of seconds or
-// more, so it runs out of a deadline set far above any noise (50 times the
-// linear time), which is not a measurement. The output is checked too:
+// no clock, which a busy runner would skew: it sets one line of about a quarter
+// megabyte for each kind of marker and renders it once. A linear reader takes
+// about 0.05s per kind (0.4s with -race); a quadratic one needs far longer, so
+// it runs out of a deadline set far above any noise (10s: about 200 times the
+// linear time, 25 times with -race), which is not a measurement. The output is
+// checked too:
 // markers that cannot open a span stay as written and no line is wider than the screen.
 func TestMarkdownLinearOnUnclosed(t *testing.T) {
-	const w = 80
+	const w, reps = 80, 50000
 	units := []string{"** a ", "~~ a ", "`` a ", "` a ``", "**a ", "~~a ", "`a ", "`a <!-- ", "<!-- `a "}
 	for _, unit := range units {
-		line := strings.Repeat(unit, 100000)
+		line := strings.Repeat(unit, reps)
 		done := make(chan []string, 1)
 		go func() { done <- renderMarkdown(line, w, numbersInk) }()
 		var got []string
 		select {
 		case got = <-done:
-		case <-time.After(15 * time.Second):
-			t.Fatalf("%q: not rendered in 15s (about 0.3s when linear)", unit)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%q: not rendered in 10s (about 0.05s when linear, 0.4s with -race)", unit)
 		}
 		if len(got) == 0 {
 			t.Fatalf("%q: no output", unit)
@@ -487,8 +488,8 @@ func TestMarkdownLinearOnUnclosed(t *testing.T) {
 		// Only these never open a span (a space follows the marker), so
 		// their markers must all survive; the other units may pair up.
 		if unit == "** a " || unit == "~~ a " {
-			if n := strings.Count(bareText(got), unit[:2]); n != 100000 {
-				t.Errorf("%q: %d markers in the output, want 100000", unit, n)
+			if n := strings.Count(bareText(got), unit[:2]); n != reps {
+				t.Errorf("%q: %d markers in the output, want %d", unit, n, reps)
 			}
 		}
 	}
