@@ -67,6 +67,23 @@ func TestListIssues(t *testing.T) {
 			}}},
 		},
 		{
+			// The title of a pull request is read, and cleaned like any title:
+			// control characters and direction-changing ones are removed.
+			"pull request title is read and cleaned",
+			[]githubtest.Issue{{Number: 1, Title: "t", URL: "https://github.com/o/r/issues/1", SubIssues: []githubtest.SubIssue{
+				{Number: 2, Title: "a", State: githubtest.IssueOpen, ClosedBy: []githubtest.PR{
+					{URL: "https://github.com/o/r/pull/2", Title: "fix: a\nb‮c\vd", State: githubtest.PROpen},
+				}},
+				{Number: 3, Title: "b", State: githubtest.IssueOpen, ClosedBy: []githubtest.PR{
+					{URL: "https://github.com/o/r/pull/3", Title: "feat: plain", State: githubtest.PRMerged, Merged: true},
+				}},
+			}}},
+			[]state.Issue{{Number: 1, Title: "t", URL: "https://github.com/o/r/issues/1", SubIssues: []state.SubIssue{
+				{Number: 2, Title: "a", ClosedBy: &state.PR{URL: "https://github.com/o/r/pull/2", Title: "fix: a bcd", State: state.PROpen}},
+				{Number: 3, Title: "b", ClosedBy: &state.PR{URL: "https://github.com/o/r/pull/3", Title: "feat: plain", State: state.PRMerged}},
+			}}},
+		},
+		{
 			// go-gh already turns escapes and the like into inert text such as
 			// "^[" and "^G"; what it leaves (newline, tab, CR, VT) is removed
 			// here; newline and tab stay in the body and become a space in a title.
