@@ -331,11 +331,20 @@ func renderCells(cs []glyph) string {
 // block lays runs out after a lead (its width is leadW) and under a hanging
 // indent of indent columns for the lines after the first.
 func block(lead string, indent int, runs []run, w int) []string {
+	return blockWith(lead, strings.Repeat(" ", indent), indent, runs, w)
+}
+
+// blockWith is block with the prefix of the lines after the first given (it
+// must be indent columns wide).
+func blockWith(lead, cont string, indent int, runs []run, w int) []string {
 	indent = min(indent, max(w-1, 0))
+	if indent < len(cont) && ansi.StringWidth(cont) > indent {
+		cont = ansi.Truncate(cont, indent, "")
+	}
 	lines := layout(glyphs(runs), w-indent)
 	out := make([]string, len(lines))
 	for i, l := range lines {
-		prefix := strings.Repeat(" ", indent)
+		prefix := cont
 		if i == 0 && lead != "" {
 			prefix = lead
 		}
@@ -348,6 +357,8 @@ var (
 	headingRe = regexp.MustCompile(`^(#{1,3}) +(.*)$`)
 	orderedRe = regexp.MustCompile(`^( *)(\d{1,9})[.)] +(.*)$`)
 	bulletRe  = regexp.MustCompile(`^( *)[-*] +(.*)$`)
+	taskRe    = regexp.MustCompile(`^\[([ xX])\] +(.*)$`)
+	quoteRe   = regexp.MustCompile(`^ {0,3}>+ ?(.*)$`)
 )
 
 // planMarkdown is the Markdown of a plan: numbers on the yellow badge.
@@ -397,44 +408,92 @@ func renderMarkdown(text string, w int, numbers numberStyle) []string {
 	text = stripComments(text)
 	text = strings.TrimSpace(text)
 	var out []string
-	hang := 0 // the indent of the continuation of the last list item
+	hang := 0         // the indent of the continuation of the last list item
+	var indents []int // the raw indents of the open list levels
+	blank := func() {
+		if len(out) > 0 && out[len(out)-1] != "" {
+			out = append(out, "")
+		}
+	}
+	depthOf := func(n int) int {
+		for len(indents) > 0 && indents[len(indents)-1] > n {
+			indents = indents[:len(indents)-1]
+		}
+		if len(indents) == 0 || indents[len(indents)-1] < n {
+			indents = append(indents, n)
+		}
+		return len(indents) - 1
+	}
+	reset := func() { hang, indents = 0, nil }
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimRight(strings.ReplaceAll(line, "\t", "  "), " ")
 		switch {
 		case line == "":
-			out = append(out, "")
+			blank()
 		case headingRe.MatchString(line):
-			hang = 0
+			reset()
 			m := headingRe.FindStringSubmatch(line)
+			blank()
 			out = append(out, heading(len(m[1]), m[2], w)...)
+		case isRule(line):
+			reset()
+			out = append(out, paint(toneMuted, strings.Repeat("─", w)))
+		case quoteRe.MatchString(line):
+			reset()
+			m := quoteRe.FindStringSubmatch(line)
+			bar := paint(toneMuted, "▏") + " "
+			runs := parseInline(m[1])
+			for i := range runs {
+				if runs[i].kind == kindPlain {
+					runs[i].kind = kindEm
+				}
+			}
+			out = append(out, blockWith(bar, bar, 2, runs, w)...)
 		case orderedRe.MatchString(line):
 			m := orderedRe.FindStringSubmatch(line)
-			n := len(m[1])
+			ind := 2 * depthOf(len(m[1]))
 			var lead string
 			if numbers == numbersBadge {
-				lead = strings.Repeat(" ", n) + style(toneNeedsInput).Bold(true).Render(" "+m[2]+" ") + " "
-				hang = n + len(m[2]) + 3
+				lead = strings.Repeat(" ", ind) + style(toneNeedsInput).Bold(true).Render(" "+m[2]+" ") + " "
+				hang = ind + len(m[2]) + 3
 			} else {
-				lead = strings.Repeat(" ", n) + paint(toneMuted, m[2]+".") + " "
-				hang = n + len(m[2]) + 2
+				lead = strings.Repeat(" ", ind) + paint(toneMuted, m[2]+".") + " "
+				hang = ind + len(m[2]) + 2
 			}
 			out = append(out, block(lead, hang, parseInline(m[3]), w)...)
 		case bulletRe.MatchString(line):
 			m := bulletRe.FindStringSubmatch(line)
-			n := len(m[1])
-			hang = n + 2
-			out = append(out, block(strings.Repeat(" ", n)+"• ", hang, parseInline(m[2]), w)...)
+			ind := 2 * depthOf(len(m[1]))
+			hang = ind + 2
+			mark, body := "•", m[2]
+			if t := taskRe.FindStringSubmatch(body); t != nil {
+				mark, body = "☐", t[2]
+				if t[1] != " " {
+					mark = paint(toneGood, "☑")
+				}
+			}
+			out = append(out, block(strings.Repeat(" ", ind)+mark+" ", hang, parseInline(body), w)...)
 		case hang > 0 && strings.HasPrefix(line, " "):
 			out = append(out, block(strings.Repeat(" ", hang), hang, parseInline(strings.TrimLeft(line, " ")), w)...)
 		default:
-			hang = 0
+			reset()
 			out = append(out, block("", 0, parseInline(line), w)...)
 		}
 	}
 	return out
 }
 
-// heading is a heading of the given level (1 to 3). A level 2 heading is
+// isRule reports whether a line is a horizontal rule: three or more of one of
+// - * _, with spaces allowed between them.
+func isRule(line string) bool {
+	t := strings.ReplaceAll(strings.TrimSpace(line), " ", "")
+	if len(t) < 3 || (t[0] != '-' && t[0] != '*' && t[0] != '_') {
+		return false
+	}
+	return strings.Trim(t, t[:1]) == ""
+}
+
+// heading is a heading of the given level (1 to 3). A level 1 or 2 heading is
 // followed by a faint rule up to the width.
 func heading(level int, text string, w int) []string {
 	runs := parseInline(text)
@@ -448,7 +507,7 @@ func heading(level int, text string, w int) []string {
 	for i, l := range lines {
 		out[i] = renderCells(l)
 	}
-	if level != 2 {
+	if level > 2 {
 		return out
 	}
 	last := len(lines) - 1
