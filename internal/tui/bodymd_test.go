@@ -35,14 +35,34 @@ func noMarkup(t *testing.T, where, text string) {
 	}
 }
 
-// gray is true when the numbers are the gray "1." and there is no yellow badge.
-func gray(t *testing.T, where, text string) {
+// pink fails unless the numbers are the pink "1." (and not the yellow badge),
+// and every element of the Markdown ink is there.
+func pink(t *testing.T, where, text string) {
 	t.Helper()
 	if !strings.Contains(strip(text), "1. first step") || !strings.Contains(strip(text), "2. second step") {
 		t.Errorf("%s: numbers are not 1. 2.:\n%s", where, strip(text))
 	}
-	if strings.Contains(text, "48;5;") && strings.Contains(text, " 1 ") {
+	if strings.Contains(text, "48;5;220") {
 		t.Errorf("%s: yellow badge", where)
+	}
+	plain := strip(text)
+	for _, want := range []string{"━━━━", "✔ done", "☐ todo", "1 of 2 done", "┃ quoted words", " go ", " 1  fmt.Println"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("%s lacks %q:\n%s", where, want, plain)
+		}
+	}
+	for name, sgr := range map[string]string{
+		"pink number": "1;38;5;212",
+		"h1 band":     "48;5;212",
+		"inline code": "48;2;59;34;41",
+		"done tick":   "38;5;42",
+		"table band":  "48;2;74;42;64",
+		"code tag":    "48;5;132",
+		"code box":    "48;2;42;47;58",
+	} {
+		if !strings.Contains(text, sgr) {
+			t.Errorf("%s lacks the %s (%s)", where, name, sgr)
+		}
 	}
 	if strings.Contains(strip(text), " 1  first") {
 		t.Errorf("%s: badge number", where)
@@ -56,21 +76,21 @@ func TestBodyTabIsMarkdown(t *testing.T) {
 	m.tab = TabBody
 	text := strings.Join(m.rightLines(60, 40, true), "\n")
 	noMarkup(t, "body tab", text)
-	gray(t, "body tab", text)
+	pink(t, "body tab", text)
 }
 
 func TestStartScreenIsMarkdown(t *testing.T) {
 	m := startModel(t, mdIssue, 60, 60)
 	text := m.render()
 	noMarkup(t, "start screen", text)
-	gray(t, "start screen", text)
+	pink(t, "start screen", text)
 }
 
 func TestAnswerScreenIsMarkdown(t *testing.T) {
 	m := answerModel(t, &fakeActions{}, mdIssue, 60, 60)
 	text := m.render()
 	noMarkup(t, "answer screen", text)
-	gray(t, "answer screen", text)
+	pink(t, "answer screen", text)
 }
 
 func TestMarkdownBodyFitsNarrowScreenAndScrollsToTheEnd(t *testing.T) {
