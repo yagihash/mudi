@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -113,5 +114,66 @@ func TestCodeColorControlCharacters(t *testing.T) {
 		if strings.Contains(l, "\x1b[31m") || strings.Contains(l, "\x07") {
 			t.Errorf("control character reached the screen: %q", l)
 		}
+	}
+}
+
+func TestHighlightSizeLimit(t *testing.T) {
+	line := "x := 1"
+	over := make([]string, maxHighlightLines+1)
+	for i := range over {
+		over[i] = line
+	}
+	if highlight("go", over) != nil {
+		t.Errorf("a block of %d lines was colored", len(over))
+	}
+	if highlight("go", over[:maxHighlightLines]) == nil {
+		t.Errorf("a block of %d lines was not colored", maxHighlightLines)
+	}
+	big := []string{strings.Repeat("a", maxHighlightBytes+1)}
+	if highlight("go", big) != nil {
+		t.Error("a block over the byte limit was colored")
+	}
+	// Over the limit the block is shown as a block without a language is.
+	in := "```go\n" + big[0] + "\n```"
+	colored := renderMarkdown(in, 30, numbersInk)
+	if got := plainLines(colored); len(got) < 2 || !strings.Contains(got[1], "aaaa") {
+		t.Errorf("block over the limit not drawn: %q", got)
+	}
+}
+
+// Crafted blocks as large as the limit allows must be drawn quickly. The
+// bound is far above what they take, so a slow machine does not trip it.
+func TestHighlightCraftedBlocksAreFast(t *testing.T) {
+	cases := map[string]string{
+		"js":       strings.Repeat("/*a", maxHighlightBytes/3),
+		"markdown": strings.Repeat("**a ", maxHighlightBytes/4),
+	}
+	for lang, src := range cases {
+		start := time.Now()
+		renderMarkdown("```"+lang+"\n"+src+"\n```", 40, numbersInk)
+		if d := time.Since(start); d > time.Second {
+			t.Errorf("%s: %v", lang, d)
+		}
+	}
+}
+
+func TestRenderMarkdownIsReused(t *testing.T) {
+	in := "```go\nx := 1\n```\n\nbody"
+	before := layoutRuns.Load()
+	a := renderMarkdown(in, 33, numbersInk)
+	b := renderMarkdown(in, 33, numbersInk)
+	if n := layoutRuns.Load() - before; n != 1 {
+		t.Errorf("laid out %d times for the same text and width", n)
+	}
+	if strings.Join(a, "\n") != strings.Join(b, "\n") {
+		t.Error("the second drawing differs")
+	}
+	b[0] = "changed"
+	if c := renderMarkdown(in, 33, numbersInk); c[0] == "changed" {
+		t.Error("the kept lines were changed by a caller")
+	}
+	renderMarkdown(in, 34, numbersInk)
+	if n := layoutRuns.Load() - before; n != 2 {
+		t.Errorf("a new width should lay out again, runs: %d", n)
 	}
 }

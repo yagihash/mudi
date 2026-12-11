@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode"
 
 	"charm.land/lipgloss/v2"
@@ -661,7 +663,43 @@ func segments(text string) []segment {
 // images. HTML comments are dropped. numbers is how the number of an ordered
 // list item is shown. Every other line is a paragraph.
 func renderMarkdown(text string, w int, numbers numberStyle) []string {
-	w = max(w, 1)
+	k := mdKey{text, max(w, 1), numbers}
+	mdCache.Lock()
+	out, ok := mdCache.m[k]
+	mdCache.Unlock()
+	if !ok {
+		out = layoutMarkdown(text, k.w, numbers)
+		mdCache.Lock()
+		if len(mdCache.m) >= mdCacheSize {
+			clear(mdCache.m)
+		}
+		mdCache.m[k] = out
+		mdCache.Unlock()
+	}
+	return slices.Clone(out)
+}
+
+// The body is drawn again on every View; the same text at the same width and
+// numbering gives the same lines, so they are kept instead of being laid out
+// (and split into tokens) each time.
+type mdKey struct {
+	text    string
+	w       int
+	numbers numberStyle
+}
+
+const mdCacheSize = 16
+
+var mdCache = struct {
+	sync.Mutex
+	m map[mdKey][]string
+}{m: map[mdKey][]string{}}
+
+// layoutRuns counts the layouts made, for the tests.
+var layoutRuns atomic.Int64
+
+func layoutMarkdown(text string, w int, numbers numberStyle) []string {
+	layoutRuns.Add(1)
 	text = textsafe.Multiline(text)
 	m0 := margin(w)
 	var out []string
