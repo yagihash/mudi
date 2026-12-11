@@ -266,7 +266,7 @@ func planScreen(t *testing.T, claudeOut string, steps func(p *pump, d screenDeps
 		p := &pump{t: t, m: m, pending: []tea.Cmd{m.Init()}}
 		t.Logf("list:\n%s", p.until("In progress 1", "needs input", "enter review plan"))
 		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
-		t.Logf("plan screen:\n%s", p.until("Plan", "change repo b", "a approve  x reject  enter request changes  esc back"))
+		t.Logf("plan screen:\n%s", p.until("Plan", "change repo b", "a approve  x reject  enter request changes  pgup/pgdn scroll  esc back"))
 		steps(p, d)
 		return nil
 	}

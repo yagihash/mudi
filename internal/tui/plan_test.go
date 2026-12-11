@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/yagihash/mudi/internal/state"
 )
@@ -35,7 +36,7 @@ func planModel(t *testing.T, text string, f *fakeActions) Model {
 
 func TestEnterOnAPlanOpensTheFullScreenPlan(t *testing.T) {
 	f := &fakeActions{}
-	m := planModel(t, "# Plan\n\nstep one\nstep two", f)
+	m := sized(planModel(t, "# Plan\n\nstep one\nstep two", f), 80, 12)
 	got := strip(m.render())
 	lines := strings.Split(got, "\n")
 	if len(lines) != 12 {
@@ -44,15 +45,15 @@ func TestEnterOnAPlanOpensTheFullScreenPlan(t *testing.T) {
 	if !strings.HasPrefix(lines[0], "#47 Fix the thing") || !strings.HasSuffix(lines[0], "Plan") {
 		t.Errorf("top line = %q", lines[0])
 	}
-	for _, want := range []string{"# Plan", "step one", "step two"} {
+	for _, want := range []string{"Claude wants your OK on this plan before it goes on.", "1–4 of 4", "Plan", "step one", "step two"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("screen lacks %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "fresh") {
-		t.Errorf("the list shows through:\n%s", got)
+	if strings.Contains(got, "fresh") || strings.Contains(got, "# Plan") {
+		t.Errorf("the list shows through or the heading mark is left:\n%s", got)
 	}
-	if last := lines[len(lines)-1]; last != "a approve  x reject  enter request changes  esc back" {
+	if last := lines[len(lines)-1]; last != "a approve  x reject  enter request changes  pgup/pgdn scroll  esc back" {
 		t.Errorf("key line = %q", last)
 	}
 	if len(f.calls) != 0 {
@@ -341,6 +342,81 @@ func TestPasteGoesToTheOpenScreenOnly(t *testing.T) {
 	for i := 0; i+1 < len(rows); i++ {
 		if strings.HasSuffix(strings.TrimRight(rows[i], " "), "a") && strings.Trim(rows[i+1], " │") == "b" {
 			t.Errorf("the pasted two lines show on the list:\n%s", list)
+		}
+	}
+}
+
+func TestPlanKeyLineHasApproveInGreenAndKeysInBold(t *testing.T) {
+	m := sized(planModel(t, "the plan", &fakeActions{}), 80, 12)
+	out := m.render()
+	green := lipgloss.NewStyle().Foreground(colorGreen).Render("approve")
+	if !strings.Contains(out, green) {
+		t.Errorf("approve is not green: %q", out)
+	}
+	if !strings.Contains(out, key("pgup/pgdn")+" scroll") {
+		t.Errorf("pgup/pgdn is not a bold key: %q", out)
+	}
+	if strings.Contains(out, lipgloss.NewStyle().Foreground(colorGreen).Render("reject")) {
+		t.Errorf("reject is green: %q", out)
+	}
+}
+
+func TestPlanRangeFollowsTheScrollAndReachesTheEnd(t *testing.T) {
+	var b strings.Builder
+	for i := 1; i <= 30; i++ {
+		fmt.Fprintf(&b, "- item %02d\n", i)
+	}
+	m := sized(planModel(t, b.String(), &fakeActions{}), 60, 12)
+	rangeOf := func(m Model) string {
+		lines := strings.Split(strip(m.render()), "\n")
+		for _, l := range lines {
+			if strings.HasSuffix(l, " of 30") {
+				return strings.TrimSpace(l)
+			}
+		}
+		t.Fatalf("no range line:\n%s", strings.Join(lines, "\n"))
+		return ""
+	}
+	if got := rangeOf(m); got != "1–6 of 30" {
+		t.Errorf("first range = %q", got)
+	}
+	m, _ = special(m, tea.KeyPgDown)
+	if got := rangeOf(m); got != "6–11 of 30" {
+		t.Errorf("after pgdn = %q", got)
+	}
+	for range 10 {
+		m, _ = special(m, tea.KeyPgDown)
+	}
+	if got := rangeOf(m); got != "25–30 of 30" {
+		t.Errorf("end = %q", got)
+	}
+	if !strings.Contains(strip(m.render()), "item 30") {
+		t.Errorf("the last item is out of reach:\n%s", strip(m.render()))
+	}
+	m, _ = press(m, "k")
+	if got := rangeOf(m); got != "24–29 of 30" {
+		t.Errorf("after k = %q", got)
+	}
+}
+
+func TestPlanLayoutFitsASixtyColumnTerminal(t *testing.T) {
+	text := "# Plan\n\n1. **Split** the `parser` into two parts so each can be tested alone, and keep the old entry point working.\n2. Add tests.\n\n- a bullet that is long enough to wrap around the edge of the terminal at least once\n"
+	m := sized(planModel(t, text, &fakeActions{}), 60, 20)
+	got := strip(m.render())
+	for _, l := range strings.Split(got, "\n") {
+		if lipgloss.Width(l) > 60 {
+			t.Errorf("line wider than 60: %q", l)
+		}
+	}
+	if strings.Contains(got, "**") || strings.Contains(got, "`") || strings.Contains(got, "# Plan") {
+		t.Errorf("Markdown marks on screen:\n%s", got)
+	}
+	lines := strings.Split(got, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(l, "1. Split") {
+			if !strings.HasPrefix(lines[i+1], "   ") || strings.HasPrefix(lines[i+1], "    ") {
+				t.Errorf("the item does not hang under its text: %q", lines[i+1])
+			}
 		}
 	}
 }
