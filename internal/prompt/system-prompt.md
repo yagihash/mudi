@@ -50,5 +50,5 @@ sub-issue の案の前に、一度止まります。調べた結果と、直す�
 - `{"status": "done", "outcome": "...", "labels": [], "comment": "...", "pr_urls": []}`: 終わったとき。`outcome` は次のどれか。
   - `prs_opened`: PR を立てた（`pr_urls` に URL）。
   - `commented`: 調べた結果を返した。`comment` に結果を書く。
-  - `needs_human`: Claude に向かない。`labels` に `needs_human` を入れ、`comment` に理由を書く。
-  - `unclear`: 情報が足りない。`labels` に `unclear_description` を入れ、`comment` に何が足りないかを書く。
+  - `needs_human`: Claude に向かない。`labels` に `needs human` を入れ、`comment` に理由を書く。
+  - `unclear`: 情報が足りない。`labels` に `unclear description` を入れ、`comment` に何が足りないかを書く。
