@@ -39,14 +39,14 @@ func noMarkup(t *testing.T, where, text string) {
 // and every element of the Markdown ink is there.
 func pink(t *testing.T, where, text string) {
 	t.Helper()
-	if !strings.Contains(strip(text), "1 first step") || !strings.Contains(strip(text), "2 second step") {
+	if !strings.Contains(strip(text), "1  first step") || !strings.Contains(strip(text), "2  second step") {
 		t.Errorf("%s: numbers are not 1 2:\n%s", where, strip(text))
 	}
 	if strings.Contains(text, "48;5;220") {
 		t.Errorf("%s: yellow badge", where)
 	}
 	plain := strip(text)
-	for _, want := range []string{"▍ Heading", "✔ done", "☐ todo", "1 of 2 done", "┃ quoted words", " go ", " 1  fmt.Println"} {
+	for _, want := range []string{"  Heading", "✓  done", "○  todo", "1 of 2 done", "┃ quoted words", " go ", " 1  fmt.Println"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("%s lacks %q:\n%s", where, want, plain)
 		}
@@ -63,9 +63,6 @@ func pink(t *testing.T, where, text string) {
 		if !strings.Contains(text, sgr) {
 			t.Errorf("%s lacks the %s (%s)", where, name, sgr)
 		}
-	}
-	if strings.Contains(strip(text), "  1  first") {
-		t.Errorf("%s: badge number", where)
 	}
 }
 
