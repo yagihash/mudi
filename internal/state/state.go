@@ -189,7 +189,7 @@ func (i Issue) SubCounts() (closed, total int) {
 // request exists. A pull request that closes several sub-issues is counted
 // once, as in PRs. The total is the pull requests plus the open sub-issues
 // that have no pull request yet.
-func (i Issue) PRProgress() (merged, total int, any bool) {
+func (i Issue) PRProgress() (merged, total int, hasPR bool) {
 	prs := i.PRs()
 	for _, p := range prs {
 		if p.State == PRMerged {
