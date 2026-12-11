@@ -478,20 +478,21 @@ func TestPasteGoesToTheListInput(t *testing.T) {
 	m, _ = special(m, tea.KeyEnter)
 	next, _ := m.Update(tea.PasteMsg{Content: "one\ntwo"})
 	got := strip(next.(Model).render())
-	if !hasLineWith(got, ": one") || !hasLineWith(got, "two") {
-		t.Errorf("the pasted text is not on the input lines:\n%s", got)
+	if next, ok := secondLineAfter(got, ": one"); !ok || next != "two" {
+		t.Errorf("the second pasted line is not right below the input line (%q, %v):\n%s", next, ok, got)
 	}
 }
 
-// hasLineWith reports whether a line of the rendered screen, without its
-// trailing spaces, ends with s.
-func hasLineWith(rendered, s string) bool {
-	for _, line := range strings.Split(rendered, "\n") {
-		if strings.HasSuffix(strings.TrimRight(line, " "), s) {
-			return true
+// secondLineAfter returns the rendered line right below the first line that
+// ends with first, without its spaces and frame characters.
+func secondLineAfter(rendered, first string) (string, bool) {
+	lines := strings.Split(rendered, "\n")
+	for i, line := range lines {
+		if strings.HasSuffix(strings.TrimRight(line, " "), first) && i+1 < len(lines) {
+			return strings.Trim(lines[i+1], " │┃|"), true
 		}
 	}
-	return false
+	return "", false
 }
 
 func TestRetryStartsOverErrorIsShown(t *testing.T) {

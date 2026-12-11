@@ -324,10 +324,16 @@ func TestPasteGoesToTheOpenScreenOnly(t *testing.T) {
 	m, _ = press(m, "enter")
 	next, _ = m.Update(tea.PasteMsg{Content: "a\nb"})
 	got := strip(next.(Model).render())
-	if !hasLineWith(got, ": a") || !hasLineWith(got, "b") {
-		t.Errorf("the pasted text is not on the plan input lines:\n%s", got)
+	if line, ok := secondLineAfter(got, ": a"); !ok || line != "b" {
+		t.Errorf("the second pasted line is not right below the input line (%q, %v):\n%s", line, ok, got)
 	}
-	if strings.Count(got, "Request fix for") != 0 {
-		t.Errorf("the list's input shows:\n%s", got)
+	// back on the list, its input is closed and the pasted text is nowhere
+	m, _ = special(next.(Model), tea.KeyEscape)
+	m, _ = special(m, tea.KeyEscape)
+	if m.planScreen() != nil || m.listInput() != nil {
+		t.Fatalf("plan=%v listInput=%v", m.planScreen() != nil, m.listInput() != nil)
+	}
+	if _, ok := secondLineAfter(strip(m.render()), ": a"); ok {
+		t.Errorf("the pasted text shows on the list:\n%s", strip(m.render()))
 	}
 }
