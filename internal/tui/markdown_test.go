@@ -91,3 +91,66 @@ func TestRenderMarkdownInlineWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderMarkdownBlocks(t *testing.T) {
+	tests := []struct {
+		name, in string
+		w        int
+		want     []string
+	}{
+		{"heading blank before", "intro\n# Title\ntext", 10, []string{"intro", "", "Title ────", "text"}},
+		{"heading first", "### Sub\ntext", 10, []string{"Sub", "text"}},
+		{"blanks collapse", "a\n\n\n\nb", 10, []string{"a", "", "b"}},
+		{"nested", "- a\n  - b\n    - c\n- d", 20, []string{"• a", "  • b", "    • c", "• d"}},
+		{"nested numbers", "1. a\n   - b long long long\n2. c", 12, []string{"1. a", "  • b long", "    long", "    long", "2. c"}},
+		{"nested odd indent", "- a\n   - b", 20, []string{"• a", "  • b"}},
+		{"tasks", "- [ ] todo\n- [x] done\n- [X] Done", 20, []string{"☐ todo", "☑ done", "☑ Done"}},
+		{"task hang", "- [ ] aaa bbb ccc", 8, []string{"☐ aaa", "  bbb", "  ccc"}},
+		{"quote", "> quoted text here", 12, []string{"▏ quoted", "▏ text here"}},
+		{"quote bold", "> a **b**", 12, []string{"▏ a b"}},
+		{"rule dash", "a\n\n---\n\nb", 6, []string{"a", "", "──────", "", "b"}},
+		{"rule stars", "***", 4, []string{"────"}},
+		{"rule spaced", "- - -", 4, []string{"────"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := plainLines(renderMarkdown(tc.in, tc.w, numbersGray))
+			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRenderMarkdownBlocksColor(t *testing.T) {
+	tests := []struct {
+		in, sub string
+	}{
+		{"# T", "38;5;238"},
+		{"# T", "\x1b[1;"},
+		{"- [x] a", "38;5;42"},
+		{"> q", "38;5;244"},
+		{"---", "38;5;244"},
+	}
+	for _, tc := range tests {
+		if got := strings.Join(renderMarkdown(tc.in, 20, numbersGray), "\n"); !strings.Contains(got, tc.sub) {
+			t.Errorf("%q: %q lacks %q", tc.in, got, tc.sub)
+		}
+	}
+	if got := strings.Join(renderMarkdown("- [ ] a", 20, numbersGray), ""); strings.Contains(got, "38;5;42") {
+		t.Errorf("open task is green: %q", got)
+	}
+}
+
+func TestRenderMarkdownBlocksWidth(t *testing.T) {
+	in := "# 全角の見出しがとても長くなる\n- 親の項目 全角の文章が長く続いて折り返す\n  - 子の項目 全角の文章が長く続いて折り返す\n    - [x] 孫のタスク 全角の文章が長く続く\n> 引用の文章も全角で長く続いて折り返します\n---\n1. 番号 https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for _, nm := range []numberStyle{numbersGray, numbersBadge} {
+		for _, w := range []int{40, 20, 8, 3} {
+			for _, l := range renderMarkdown(in, w, nm) {
+				if got := ansi.StringWidth(l); got > w {
+					t.Errorf("w=%d: line %q is %d wide", w, strip(l), got)
+				}
+			}
+		}
+	}
+}

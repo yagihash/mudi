@@ -21,7 +21,7 @@ func TestPlanMarkdownPlain(t *testing.T) {
 		w        int
 		want     []string
 	}{
-		{"h1", "# Title", 20, []string{"Title"}},
+		{"h1 rule", "# Title", 20, []string{"Title " + strings.Repeat("─", 14)}},
 		{"h2 rule", "## Steps", 20, []string{"Steps " + strings.Repeat("─", 14)}},
 		{"h3", "### Sub", 20, []string{"Sub"}},
 		{"number badge", "1. first", 20, []string{" 1  first"}},
