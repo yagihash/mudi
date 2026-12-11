@@ -91,7 +91,7 @@ func TestSectionHeaderStaysWithTheCursorOnAnyFirstRow(t *testing.T) {
 
 func TestLongErrorOfAFailedSendIsReadableOnANarrowTerminal(t *testing.T) {
 	f := &fakeActions{err: fmt.Errorf("the quick brown fox jumps over the lazy dog and then keeps running to the very end")}
-	m := sized(moveTo(newActing(t, f), 3), 30, 20)
+	m := sized(moveTo(newActing(t, f), 4), 30, 20)
 	m, _ = special(m, tea.KeyEnter)
 	m = typeText(m, "a")
 	m, cmd := special(m, tea.KeyEnter)

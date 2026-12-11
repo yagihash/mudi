@@ -63,8 +63,8 @@ type actedMsg struct {
 // openedMsg is the result of Open.
 type openedMsg struct{ err error }
 
-// input is the text field of the message line, open while the user types an
-// answer or a fix request. It remembers the issue and the action it was opened
+// input is the text field of the message line, open while the user types a fix
+// request (and the text field of a full-screen screen). It remembers the issue and the action it was opened
 // for, so a read of the issues under it changes nothing.
 type input struct {
 	number int
@@ -76,10 +76,7 @@ type input struct {
 }
 
 func (in *input) prompt() string {
-	switch in.action {
-	case state.ActionAnswer:
-		return fmt.Sprintf("Answer #%d: ", in.number)
-	case state.ActionOpenPlan:
+	if in.action == state.ActionOpenPlan {
 		return fmt.Sprintf("Request changes to the plan for #%d: ", in.number)
 	}
 	return fmt.Sprintf("Request fix for #%d: ", in.number)
@@ -94,8 +91,10 @@ func (m Model) enter() (Model, tea.Cmd) {
 	is := m.issues[m.cursor]
 	acts, n := m.opts.Actions, is.Number
 	switch a := state.EnterAction(is); a {
-	case state.ActionAnswer, state.ActionRequestFix:
+	case state.ActionRequestFix:
 		m.screen = &input{number: n, action: a}
+	case state.ActionAnswer:
+		return m.openCompose(is, a), nil
 	case state.ActionOpenPlan:
 		m.screen = &planView{number: n}
 	case state.ActionStart:
@@ -284,7 +283,7 @@ func (m Model) updateInput(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// send sends the typed text with the action the input was opened for. An empty
+// send sends the typed fix request. An empty
 // text is not sent and the input stays open.
 func (m Model) send() (Model, tea.Cmd) {
 	in := m.listInput()
@@ -293,15 +292,11 @@ func (m Model) send() (Model, tea.Cmd) {
 		return m, nil
 	}
 	acts, n := m.opts.Actions, in.number
-	send, done, failed := acts.RequestFix, "Sent the fix request", "Could not send the fix request"
-	if in.action == state.ActionAnswer {
-		send, done, failed = acts.Answer, "Sent the answer", "Could not send the answer"
-	}
 	next, cmd := m.act("sending…", func() actedMsg {
-		if err := send(context.Background(), n, text); err != nil {
-			return actedMsg{err: err, reopen: in, failed: fmt.Sprintf("%s for #%d: ", failed, n)}
+		if err := acts.RequestFix(context.Background(), n, text); err != nil {
+			return actedMsg{err: err, reopen: in, failed: fmt.Sprintf("Could not send the fix request for #%d: ", n)}
 		}
-		return actedMsg{text: fmt.Sprintf("%s for #%d.", done, n)}
+		return actedMsg{text: fmt.Sprintf("Sent the fix request for #%d.", n)}
 	})
 	if cmd != nil {
 		next.screen = nil

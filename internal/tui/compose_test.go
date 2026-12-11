@@ -293,13 +293,11 @@ func TestFailedWithASessionIdStillContinuesAtOnce(t *testing.T) {
 	}
 }
 
-func TestAnswerAndRequestFixDoNotOpenTheStartScreen(t *testing.T) {
-	for _, n := range []int{3, 4} { // asks, in review
-		m := moveTo(newActing(t, &fakeActions{}), n)
-		m, _ = special(m, tea.KeyEnter)
-		if m.composeScreen() != nil || m.listInput() == nil {
-			t.Errorf("#%d: start = %v, input = %v", n, m.composeScreen(), m.listInput())
-		}
+func TestRequestFixKeepsTheInputOfTheList(t *testing.T) {
+	m := moveTo(newActing(t, &fakeActions{}), 4) // in review
+	m, _ = special(m, tea.KeyEnter)
+	if m.composeScreen() != nil || m.listInput() == nil {
+		t.Errorf("compose = %v, input = %v", m.composeScreen(), m.listInput())
 	}
 }
 

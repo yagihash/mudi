@@ -16,14 +16,15 @@ import (
 
 // composeView is a full-screen screen for typing a message to a session while
 // reading the text it is about: the start of a session (the issue's body under a
-// field for the user's policy) today. It remembers the issue, which operation
+// field for the user's policy) and the answer to a question of Claude's (the
+// question under a field for the answer). It remembers the issue, which operation
 // it is for (action) and where the text is scrolled to; the text itself is read
 // from the issue, so a read of the issues under it shows the current text. The
 // input is always open: the screen is for typing.
 type composeView struct {
 	number int
-	// action is state.ActionStart or state.ActionRetry (a failed session that
-	// starts over). It decides everything that differs between the screens
+	// action is state.ActionStart, state.ActionRetry (a failed session that
+	// starts over) or state.ActionAnswer. It decides everything that differs between the screens
 	// (see composeSpec). A read that says the issue's enter does something
 	// else closes the screen.
 	action state.Action
@@ -43,6 +44,15 @@ type composeSpec struct {
 }
 
 func specOf(a state.Action) composeSpec {
+	if a == state.ActionAnswer {
+		return composeSpec{
+			label:      "Answer",
+			labelColor: colorYellow,
+			guide:      "Type your answer.",
+			rule:       "Claude asks",
+			enter:      "send",
+		}
+	}
 	return composeSpec{
 		label:      "Start",
 		labelColor: colorBlue,
@@ -150,13 +160,26 @@ func (m Model) composeRoom() int {
 }
 
 // composeBody is the text under the rule wrapped to the width of the screen:
-// the body of the issue.
+// the body of the issue, or the question of Claude's.
 func (m Model) composeBody() []string {
 	is, ok := m.composeIssue()
 	if !ok {
 		return nil
 	}
+	if m.composeScreen().action == state.ActionAnswer {
+		q, _ := state.Question(is.Session)
+		return questionView(q, m.rowWidth())
+	}
 	return bodyView(is.Body, m.rowWidth(), 1<<20)
+}
+
+// questionView is the question of a session wrapped to w, like a body.
+func questionView(q string, w int) []string {
+	q = strings.TrimSpace(textsafe.Multiline(q))
+	if q == "" {
+		return []string{paint(toneMuted, "No question.")}
+	}
+	return wrap(q, w)
 }
 
 // composeMaxScroll is the largest scroll that still shows the end of the body.
@@ -275,13 +298,18 @@ func (m Model) updateCompose(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// submitCompose is what enter does on the start screen: it starts the session
-// (or runs the failed one again from the start) with the typed policy, an
-// empty one going by the issue alone, and goes back to the list. When it
-// fails, the start screen is opened again with the typed text and the error.
+// submitCompose is what enter does on the compose screen. For a start it starts
+// the session (or runs the failed one again from the start) with the typed
+// policy, an empty one going by the issue alone; for an answer it sends the
+// text, and an empty or blank one is not sent. Either way it goes back to the
+// list. When it fails, the screen is opened again with the typed text and the
+// error.
 func (m Model) submitCompose() (Model, tea.Cmd) {
 	v := m.composeScreen()
 	acts, n, policy := m.opts.Actions, v.number, string(v.input.text)
+	if v.action == state.ActionAnswer {
+		return m.submitAnswer(v, strings.TrimSpace(policy))
+	}
 	working := "starting…"
 	if v.action == state.ActionRetry {
 		working = "retrying…"
@@ -300,6 +328,27 @@ func (m Model) submitCompose() (Model, tea.Cmd) {
 			return actedMsg{text: fmt.Sprintf("Queued a session for #%d.", n)}
 		}
 		return actedMsg{text: fmt.Sprintf("Started a session for #%d.", n)}
+	})
+	if cmd != nil {
+		next.screen = nil
+	}
+	return next, cmd
+}
+
+// submitAnswer sends text, the answer typed on v, to the session that needs
+// input and goes back to the list. An empty text is not sent and the screen
+// stays open. When the send fails, the screen is opened again with the text
+// and the error.
+func (m Model) submitAnswer(v *composeView, text string) (Model, tea.Cmd) {
+	if text == "" {
+		return m, nil
+	}
+	acts, n := m.opts.Actions, v.number
+	next, cmd := m.act("sending…", func() actedMsg {
+		if err := acts.Answer(context.Background(), n, text); err != nil {
+			return actedMsg{err: err, reopenCompose: v, failed: fmt.Sprintf("Could not send the answer for #%d: ", n)}
+		}
+		return actedMsg{text: fmt.Sprintf("Sent the answer for #%d.", n)}
 	})
 	if cmd != nil {
 		next.screen = nil

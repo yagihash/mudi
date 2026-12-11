@@ -157,7 +157,8 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 	}
 	bin := t.TempDir()
 	calls := filepath.Join(bin, "calls")
-	script := "#!/bin/sh\n{ printf 'call'; printf ' %s' \"$@\" | tr '\\n' ' '; echo; } >> '" + calls + "'\ncat '" + filepath.Join(bin, "out") + "'\n"
+	// a line break inside an argument is written as \n, so a test can tell it from a space
+	script := "#!/bin/sh\n{ printf 'call'; printf ' %s' \"$@\" | awk '{ printf \"%s%s\", sep, $0; sep = \"\\\\n\" } END { print \"\" }'; } >> '" + calls + "'\ncat '" + filepath.Join(bin, "out") + "'\n"
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +197,9 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 		for _, r := range "B" {
 			p.send(tea.KeyPressMsg{Code: r, Text: string(r)})
 		}
-		t.Logf("typing:\n%s", p.until("Answer #1: B"))
+		p.send(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
+		p.send(tea.KeyPressMsg{Code: 'C', Text: "C"})
+		t.Logf("typing:\n%s", p.until("Claude asks", "▎B", "▎C"))
 		out(`{"type":"result","subtype":"success","is_error":false,"session_id":"s1","structured_output":{"status":"done","outcome":"commented"}}`)
 		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
 		t.Logf("done:\n%s", p.until("Sent the answer for #1.", "Done 1"))
@@ -208,7 +211,7 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 	}
 	b, _ := os.ReadFile(calls)
 	got := string(b)
-	for _, want := range []string{"--model m-x", "--append-system-prompt USERS-PROMPT", "Handle issue https://github.com/o/r/issues/1.", "keep it small no new deps", "--resume s1 -- B"} {
+	for _, want := range []string{"--model m-x", "--append-system-prompt USERS-PROMPT", "Handle issue https://github.com/o/r/issues/1.", `keep it small\nno new deps`, `--resume s1 -- B\nC`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("claude calls lack %q:\n%s", want, got)
 		}
