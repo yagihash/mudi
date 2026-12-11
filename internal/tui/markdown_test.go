@@ -294,19 +294,15 @@ func TestRenderMarkdownManyUnclosedComments(t *testing.T) {
 func TestRenderMarkdownQuoteInListNarrow(t *testing.T) {
 	in := "- a\n  > quoted words that wrap over lines"
 	for w := 3; w <= 9; w++ {
-		var quoted int
 		lines := renderMarkdown(in, w, numbersGray)
-		for _, l := range lines {
+		for i, l := range lines {
 			if got := ansi.StringWidth(l); got > w {
 				t.Errorf("w=%d: line %q is %d wide", w, strip(l), got)
 			}
-			if strings.Contains(strip(l), "▏") {
-				quoted++
+			// The item line has no bar; every line of the quote has one.
+			if has := strings.Contains(strip(l), "▏"); has != (i > 0) {
+				t.Errorf("w=%d: line %d %q: bar = %v", w, i, strip(l), has)
 			}
-		}
-		// Every line of the quote, the first and the ones after it, has the bar.
-		if quoted != len(lines)-1 {
-			t.Errorf("w=%d: %d of %d quote lines have a bar", w, quoted, len(lines)-1)
 		}
 	}
 }
@@ -331,5 +327,30 @@ func BenchmarkRenderMarkdownUnclosedComments(b *testing.B) {
 	text := unclosedComments(5000)
 	for i := 0; i < b.N; i++ {
 		renderMarkdown(text, 40, numbersGray)
+	}
+}
+
+func TestRenderMarkdownCodeSpanSpaces(t *testing.T) {
+	cases := map[string]string{
+		"a`` x ``z":     "axz",
+		"a`` x``z":      "a xz",
+		"a``x ``z":      "ax z",
+		"a` `z":         "a z",
+		"a`  `z":        "a  z",
+		"a`  b  `z":     "a b z",
+		"a `` `b` `` z": "a `b` z",
+	}
+	for in, want := range cases {
+		got := strings.Join(plainLines(renderMarkdown(in, 40, numbersGray)), "\n")
+		if got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestRenderMarkdownUnclosedBoldLongLine(t *testing.T) {
+	in := strings.Repeat("**a ", 5000) + "~~b"
+	if got := renderMarkdown(in, 40, numbersGray); len(got) == 0 {
+		t.Fatal("no lines")
 	}
 }
