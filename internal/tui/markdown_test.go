@@ -456,40 +456,39 @@ func TestParseInlineLinearOnUnclosed(t *testing.T) {
 	}
 }
 
-// A line that is n times longer must take about n times as long, whatever
-// markers it is full of and whether or not they allocate. A quadratic reader
-// would take 256 times as long for 16 times the units, a linear one 16
-// times; the bound of 64 leaves room for noise (GC, a busy runner), and the
-// least of several runs is compared.
+// A line full of markers that never close is read in linear time. This takes
+// no clock, which a busy runner would skew: it sets one line of about half a
+// megabyte for each kind of marker and renders it once. A linear reader
+// finishes in a fraction of a second; a quadratic one needs tens of seconds or
+// more, so it runs out of a deadline set far above any noise (50 times the
+// linear time), which is not a measurement. The output is checked too:
+// markers that cannot open a span stay as written and no line is wider than the screen.
 func TestMarkdownLinearOnUnclosed(t *testing.T) {
+	const w = 80
 	units := []string{"** a ", "~~ a ", "`` a ", "` a ``", "**a ", "~~a ", "`a ", "`a <!-- ", "<!-- `a "}
-	least := func(f func()) time.Duration {
-		best := time.Duration(1<<63 - 1)
-		for k := 0; k < 5; k++ {
-			start := time.Now()
-			f()
-			if d := time.Since(start); d < best {
-				best = d
+	for _, unit := range units {
+		line := strings.Repeat(unit, 100000)
+		done := make(chan []string, 1)
+		go func() { done <- renderMarkdown(line, w, numbersInk) }()
+		var got []string
+		select {
+		case got = <-done:
+		case <-time.After(15 * time.Second):
+			t.Fatalf("%q: not rendered in 15s (about 0.3s when linear)", unit)
+		}
+		if len(got) == 0 {
+			t.Fatalf("%q: no output", unit)
+		}
+		for _, l := range got {
+			if ansi.StringWidth(l) > w {
+				t.Fatalf("%q: line of width %d on a screen of %d", unit, ansi.StringWidth(l), w)
 			}
 		}
-		return best
-	}
-	for _, unit := range units {
-		inline := func(n int) time.Duration {
-			line := strings.Repeat(unit, n)
-			return least(func() { parseInline(line) })
-		}
-		prose := func(n int) time.Duration {
-			lines := []string{strings.Repeat(unit, n)}
-			return least(func() {
-				noEnd := false
-				proseLine(lines, 0, &noEnd)
-			})
-		}
-		for name, f := range map[string]func(int) time.Duration{"parseInline": inline, "proseLine": prose} {
-			one, big := f(2000), f(32000)
-			if big > 64*one {
-				t.Errorf("%s %q: %v for 2000 units, %v for 32000", name, unit, one, big)
+		// Only these never open a span (a space follows the marker), so
+		// their markers must all survive; the other units may pair up.
+		if unit == "** a " || unit == "~~ a " {
+			if n := strings.Count(bareText(got), unit[:2]); n != 100000 {
+				t.Errorf("%q: %d markers in the output, want 100000", unit, n)
 			}
 		}
 	}
