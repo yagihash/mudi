@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"unicode"
 
 	"charm.land/lipgloss/v2"
@@ -695,11 +694,7 @@ var mdCache = struct {
 	m map[mdKey][]string
 }{m: map[mdKey][]string{}}
 
-// layoutRuns counts the layouts made, for the tests.
-var layoutRuns atomic.Int64
-
 func layoutMarkdown(text string, w int, numbers numberStyle) []string {
-	layoutRuns.Add(1)
 	text = textsafe.Multiline(text)
 	m0 := margin(w)
 	var out []string

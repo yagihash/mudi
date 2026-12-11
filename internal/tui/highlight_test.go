@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -158,22 +159,54 @@ func TestHighlightCraftedBlocksAreFast(t *testing.T) {
 }
 
 func TestRenderMarkdownIsReused(t *testing.T) {
-	in := "```go\nx := 1\n```\n\nbody"
-	before := layoutRuns.Load()
-	a := renderMarkdown(in, 33, numbersInk)
-	b := renderMarkdown(in, 33, numbersInk)
-	if n := layoutRuns.Load() - before; n != 1 {
-		t.Errorf("laid out %d times for the same text and width", n)
+	// Several code blocks just under the highlight limit: laying them out is
+	// slow, drawing the kept lines is not.
+	// The time makes the text new on every run (-count), so the first
+	// drawing is never already kept.
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "run %d\n\n", time.Now().UnixNano())
+	for i := 0; i < 8; i++ {
+		sb.WriteString("```go\n")
+		n := 0
+		for n < maxHighlightBytes-100 {
+			l := "x := foo(1, \"a\") // c\n"
+			sb.WriteString(l)
+			n += len(l)
+		}
+		sb.WriteString("```\n\nbody\n\n")
 	}
+	in := sb.String()
+	const w = 60
+
+	t0 := time.Now()
+	a := renderMarkdown(in, w, numbersInk)
+	first := time.Since(t0)
+
+	const again = 20
+	t0 = time.Now()
+	for i := 0; i < again; i++ {
+		renderMarkdown(in, w, numbersInk)
+	}
+	rest := time.Since(t0)
+	t.Logf("first %v, %d reused %v", first, again, rest)
+	// Measured: the first drawing takes ~200 ms (~1.7 s with -race), the 20
+	// reused ones well under 3 ms. Drawing every time would take about
+	// again*first, so the 5*first bound leaves a wide margin.
+	// the bound is 5*first, which leaves room for slow machines and -race.
+	if rest > 5*first {
+		t.Errorf("%d reused drawings took %v, the first took %v", again, rest, first)
+	}
+
+	b := renderMarkdown(in, w, numbersInk)
 	if strings.Join(a, "\n") != strings.Join(b, "\n") {
 		t.Error("the second drawing differs")
 	}
+	orig := b[0]
 	b[0] = "changed"
-	if c := renderMarkdown(in, 33, numbersInk); c[0] == "changed" {
+	if c := renderMarkdown(in, w, numbersInk); c[0] != orig {
 		t.Error("the kept lines were changed by a caller")
 	}
-	renderMarkdown(in, 34, numbersInk)
-	if n := layoutRuns.Load() - before; n != 2 {
-		t.Errorf("a new width should lay out again, runs: %d", n)
+	if d := renderMarkdown(in, w+1, numbersInk); strings.Join(d, "\n") == strings.Join(a, "\n") {
+		t.Error("a new width should draw again")
 	}
 }
