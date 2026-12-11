@@ -142,18 +142,41 @@ func TestHighlightSizeLimit(t *testing.T) {
 	}
 }
 
-// Crafted blocks as large as the limit allows must be drawn quickly. The
-// bound is far above what they take, so a slow machine does not trip it.
+// Crafted blocks, whether they just fit the highlight limit or are far over
+// it, must not take much longer to draw than ordinary code at the limit.
+// The comparison is relative, so a slow machine or -race does not trip it.
 func TestHighlightCraftedBlocksAreFast(t *testing.T) {
-	cases := map[string]string{
-		"js":       strings.Repeat("/*a", maxHighlightBytes/3),
-		"markdown": strings.Repeat("**a ", maxHighlightBytes/4),
+	// Measured crafted/ordinary ratio at the limit: up to ~14x, ~21x with -race.
+	// Over the limit the crafted block is not colored, so it takes far less;
+	// without the limit it would take 8*8 times the at-limit time or more.
+	const factor = 50
+	// ordinary code of n bytes, new text on every run so nothing is kept.
+	ordinary := func(lang string, n int) string {
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "// %d\n", time.Now().UnixNano())
+		for sb.Len() < n {
+			sb.WriteString("x := foo(1, \"a\") // c\n")
+		}
+		return "```" + lang + "\n" + sb.String() + "```"
 	}
-	for lang, src := range cases {
-		start := time.Now()
-		renderMarkdown("```"+lang+"\n"+src+"\n```", 40, numbersInk)
-		if d := time.Since(start); d > time.Second {
-			t.Errorf("%s: %v", lang, d)
+	crafted := map[string]func(n int) string{
+		"js":       func(n int) string { return strings.Repeat("/*a", n/3) },
+		"markdown": func(n int) string { return strings.Repeat("**a ", n/4) },
+	}
+	draw := func(in string) time.Duration {
+		t0 := time.Now()
+		renderMarkdown(in, 40, numbersInk)
+		return time.Since(t0)
+	}
+	for lang, mk := range crafted {
+		draw(ordinary(lang, 100)) // load the lexer outside the timing
+		base := draw(ordinary(lang, maxHighlightBytes-100))
+		for _, n := range []int{maxHighlightBytes - 100, 8 * maxHighlightBytes} {
+			got := draw("```" + lang + "\n" + fmt.Sprintf("%d ", time.Now().UnixNano()) + mk(n) + "\n```")
+			t.Logf("%s %d bytes: ordinary %v, crafted %v", lang, n, base, got)
+			if got > factor*base {
+				t.Errorf("%s %d bytes: crafted %v, ordinary %v", lang, n, got, base)
+			}
 		}
 	}
 }
@@ -191,8 +214,8 @@ func TestRenderMarkdownIsReused(t *testing.T) {
 	t.Logf("first %v, %d reused %v", first, again, rest)
 	// Measured: the first drawing takes ~200 ms (~1.7 s with -race), the 20
 	// reused ones well under 3 ms. Drawing every time would take about
-	// again*first, so the 5*first bound leaves a wide margin.
-	// the bound is 5*first, which leaves room for slow machines and -race.
+	// again*first, so the 5*first bound leaves a wide margin for slow
+	// machines and -race.
 	if rest > 5*first {
 		t.Errorf("%d reused drawings took %v, the first took %v", again, rest, first)
 	}
