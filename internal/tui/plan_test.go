@@ -333,7 +333,14 @@ func TestPasteGoesToTheOpenScreenOnly(t *testing.T) {
 	if m.planScreen() != nil || m.listInput() != nil {
 		t.Fatalf("plan=%v listInput=%v", m.planScreen() != nil, m.listInput() != nil)
 	}
-	if _, ok := secondLineAfter(strip(m.render()), ": a"); ok {
-		t.Errorf("the pasted text shows on the list:\n%s", strip(m.render()))
+	list := strip(m.render())
+	if strings.Contains(list, "Request changes to the plan") {
+		t.Errorf("the plan input shows on the list:\n%s", list)
+	}
+	rows := strings.Split(list, "\n")
+	for i := 0; i+1 < len(rows); i++ {
+		if strings.HasSuffix(strings.TrimRight(rows[i], " "), "a") && strings.Trim(rows[i+1], " │") == "b" {
+			t.Errorf("the pasted two lines show on the list:\n%s", list)
+		}
 	}
 }
