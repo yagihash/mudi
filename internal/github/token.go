@@ -22,22 +22,46 @@ const TokenMaxAge = 10 * time.Minute
 // means to authenticate; tokenTransport replaces its value. It is not a secret.
 const placeholderToken = "mudi-placeholder"
 
+// origin says whether a token can be read again. It is decided once, where
+// the token is read; the rest of the code looks only at this.
+type origin int
+
+const (
+	// fromGH is a token that gh keeps (its config, the keyring); gh renews it,
+	// so it is read again.
+	fromGH origin = iota
+	// fromEnv is a token from an environment variable (GH_TOKEN and the
+	// like); nobody renews it, so it is never read again.
+	fromEnv
+)
+
+// readToken reads the token and turns go-gh's source, which is the name of
+// the environment variable for such a token, into an origin.
+func readToken(read TokenReader, host string) (string, origin) {
+	token, source := read(host)
+	if strings.HasSuffix(source, "_TOKEN") {
+		return token, fromEnv
+	}
+	return token, fromGH
+}
+
 // tokenTransport puts the current token on each request. It reads the token
 // again when the one it has is TokenMaxAge old, and when GitHub answers 401
-// (then the request is sent once more). A token from the environment
-// (GH_TOKEN and the like) is never read again: nobody renews it. This is the
-// one place that decides when a token is read; it is safe to use from many
-// goroutines. A token is never put in an error.
+// (then the request is sent once more). A token from the environment is never
+// read again. This is the one place that decides when a token is read; it is
+// safe to use from many goroutines. At most one read runs at a time, and no
+// lock is held during it. A token is never put in an error.
 type tokenTransport struct {
 	host string
 	read TokenReader
 	now  func() time.Time
 	next http.RoundTripper
 
-	mu     sync.Mutex
-	token  string
-	source string
-	readAt time.Time
+	mu       sync.Mutex
+	token    string
+	origin   origin
+	readAt   time.Time
+	inflight chan struct{} // closed when the read in progress ends; nil if none
 }
 
 // newTokenTransport reads the token once, so that a missing login is found
@@ -50,27 +74,41 @@ func newTokenTransport(host string, read TokenReader, now func() time.Time, next
 	return t, nil
 }
 
-// fromEnv reports whether the token came from an environment variable, whose
-// source is the name of the variable.
-func (t *tokenTransport) fromEnv() bool { return strings.HasSuffix(t.source, "_TOKEN") }
-
 // reload reads the token again, unless another request has done it since stale
-// was used. It returns the token to use, "" when there is none.
+// was used. It returns the token to use, "" when there is none. When a read is
+// already running it waits for that one instead of starting another.
 func (t *tokenTransport) reload(stale string) string {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if stale != "" && t.token != stale {
+		defer t.mu.Unlock()
 		return t.token
 	}
-	if tok, src := t.read(t.host); tok != "" {
-		t.token, t.source, t.readAt = tok, src, t.now()
+	if wait := t.inflight; wait != nil {
+		t.mu.Unlock()
+		<-wait
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		return t.token
 	}
+	done := make(chan struct{})
+	t.inflight = done
+	t.mu.Unlock()
+
+	tok, org := readToken(t.read, t.host) // may start gh; no lock held
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if tok != "" {
+		t.token, t.origin, t.readAt = tok, org, t.now()
+	}
+	t.inflight = nil
+	close(done)
 	return t.token
 }
 
 func (t *tokenTransport) current() string {
 	t.mu.Lock()
-	stale := t.token != "" && !t.fromEnv() && t.now().Sub(t.readAt) >= TokenMaxAge
+	stale := t.token != "" && t.origin == fromGH && t.now().Sub(t.readAt) >= TokenMaxAge
 	tok := t.token
 	t.mu.Unlock()
 	if stale {
@@ -91,7 +129,7 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return resp, err
 	}
 	t.mu.Lock()
-	env := t.fromEnv()
+	env := t.origin == fromEnv
 	t.mu.Unlock()
 	if env {
 		return resp, nil

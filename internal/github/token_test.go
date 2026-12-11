@@ -176,6 +176,50 @@ func TestTokenFromEnvIsNotReadAgain(t *testing.T) {
 	}
 }
 
+func TestTokenConcurrentRequestsReadOnce(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.AcceptOnlyToken("new")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var mu sync.Mutex
+	calls := 0
+	read := func(string) (string, string) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if n == 1 {
+			return "old", "keyring"
+		}
+		close(started)
+		<-release // the read in progress is held until all requests are in
+		return "new", "keyring"
+	}
+	cl, err := github.NewClient(github.Options{Host: "github.com", Tokens: read, Transport: fake.Transport()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const n = 8
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			mustList(t, cl)
+		}()
+	}
+	<-started
+	close(release)
+	wg.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("read %d times, want 2 (start and one for all the 401s)", calls)
+	}
+}
+
 func TestNewClientWithoutToken(t *testing.T) {
 	r := &reader{}
 	_, err := github.NewClient(github.Options{Host: "github.com", Tokens: r.read})
