@@ -366,10 +366,37 @@ func planMarkdown(text string, w int) []string {
 	return renderMarkdown(text, w, numbersBadge)
 }
 
-var (
-	commentLineRe = regexp.MustCompile(`(?m)^[ \t]*<!--(?s:.*?)-->[ \t]*(?:\n|$)`)
-	commentRe     = regexp.MustCompile(`<!--(?s:.*?)-->`)
-)
+// stripComments drops the HTML comments of text. A comment that is alone on
+// its line takes the line with it; a comment that is not closed stays.
+func stripComments(text string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(text, "<!--")
+		if i < 0 {
+			break
+		}
+		j := strings.Index(text[i+4:], "-->")
+		if j < 0 {
+			break
+		}
+		end := i + 4 + j + 3
+		before, after := text[:i], text[end:]
+		ls := strings.LastIndex(before, "\n") + 1
+		le := strings.Index(after, "\n")
+		if le < 0 {
+			le = len(after)
+		}
+		if strings.TrimSpace(before[ls:]) == "" && strings.TrimSpace(after[:le]) == "" {
+			b.WriteString(before[:ls])
+			text = strings.TrimPrefix(after[le:], "\n")
+			continue
+		}
+		b.WriteString(before)
+		text = after
+	}
+	b.WriteString(text)
+	return b.String()
+}
 
 // segment is a run of lines of a Markdown text: a fenced code block, or the
 // text between two of them.
@@ -412,8 +439,7 @@ func segments(text string) []segment {
 			return
 		}
 		p := strings.Join(prose, "\n") + "\n"
-		p = commentLineRe.ReplaceAllString(p, "")
-		p = commentRe.ReplaceAllString(p, "")
+		p = stripComments(p)
 		p = strings.TrimSuffix(p, "\n")
 		segs = append(segs, segment{lines: strings.Split(p, "\n")})
 		prose = nil

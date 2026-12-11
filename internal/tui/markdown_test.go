@@ -23,6 +23,8 @@ func TestRenderMarkdownInlinePlain(t *testing.T) {
 		{"comment inline", "a <!-- hidden --> b", 20, []string{"a  b"}},
 		{"comment own line", "a\n<!-- hidden -->\nb", 20, []string{"a", "b"}},
 		{"comment multiline", "a\n<!--\nhidden\n-->\nb", 20, []string{"a", "b"}},
+		{"comment then text", "<!-- a --> keep me\n<!-- b -->\nafter", 20, []string{"keep me", "after"}},
+		{"comment text before", "keep <!-- a -->\n<!-- b -->\nafter", 20, []string{"keep", "after"}},
 		{"comment unclosed", "a <!-- b", 20, []string{"a <!-- b"}},
 		{"html tag", "a <b>x</b> c", 20, []string{"a <b>x</b> c"}},
 		{"gray number", "1. first\n2. second", 20, []string{"1. first", "2. second"}},
