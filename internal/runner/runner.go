@@ -433,7 +433,9 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 							case <-time.After(killGrace):
 								_ = signalGroup(cmd, syscall.SIGKILL)
 								// Stop reading: whatever still holds the pipe
-								// open is out of reach of the group.
+								// open is out of reach of the group. Lines still in
+								// the pipe may be lost, which does no harm: the
+								// result was read already.
 								_ = stdout.Close()
 							}
 						})
