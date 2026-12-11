@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/cli/go-gh/v2/pkg/api"
+	"github.com/cli/go-gh/v2/pkg/auth"
 
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/state"
@@ -59,11 +61,18 @@ var issueListQuery = fmt.Sprintf(`query %s($q: String!) {
   }
 }`, OpIssueList, maxIssues, maxSubIssues, maxClosingPRs)
 
-// Options configures a Client. The zero value takes the host and the
-// authentication from gh's configuration; tests set all three.
+// Options configures a Client. The zero value takes the host from gh's
+// configuration and reads the token from gh (auth.TokenForHost), again every
+// TokenMaxAge and when GitHub answers 401.
 type Options struct {
-	Host      string
+	Host string
+	// AuthToken is a token that is never read again; tests use it. When it
+	// is empty the token comes from Tokens.
 	AuthToken string
+	// Tokens reads the token; the default is auth.TokenForHost.
+	Tokens TokenReader
+	// Now is the clock; the default is time.Now.
+	Now       func() time.Time
 	Transport http.RoundTripper
 }
 
@@ -73,23 +82,45 @@ type Client struct {
 	rest *api.RESTClient
 }
 
-// NewClient makes a Client.
+// NewClient makes a Client. It fails when there is no token.
 func NewClient(opts Options) (*Client, error) {
-	gql, err := api.NewGraphQLClient(api.ClientOptions{
-		Host:      opts.Host,
-		AuthToken: opts.AuthToken,
-		Transport: opts.Transport,
-		// Sub-issue fields are served only with this feature header.
-		Headers: map[string]string{"GraphQL-Features": "sub_issues"},
-	})
+	if opts.Host == "" {
+		opts.Host, _ = auth.DefaultHost()
+	}
+	if opts.AuthToken != "" {
+		token := opts.AuthToken
+		opts.Tokens = func(string) (string, string) { return token, "GH_TOKEN" }
+	}
+	if opts.Tokens == nil {
+		opts.Tokens = auth.TokenForHost
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	base := opts.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	// go-gh is not given the token: it reads it once and keeps it. The
+	// transport puts the current one on the requests go-gh marks with a
+	// placeholder.
+	tt, err := newTokenTransport(opts.Host, opts.Tokens, opts.Now, base)
 	if err != nil {
 		return nil, err
 	}
-	rest, err := api.NewRESTClient(api.ClientOptions{
+	co := api.ClientOptions{
 		Host:      opts.Host,
-		AuthToken: opts.AuthToken,
-		Transport: opts.Transport,
-	})
+		AuthToken: placeholderToken,
+		Transport: tt,
+	}
+	gco := co
+	// Sub-issue fields are served only with this feature header.
+	gco.Headers = map[string]string{"GraphQL-Features": "sub_issues"}
+	gql, err := api.NewGraphQLClient(gco)
+	if err != nil {
+		return nil, err
+	}
+	rest, err := api.NewRESTClient(co)
 	if err != nil {
 		return nil, err
 	}
