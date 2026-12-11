@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/yagihash/mudi/internal/state"
 )
@@ -336,5 +337,39 @@ func TestRetryFromTheStartScreenSaysRetryingWhileItRuns(t *testing.T) {
 	}
 	if got := lastMessage(m); got != "retrying…" {
 		t.Errorf("message while running = %q", got)
+	}
+}
+
+// TestRangeLineEndsWhereTheRuleDoes checks, on the rendered start and answer
+// screens, that the range line is no wider than the screen and ends in the
+// same column as the rule and the top line.
+func TestRangeLineEndsWhereTheRuleDoes(t *testing.T) {
+	for _, w := range []int{60, 80, 120} {
+		for name, m := range map[string]Model{
+			"start":  startModel(t, numberedBody(3), w, 14),
+			"answer": answerModel(t, &fakeActions{}, numberedQuestion(30), w, 14),
+		} {
+			lines := strings.Split(strip(m.render()), "\n")
+			var rng string
+			for _, l := range lines {
+				if strings.Contains(l, " of ") && strings.Contains(l, "–") {
+					rng = l
+				}
+			}
+			if rng == "" {
+				t.Fatalf("%s at %d: no range line:\n%s", name, w, strings.Join(lines, "\n"))
+			}
+			if got := lipgloss.Width(rng); got != w {
+				t.Errorf("%s at %d: range line is %d wide: %q", name, w, got, rng)
+			}
+			for _, l := range lines {
+				if lipgloss.Width(l) > w {
+					t.Errorf("%s at %d: line wider than the screen: %q", name, w, l)
+				}
+				if strings.HasSuffix(l, "──") && lipgloss.Width(l) != w {
+					t.Errorf("%s at %d: rule is %d wide: %q", name, w, lipgloss.Width(l), l)
+				}
+			}
+		}
 	}
 }
