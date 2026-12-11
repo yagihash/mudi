@@ -462,12 +462,15 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	// Nothing claude started stays behind, whether claude ended by itself or
 	// was stopped.
 	_ = signalGroup(cmd, syscall.SIGKILL)
-	if endedByMudiStop(stoppedAfterResult.Load(), werr, cmd.ProcessState) {
+	switch judgeEnd(stoppedAfterResult.Load(), lastResult != nil, werr, cmd.ProcessState) {
+	case endStopped:
 		// claude had printed its result and did not end, so mudi stopped
 		// it; the result is what counts. Say so in the log.
 		note := fmt.Sprintf("{\"type\":\"mudi_notice\",\"text\":\"claude did not exit %s after its result; mudi stopped it\"}\n", resultGrace)
 		_ = session.AppendLineTime(times, offset, time.Now())
 		_, _ = out.WriteString(note)
+		werr = nil
+	case endClean:
 		werr = nil
 	}
 	if err := werr; err != nil {
@@ -525,33 +528,56 @@ var (
 	killGrace   = 5 * time.Second
 )
 
-// endedByMudiStop is the one place that decides whether claude's end counts as
-// the stop mudi asked for after the result. It does when mudi had sent its
-// signals (stopped) and claude then died of SIGTERM or SIGKILL, or exited with
-// the code of a shell for those (128+signal; node does this on SIGTERM), or
-// exited cleanly while something outside the group held stderr open
-// (exec.ErrWaitDelay). An exit on its own before the stop, or with any other
-// code, is a failure of claude and is not covered.
-func endedByMudiStop(stopped bool, werr error, ps *os.ProcessState) bool {
-	if !stopped {
-		return false
+// claudeEnd is how claude's end, after the result line, is counted.
+type claudeEnd int
+
+const (
+	endFailed  claudeEnd = iota // a failure of claude (or no result to go by)
+	endClean                    // claude ended with 0 by itself
+	endStopped                  // mudi stopped claude after its result
+)
+
+// judgeEnd is the one place that decides whether claude's end counts as a
+// failure. Without a result line it always does. With one, it is endStopped
+// when mudi had sent its signals (stopped) and claude then died of SIGTERM or
+// SIGKILL, or exited with the code of a shell for those (128+signal; node does
+// this on SIGTERM), or exited cleanly. It is endClean when claude exited 0 by
+// itself. Wait reports exec.ErrWaitDelay only for a claude that exited with 0
+// while something outside its group held stderr open; that alone is no
+// failure. Any other code, or a signal mudi did not send, is a failure.
+func judgeEnd(stopped, haveResult bool, werr error, ps *os.ProcessState) claudeEnd {
+	if !haveResult {
+		if werr == nil {
+			return endClean
+		}
+		return endFailed
+	}
+	if werr == nil {
+		return endClean
 	}
 	if errors.Is(werr, exec.ErrWaitDelay) {
-		return true
+		if stopped {
+			return endStopped
+		}
+		return endClean
 	}
-	if ps == nil {
-		return false
+	if !stopped || ps == nil {
+		return endFailed
 	}
 	if ws, ok := ps.Sys().(syscall.WaitStatus); ok {
-		if ws.Signaled() {
-			return ws.Signal() == syscall.SIGTERM || ws.Signal() == syscall.SIGKILL
-		}
-		if ws.Exited() {
+		var stoppedByUs bool
+		switch {
+		case ws.Signaled():
+			stoppedByUs = ws.Signal() == syscall.SIGTERM || ws.Signal() == syscall.SIGKILL
+		case ws.Exited():
 			c := ws.ExitStatus()
-			return c == 128+int(syscall.SIGTERM) || c == 128+int(syscall.SIGKILL)
+			stoppedByUs = c == 128+int(syscall.SIGTERM) || c == 128+int(syscall.SIGKILL)
+		}
+		if stoppedByUs {
+			return endStopped
 		}
 	}
-	return false
+	return endFailed
 }
 
 // signalGroup sends sig to claude's whole process group.
