@@ -159,7 +159,7 @@ func (m Model) composeRoom() int {
 	return max(m.height-m.composeChrome(), 1)
 }
 
-// composeBody is the text under the rule wrapped to the width of the screen:
+// composeBody is the text under the rule laid out as Markdown for the width of the screen:
 // the body of the issue, or the question of Claude's.
 func (m Model) composeBody() []string {
 	is, ok := m.composeIssue()
@@ -173,13 +173,13 @@ func (m Model) composeBody() []string {
 	return bodyView(is.Body, m.rowWidth(), 1<<20)
 }
 
-// questionView is the question of a session wrapped to w, like a body.
+// questionView is the question of a session as Markdown laid out for w, like a body.
 func questionView(q string, w int) []string {
 	q = strings.TrimSpace(textsafe.Multiline(q))
 	if q == "" {
 		return []string{paint(toneMuted, "No question.")}
 	}
-	return wrap(q, w)
+	return renderMarkdown(q, w, numbersGray)
 }
 
 // composeMaxScroll is the largest scroll that still shows the end of the body.
