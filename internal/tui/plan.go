@@ -98,15 +98,12 @@ func (m Model) renderPlan() string {
 }
 
 func (m Model) planTopLine() string {
-	w := m.rowWidth()
-	right := lipgloss.NewStyle().Bold(true).Foreground(colorYellow).Render("Plan")
-	left := ""
+	var number int
+	var title string
 	if is, _, ok := m.planIssue(); ok {
-		left = lipgloss.NewStyle().Bold(true).Render(fmt.Sprintf("#%d %s", is.Number, textsafe.Line(is.Title)))
+		number, title = is.Number, is.Title
 	}
-	left = lipgloss.NewStyle().MaxWidth(max(w-lipgloss.Width(right)-1, 1)).Render(left)
-	free := max(w-lipgloss.Width(left)-lipgloss.Width(right), 1)
-	return lipgloss.NewStyle().MaxWidth(w).Render(left + strings.Repeat(" ", free) + right)
+	return m.titleLine(number, title, "Plan", colorYellow)
 }
 
 func (m Model) planKeyLine() string {

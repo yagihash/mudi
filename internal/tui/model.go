@@ -104,9 +104,10 @@ type Model struct {
 	// selection moved on is dropped.
 	logOf int
 
-	plan  *planView // the plan screen; nil when the list is shown
-	input *input    // the text field of the message line; nil when closed
-	busy  bool      // an operation runs; enter waits for it
+	plan  *planView  // the plan screen; nil when the list is shown
+	start *startView // the start screen; nil when it is not shown
+	input *input     // the text field of the message line; nil when closed
+	busy  bool       // an operation runs; enter waits for it
 
 	// Reads never overlap: loading says one is running, and a read asked for
 	// meanwhile is kept in wanted (the strongest one) and started when the
@@ -208,12 +209,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		if m.input != nil {
 			m.input = m.input.pasted(msg.Content)
+		} else if m.start != nil {
+			next := *m.start
+			next.input = m.start.input.pasted(msg.Content)
+			m.start = &next
 		} else if m.plan != nil && m.plan.input != nil {
 			next := *m.plan
 			next.input = m.plan.input.pasted(msg.Content)
 			m.plan = &next
 		}
 	case tea.KeyPressMsg:
+		if m.start != nil {
+			return m.updateStart(msg)
+		}
 		if m.plan != nil {
 			return m.updatePlan(msg)
 		}
@@ -264,7 +272,7 @@ func (m Model) loaded(msg loadedMsg) (Model, tea.Cmd) {
 			m.cursor = i
 		}
 	}
-	m = m.keepPlan()
+	m = m.keepPlan().keepStart()
 	failed := m.readFailed
 	m.readFailed = msg.err != nil
 	switch {
@@ -340,6 +348,9 @@ const chromeLines = 3
 // the key line. With a known height the list is padded to a fixed size, so the
 // key line is always on the last line.
 func (m Model) render() string {
+	if m.start != nil {
+		return m.renderStart()
+	}
 	if m.plan != nil {
 		return m.renderPlan()
 	}

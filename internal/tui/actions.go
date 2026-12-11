@@ -178,7 +178,8 @@ const (
 )
 
 // press is the only place a key edits an input, for the list and the plan
-// screen alike: every key is text except enter, esc, backspace and ctrl+c.
+// screen alike: every key is text except enter, shift+enter and ctrl+j (a line
+// break), esc, backspace and ctrl+c.
 // It returns the input after the key. Any change of the text clears err, so
 // the error of a failed send stays until the user edits the text.
 func (in *input) press(msg tea.KeyPressMsg) (*input, inputKey) {
@@ -189,6 +190,8 @@ func (in *input) press(msg tea.KeyPressMsg) (*input, inputKey) {
 		return in, keyCancel
 	case "enter":
 		return in, keySubmit
+	case "shift+enter", "ctrl+j":
+		return in.appended("\n"), keyEdited
 	case "backspace":
 		n := len(in.text)
 		if n == 0 {
