@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -98,12 +99,17 @@ func parseInline(s string) []run {
 				continue
 			}
 		case r == '`':
-			if j := find(i+1, "`"); j > i+1 {
+			n := backtickRun(rest)
+			if end := codeSpanEnd(rest, n, n); end >= 0 {
 				flush()
-				out = append(out, run{text: string(rs[i+1 : j]), kind: kindCode})
-				i = j + 1
+				out = append(out, run{text: rest[n : end-n], kind: kindCode})
+				i += utf8.RuneCountInString(rest[:end])
 				continue
 			}
+			// No closing run: the backticks are text.
+			buf.WriteString(rest[:n])
+			i += n
+			continue
 		case (r == '_' || r == '*') && i+1 < len(rs) && !unicode.IsSpace(rs[i+1]) && rs[i+1] != r &&
 			(r == '*' || i == 0 || !isWordRune(rs[i-1])):
 			if j := closeEm(rs, i+1, r); j > 0 {
@@ -458,6 +464,8 @@ func backtickRun(s string) int {
 // codeSpanEnd finds the end of a code span whose n backticks open before
 // line[from:]: the offset just after the first run of exactly n backticks, or
 // -1 when there is none (as in CommonMark, a longer or shorter run is code).
+// It is the one place that decides where a code span ends: parseInline and
+// proseLine both use it.
 func codeSpanEnd(line string, from, n int) int {
 	for p := from; p < len(line); {
 		if line[p] != '`' {
