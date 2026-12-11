@@ -729,10 +729,11 @@ func layoutMarkdown(text string, w int, numbers numberStyle) []string {
 	var out []string
 	hang := 0         // the indent of the continuation of the last list item
 	var indents []int // the raw indents of the open list levels
-	// The tasks of the list that is open: how many are done, of how many, and
-	// how many lines of out the list has so far; a blank line does not end the
-	// tally, the list goes on over it, and begin ends it when another block starts (the last of them is where
-	// "N of M done" goes, at its right edge).
+	// The tasks of the list that is open: how many are done, of how many,
+	// and how many lines of out the list has so far. A blank line does not
+	// end the tally: the list goes on over it. begin ends it when another
+	// block starts. "N of M done" goes at the right edge of the last line
+	// of the list.
 	var tasks struct{ done, total, at int }
 	flushTasks := func() {
 		if tasks.total > 0 {
