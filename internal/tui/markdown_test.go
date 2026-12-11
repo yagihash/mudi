@@ -159,6 +159,7 @@ func TestRenderMarkdownBlocks(t *testing.T) {
 		{"tasks over a blank line are one list", "- [x] a\n- [ ] b\n\n- [ ] c", 24, []string{"  ✓  a", "  ○  b", "  ○  c       1 of 3 done"}},
 		{"tasks over a blank line at 40 columns", "- [x] a\n- [ ] b\n\n- [ ] c", 40, []string{"  ✓  a", "  ○  b", "  ○  c                       1 of 3 done"}},
 		{"tasks over a blank line, narrow", "- [x] a\n\n- [ ] long task text here", 20, []string{"  ✓  a", "  ○  long task text", "     here", "         1 of 2 done"}},
+		{"a plain item after a blank line joins the task list", "- [x] a\n\n- b", 24, []string{"  ✓  a", "  • b        1 of 1 done"}},
 		{"two task lists", "- [x] a\n\ntext\n\n- [ ] b\n- [ ] c", 24, []string{"  ✓  a       1 of 1 done", "", "  text", "", "  ○  b", "  ○  c       0 of 2 done"}},
 		{"no blank between items split by a blank", "- [x] a\n\n- [ ] b\n- [x] c", 24, []string{"  ✓  a", "  ○  b", "  ✓  c       2 of 3 done"}},
 		{"summary on the next line when it does not fit", "- [x] a long task line", 24, []string{"  ✓  a long task line", "             1 of 1 done"}},
