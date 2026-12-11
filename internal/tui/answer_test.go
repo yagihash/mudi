@@ -52,7 +52,7 @@ func TestAnswerScreenShowsTheQuestionUnderTheInput(t *testing.T) {
 	if !strings.HasSuffix(lines[4], " Claude asks ──") || !strings.HasPrefix(lines[4], "──") {
 		t.Errorf("rule = %q", lines[4])
 	}
-	if lines[5] != "Which branch should I use?" || lines[7] != "main or develop?" {
+	if lines[5] != "  Which branch should I use?" || lines[7] != "  main or develop?" {
 		t.Errorf("question = %q", lines[5:8])
 	}
 	if got := strings.TrimSpace(lines[12]); got != "1–3 of 3" {

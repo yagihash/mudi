@@ -15,8 +15,14 @@ import (
 	"github.com/yagihash/mudi/internal/textsafe"
 )
 
-// colorCode is the ground of a fenced code block.
-var colorCode color.Color = lipgloss.Color("#2a2f3a")
+// margin is how far in a paragraph, a list and a quote start: the column of
+// the text of a heading. It gives way when w is too small.
+func margin(w int) int {
+	if w >= 8 {
+		return 2
+	}
+	return 0
+}
 
 // kind is how a run of text inside a line is shown.
 type kind int
@@ -28,8 +34,12 @@ const (
 	kindEm
 	kindStrike
 	kindLink
-	kindHeading // the pink bold of a heading
-	kindBadge   // a small tag: black on dim pink
+	kindHeading // the pink bold of an h2
+	kindH3      // the light pink of an h3
+	kindH1      // the pale pink bold of an h1, on its band
+	kindBadge   // a small tag: dark on pink
+	kindMark    // a pink mark
+	kindRef     // an issue reference, and the alt of an image: lilac
 )
 
 func (k kind) style() lipgloss.Style {
@@ -40,15 +50,33 @@ func (k kind) style() lipgloss.Style {
 	case kindCode:
 		return s.Foreground(inkCodeFg).Background(inkCodeGround)
 	case kindEm:
-		return s.Foreground(colorGray)
+		return s.Italic(true).Foreground(colorGray)
 	case kindStrike:
-		return s.Strikethrough(true)
+		return s.Strikethrough(true).Foreground(colorGray)
 	case kindLink:
-		return s.Underline(true)
+		return s.Underline(true).Foreground(inkLilac)
 	case kindHeading:
 		return s.Bold(true).Foreground(inkPink)
+	case kindH3:
+		return s.Foreground(inkPinkLight)
+	case kindH1:
+		return s.Bold(true).Foreground(inkH1Text)
 	case kindBadge:
-		return s.Bold(true).Foreground(colorBlack).Background(inkPinkDim)
+		return s.Bold(true).Foreground(colorBlack).Background(inkPink)
+	case kindMark:
+		return s.Foreground(inkPink)
+	case kindRef:
+		return s.Foreground(inkLilac)
+	}
+	return s
+}
+
+// styleOn is the style of the kind on a ground (nil for none); an inline code
+// keeps its own ground.
+func (k kind) styleOn(bg color.Color) lipgloss.Style {
+	s := k.style()
+	if bg != nil && k != kindCode {
+		s = s.Background(bg)
 	}
 	return s
 }
@@ -123,7 +151,8 @@ func parseInline(s string) []run {
 			n := backtickCount(rs, i)
 			if c := spanClose[i]; c >= 0 {
 				flush()
-				out = append(out, run{text: codeSpanText(string(rs[i+n : c])), kind: kindCode})
+				// A column of the shade on each side (not a break space).
+				out = append(out, run{text: "\u00a0" + codeSpanText(string(rs[i+n:c])) + "\u00a0", kind: kindCode})
 				i = c + n
 				continue
 			}
@@ -142,9 +171,9 @@ func parseInline(s string) []run {
 		case r == '!' && i+1 < len(rs) && rs[i+1] == '[':
 			if alt, _, n, ok := parseLink(rs[i+1:], true); ok {
 				flush()
-				out = append(out, run{text: "\u00a0IMG\u00a0", kind: kindBadge})
+				out = append(out, run{text: "▣", kind: kindMark})
 				if alt != "" {
-					out = append(out, run{text: " " + alt, kind: kindEm})
+					out = append(out, run{text: " " + alt, kind: kindRef})
 				}
 				i += 1 + n
 				continue
@@ -154,6 +183,17 @@ func parseInline(s string) []run {
 				flush()
 				out = append(out, run{text: text, kind: kindLink, url: openableURL(url)})
 				i += n
+				continue
+			}
+		case r == '#' && (i == 0 || !isWordRune(rs[i-1])) && i+1 < len(rs) && unicode.IsDigit(rs[i+1]):
+			j := i + 1
+			for j < len(rs) && unicode.IsDigit(rs[j]) {
+				j++
+			}
+			if j == len(rs) || !isWordRune(rs[j]) {
+				flush()
+				out = append(out, run{text: string(rs[i:j]), kind: kindRef})
+				i = j
 				continue
 			}
 		case (r == 'h') && (i == 0 || !isWordRune(rs[i-1])):
@@ -395,7 +435,10 @@ func layout(cs []glyph, w int) [][]glyph {
 	return lines
 }
 
-func renderCells(cs []glyph) string {
+func renderCells(cs []glyph) string { return renderCellsOn(cs, nil) }
+
+// renderCellsOn is renderCells on a ground (nil for none).
+func renderCellsOn(cs []glyph, bg color.Color) string {
 	var b strings.Builder
 	for i := 0; i < len(cs); {
 		j := i
@@ -405,14 +448,14 @@ func renderCells(cs []glyph) string {
 			j++
 		}
 		switch {
-		case cs[i].kind == kindPlain:
+		case cs[i].kind == kindPlain && bg == nil:
 			b.WriteString(t.String())
 		case cs[i].url != "":
 			b.WriteString(ansi.SetHyperlink(cs[i].url))
-			b.WriteString(cs[i].kind.style().Render(t.String()))
+			b.WriteString(cs[i].kind.styleOn(bg).Render(t.String()))
 			b.WriteString(ansi.ResetHyperlink())
 		default:
-			b.WriteString(cs[i].kind.style().Render(t.String()))
+			b.WriteString(cs[i].kind.styleOn(bg).Render(t.String()))
 		}
 		i = j
 	}
@@ -450,7 +493,7 @@ func blockWith(lead, cont string, indent int, runs []run, w int) []string {
 }
 
 var (
-	headingRe = regexp.MustCompile(`^(#{1,3}) +(.*)$`)
+	headingRe = regexp.MustCompile(`^(#{1,6}) +(.*)$`)
 	orderedRe = regexp.MustCompile(`^( *)(\d{1,9})[.)] +(.*)$`)
 	bulletRe  = regexp.MustCompile(`^( *)[-*] +(.*)$`)
 	taskRe    = regexp.MustCompile(`^\[([ xX])\](?: +(.*))?$`)
@@ -467,24 +510,27 @@ func planMarkdown(text string, w int) []string {
 type segment struct {
 	code  bool
 	lang  string
+	info  string // what follows the language on the fence line (a file name)
 	lines []string
 }
 
-// fenceOpen reports whether line opens a fenced code block, and its language.
-func fenceOpen(line string) (lang string, ok bool) {
+// fenceOpen reports whether line opens a fenced code block, its language and
+// what follows the language (```go path).
+func fenceOpen(line string) (lang, info string, ok bool) {
 	t := strings.TrimSpace(line)
 	if !strings.HasPrefix(t, "```") {
-		return "", false
+		return "", "", false
 	}
 	t = strings.TrimLeft(t, "`")
 	if strings.Contains(t, "`") {
-		return "", false
+		return "", "", false
 	}
 	f := strings.Fields(t)
 	if len(f) > 0 {
 		lang = f[0]
+		info = strings.Join(f[1:], " ")
 	}
-	return lang, true
+	return lang, info, true
 }
 
 func fenceClose(line string) bool {
@@ -590,9 +636,9 @@ func segments(text string) []segment {
 	lines := strings.Split(text, "\n")
 	noEnd := false
 	for i := 0; i < len(lines); i++ {
-		if lang, ok := fenceOpen(lines[i]); ok {
+		if lang, info, ok := fenceOpen(lines[i]); ok {
 			flush()
-			seg := segment{code: true, lang: lang}
+			seg := segment{code: true, lang: lang, info: info}
 			for i++; i < len(lines) && !fenceClose(lines[i]); i++ {
 				seg.lines = append(seg.lines, lines[i])
 			}
@@ -611,12 +657,13 @@ func segments(text string) []segment {
 
 // renderMarkdown lays Markdown out as lines of at most w columns: headings,
 // numbered, bulleted and task lists, quotes, rules, fenced code blocks, tables,
-// **bold**, `code`, _em_, ~~strike~~, links, bare URLs and images. HTML
-// comments are dropped. numbers is how the number of an ordered list item is
-// shown. Every other line is a paragraph.
+// **bold**, `code`, _em_, ~~strike~~, links, bare URLs, issue references and
+// images. HTML comments are dropped. numbers is how the number of an ordered
+// list item is shown. Every other line is a paragraph.
 func renderMarkdown(text string, w int, numbers numberStyle) []string {
 	w = max(w, 1)
 	text = textsafe.Multiline(text)
+	m0 := margin(w)
 	var out []string
 	hang := 0         // the indent of the continuation of the last list item
 	var indents []int // the raw indents of the open list levels
@@ -635,12 +682,19 @@ func renderMarkdown(text string, w int, numbers numberStyle) []string {
 		return len(indents) - 1
 	}
 	// The tasks of the list that is open: how many are done, of how many, and
-	// where in out the line "N of M done" goes (after the last line of the list).
-	var tasks struct{ done, total, at, ind int }
+	// how many lines of out the list has so far (the last of them is where
+	// "N of M done" goes, at its right edge).
+	var tasks struct{ done, total, at int }
 	flushTasks := func() {
 		if tasks.total > 0 {
-			sum := strings.Repeat(" ", tasks.ind) + styleInk(inkPinkDim).Render(fmt.Sprintf("%d of %d done", tasks.done, tasks.total))
-			out = slices.Insert(out, tasks.at, ansi.Truncate(sum, w, ""))
+			sum := fmt.Sprintf("%d of %d done", tasks.done, tasks.total)
+			sw := len(sum)
+			if last := out[tasks.at-1]; ansi.StringWidth(last)+1+sw <= w {
+				out[tasks.at-1] = last + strings.Repeat(" ", w-ansi.StringWidth(last)-sw) + paint(toneMuted, sum)
+			} else {
+				line := strings.Repeat(" ", max(w-sw, 0)) + paint(toneMuted, sum)
+				out = slices.Insert(out, tasks.at, ansi.Truncate(line, w, ""))
+			}
 		}
 		tasks.done, tasks.total = 0, 0
 	}
@@ -648,13 +702,16 @@ func renderMarkdown(text string, w int, numbers numberStyle) []string {
 	for _, seg := range segments(text) {
 		if seg.code {
 			reset()
-			out = append(out, codeBox(seg.lang, seg.lines, w)...)
+			out = append(out, codeBox(seg.lang, seg.info, seg.lines, w)...)
 			continue
 		}
 		for i := 0; i < len(seg.lines); i++ {
 			line := strings.TrimRight(strings.ReplaceAll(seg.lines[i], "\t", "  "), " ")
 			switch {
 			case line == "":
+				// A blank line ends the tally of a task list: the tasks after
+				// it are a list of their own.
+				flushTasks()
 				blank()
 			case i+1 < len(seg.lines) && isTableStart(line, seg.lines[i+1]):
 				reset()
@@ -668,7 +725,7 @@ func renderMarkdown(text string, w int, numbers numberStyle) []string {
 				reset()
 				m := headingRe.FindStringSubmatch(line)
 				blank()
-				out = append(out, heading(len(m[1]), m[2], w)...)
+				out = append(out, heading(min(len(m[1]), 3), m[2], w)...)
 			case isRule(line):
 				reset()
 				out = append(out, horizontalRule(w))
@@ -680,41 +737,48 @@ func renderMarkdown(text string, w int, numbers numberStyle) []string {
 			case quoteRe.MatchString(line):
 				reset()
 				m := quoteRe.FindStringSubmatch(line)
-				out = append(out, quote("", m[1], w)...)
+				out = append(out, quote(strings.Repeat(" ", m0), m[1], w)...)
 			case orderedRe.MatchString(line):
 				m := orderedRe.FindStringSubmatch(line)
-				ind := 2 * depthOf(len(m[1]))
+				ind := m0 + 4*depthOf(len(m[1]))
 				var lead string
 				if numbers == numbersBadge {
 					lead = strings.Repeat(" ", ind) + style(toneNeedsInput).Bold(true).Render(" "+m[2]+" ") + " "
 					hang = ind + len(m[2]) + 3
 				} else {
-					lead = strings.Repeat(" ", ind) + styleInk(inkPink).Bold(true).Render(m[2]+".") + " "
-					hang = ind + len(m[2]) + 2
+					lead = strings.Repeat(" ", ind) + styleInk(inkPink).Bold(true).Render(m[2]) + " "
+					hang = ind + len(m[2]) + 1
 				}
 				out = append(out, block(lead, hang, parseInline(m[3]), w)...)
 			case bulletRe.MatchString(line):
 				m := bulletRe.FindStringSubmatch(line)
-				ind := 2 * depthOf(len(m[1]))
+				ind := m0 + 4*depthOf(len(m[1]))
 				hang = ind + 2
 				mark, body := styleInk(inkPink).Render("◆"), m[2]
+				runs := []run(nil)
 				if t := taskRe.FindStringSubmatch(body); t != nil {
 					mark, body = paint(toneMuted, "☐"), t[2]
-					if tasks.total == 0 {
-						tasks.ind = ind
-					}
 					tasks.total++
+					runs = parseInline(body)
 					if t[1] != " " {
 						mark = paint(toneGood, "✔")
 						tasks.done++
+						// A done task has its text struck out, in gray.
+						for k := range runs {
+							if kd := runs[k].kind; kd == kindPlain || kd == kindBold || kd == kindEm {
+								runs[k].kind = kindStrike
+							}
+						}
 					}
+				} else {
+					runs = parseInline(body)
 				}
-				out = append(out, block(strings.Repeat(" ", ind)+mark+" ", hang, parseInline(body), w)...)
+				out = append(out, block(strings.Repeat(" ", ind)+mark+" ", hang, runs, w)...)
 			case hang > 0 && strings.HasPrefix(line, " "):
 				out = append(out, block(strings.Repeat(" ", hang), hang, parseInline(strings.TrimLeft(line, " ")), w)...)
 			default:
 				reset()
-				out = append(out, block("", 0, parseInline(line), w)...)
+				out = append(out, block(strings.Repeat(" ", m0), m0, parseInline(line), w)...)
 			}
 			if line != "" && tasks.total > 0 {
 				tasks.at = len(out)
@@ -731,23 +795,24 @@ func renderMarkdown(text string, w int, numbers numberStyle) []string {
 // styleInk is a style in a pink (or red) of the Markdown ink.
 func styleInk(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
 
-// horizontalRule is a line of dim pink with a ◆ in the middle (a plain line
-// when w is too small for the ◆).
+// horizontalRule is a line of dim pink ━ with a pink ◆ in the middle (only the
+// line when w is too small for the ◆).
 func horizontalRule(w int) string {
 	st := styleInk(inkPinkDim)
-	if w < 7 {
-		return st.Render(strings.Repeat("─", w))
+	if w < 3 {
+		return st.Render(strings.Repeat("━", w))
 	}
-	l := (w - 3) / 2
-	return st.Render(strings.Repeat("─", l) + " ◆ " + strings.Repeat("─", w-3-l))
+	l := (w - 1) / 2
+	return st.Render(strings.Repeat("━", l)) + styleInk(inkPink).Render("◆") + st.Render(strings.Repeat("━", w-1-l))
 }
 
-// quote is a quoted line: gray text after a pink bar, under a margin of spaces.
+// quote is a quoted line: italic text after a pink bar, under a margin of
+// spaces.
 func quote(margin, text string, w int) []string {
 	// The bar and one column of text must fit: a margin wider than that gives
 	// way, so blockWith does not cut the bar off the lines after the first.
 	margin = margin[:min(len(margin), max(w-3, 0))]
-	bar := margin + styleInk(inkPinkDim).Render("┃") + " "
+	bar := margin + styleInk(inkPink).Render("┃") + " "
 	runs := parseInline(text)
 	for i := range runs {
 		if runs[i].kind == kindPlain {
@@ -758,11 +823,14 @@ func quote(margin, text string, w int) []string {
 }
 
 // codeBox is a fenced code block: a box of the code ground as wide as w, a
-// number for each line, then the code. The language is a tag on a line of its
-// own above the code. A line that does not fit is cut and ends in "…". When w
-// has no room for the numbers, the code starts two columns in. A block with a
-// language that chroma knows is colored (highlight.go); any other is plain.
-func codeBox(lang string, lines []string, w int) []string {
+// number for each line, then the code. The language is a pink tag on a line of
+// its own above the code, and what follows it on the fence line (a file name)
+// is in gray after the tag; a block without a language has no such line. A
+// block without lines has one empty line of the ground. A line that does not
+// fit is cut and ends in "…". When w has no room for the numbers, the code
+// starts two columns in. A block with a language that chroma knows is colored
+// (highlight.go); any other is plain.
+func codeBox(lang, info string, lines []string, w int) []string {
 	numW := len(strconv.Itoa(len(lines)))
 	numbers := w >= numW+3+4
 	lead := 2
@@ -770,12 +838,15 @@ func codeBox(lang string, lines []string, w int) []string {
 		lead = numW + 3
 	}
 	inner := max(w-lead, 0)
-	bg := lipgloss.NewStyle().Background(colorCode)
+	bg := lipgloss.NewStyle().Background(inkCodeBlock)
 	var out []string
 	if label := ansi.Truncate(lang, max(w-3, 0), "…"); label != "" {
-		tag := kindBadge.style().Render(" " + label + " ")
-		pad := max(w-1-ansi.StringWidth(label)-2, 0)
-		out = append(out, ansi.Truncate(bg.Render(" ")+tag+bg.Render(strings.Repeat(" ", pad)), w, ""))
+		row := bg.Render(" ") + kindBadge.style().Render(" "+label+" ")
+		if room := w - ansi.StringWidth(label) - 4; info != "" && room >= 2 {
+			row += bg.Foreground(colorGray).Render(" " + ansi.Truncate(info, room-1, "…"))
+		}
+		row += bg.Render(strings.Repeat(" ", max(w-ansi.StringWidth(row), 0)))
+		out = append(out, ansi.Truncate(row, w, ""))
 	}
 	colored := highlight(lang, lines)
 	for i, l := range lines {
@@ -789,7 +860,7 @@ func codeBox(lang string, lines []string, w int) []string {
 		width := 0
 		var code strings.Builder
 		for _, s := range spans {
-			code.WriteString(codeInkStyle(s.ink).Background(colorCode).Render(s.text))
+			code.WriteString(codeInkStyle(s.ink).Background(inkCodeBlock).Render(s.text))
 			width += ansi.StringWidth(s.text)
 		}
 		if cut {
@@ -804,8 +875,8 @@ func codeBox(lang string, lines []string, w int) []string {
 		row := bg.Foreground(colorGray).Render(gutter) + code.String() + bg.Render(pad)
 		out = append(out, ansi.Truncate(row, w, ""))
 	}
-	if len(out) == 0 {
-		out = []string{ansi.Truncate(bg.Render(strings.Repeat(" ", w)), w, "")}
+	if len(lines) == 0 {
+		out = append(out, ansi.Truncate(bg.Render(strings.Repeat(" ", w)), w, ""))
 	}
 	return out
 }
@@ -854,15 +925,25 @@ func isTableStart(line, next string) bool {
 	return true
 }
 
-// table draws a table without lines: a header on a band of the table ground,
-// then the rows, two columns apart. When it is too wide for w the widest
-// columns are cut, and end in "…".
+// table draws a table without lines: a header on a band of the table head
+// ground, then the rows, every second one on a lighter ground, two columns
+// apart. When it is too wide for w the widest columns are cut, and end in "…".
 func table(header string, rows []string, w int) []string {
 	head := tableCells(header)
 	n := len(head)
+	// The ground of each line: the header's, none, the lighter one, none, ...
+	grounds := []color.Color{inkTableHead}
+	for i := range rows {
+		if i%2 == 1 {
+			grounds = append(grounds, inkTableRow)
+		} else {
+			grounds = append(grounds, nil)
+		}
+	}
 	cells := make([][]string, 0, len(rows)+1) // rendered, one line each
 	widths := make([]int, n)
 	add := func(cs []string, isHead bool) {
+		bg := grounds[len(cells)]
 		row := make([]string, n)
 		for i := range row {
 			if i >= len(cs) {
@@ -870,8 +951,8 @@ func table(header string, rows []string, w int) []string {
 			}
 			runs := parseInline(cs[i])
 			if isHead {
-				// The band is one style: the header is its text only.
-				runs = []run{{text: runsText(runs)}}
+				// The header is bold pink text only, so the band is one style.
+				runs = []run{{text: runsText(runs), kind: kindHeading}}
 			}
 			gs := glyphs(runs)
 			for k := range gs {
@@ -879,7 +960,7 @@ func table(header string, rows []string, w int) []string {
 					gs[k].s, gs[k].w = " ", 1
 				}
 			}
-			row[i] = renderCells(gs)
+			row[i] = renderCellsOn(gs, bg)
 			widths[i] = max(widths[i], ansi.StringWidth(row[i]))
 		}
 		cells = append(cells, row)
@@ -910,19 +991,30 @@ func table(header string, rows []string, w int) []string {
 		}
 		widths[widest]--
 	}
-	bandStyle := lipgloss.NewStyle().Bold(true).Foreground(inkPink).Background(inkTableHead)
+	headStyle := lipgloss.NewStyle().Background(inkTableHead)
 	var out []string
 	for ri, row := range cells {
-		parts := make([]string, n)
+		st := lipgloss.NewStyle()
+		if grounds[ri] != nil {
+			st = st.Background(grounds[ri])
+		}
+		if ri == 0 {
+			st = headStyle
+		}
+		var line strings.Builder
+		line.WriteString(st.Render(" "))
 		for i, c := range row {
 			c = ansi.Truncate(c, widths[i], "…")
-			parts[i] = c + strings.Repeat(" ", widths[i]-ansi.StringWidth(c))
+			if i > 0 {
+				line.WriteString(st.Render("  "))
+			}
+			line.WriteString(c)
+			if gap := widths[i] - ansi.StringWidth(c); gap > 0 {
+				line.WriteString(st.Render(strings.Repeat(" ", gap)))
+			}
 		}
-		line := " " + strings.Join(parts, "  ") + " "
-		if ri == 0 {
-			line = bandStyle.Render(line)
-		}
-		out = append(out, ansi.Truncate(line, w, ""))
+		line.WriteString(st.Render(" "))
+		out = append(out, ansi.Truncate(line.String(), w, ""))
 	}
 	return out
 }
@@ -947,44 +1039,83 @@ func runsText(runs []run) string {
 }
 
 // heading is a heading of the given level (1 to 3). A level 1 heading is a
-// band of pink with a heavy rule under it; a level 2 heading is followed by a
-// rule up to the width on its last line; a level 3 heading is pink text.
+// band as wide as w, on its own ground, with a ▍ before the text, and a blank
+// line after it; a level 2 heading is a ▌ and bold pink text, followed by a
+// heavy rule up to the width on its last line; a level 3 heading is a ▸ and
+// light pink text. The marks give way when w is too small. The marks of
+// inline text (`code`, links, ~~strike~~) are kept in every level.
 func heading(level int, text string, w int) []string {
 	runs := parseInline(text)
-	if level == 1 {
-		band := lipgloss.NewStyle().Bold(true).Foreground(colorBlack).Background(inkPink)
-		var out []string
-		for _, l := range layout(glyphs([]run{{text: runsText(runs)}}), max(w-2, 1)) {
-			var b strings.Builder
-			for _, c := range l {
-				b.WriteString(c.s)
-			}
-			out = append(out, ansi.Truncate(band.Render(" "+b.String()+" "), w, ""))
-		}
-		return append(out, styleInk(inkPinkDim).Render(strings.Repeat("━", w)))
+	markW := 2
+	if w < 4 {
+		markW = 0
+	}
+	pad := strings.Repeat(" ", markW)
+	k := kindHeading
+	switch level {
+	case 1:
+		k = kindH1
+	case 3:
+		k = kindH3
 	}
 	for i := range runs {
-		if k := runs[i].kind; k == kindPlain || k == kindEm {
-			runs[i].kind = kindHeading
+		if kd := runs[i].kind; kd == kindPlain || (kd == kindEm && level > 1) {
+			runs[i].kind = k
 		}
 	}
-	lines := layout(glyphs(runs), w)
+	lines := layout(glyphs(runs), max(w-markW, 1))
+	var markGlyph string
+	switch level {
+	case 1:
+		markGlyph = "▍"
+	case 2:
+		markGlyph = "▌"
+	default:
+		markGlyph = "▸"
+	}
+	mark := ""
+	if markW > 0 {
+		switch level {
+		case 1:
+			mark = lipgloss.NewStyle().Foreground(inkPink).Background(inkH1Ground).Render(markGlyph + " ")
+		case 2:
+			mark = kindHeading.style().Render(markGlyph + " ")
+		default:
+			mark = kindH3.style().Render(markGlyph + " ")
+		}
+	}
 	out := make([]string, len(lines))
 	for i, l := range lines {
-		out[i] = renderCells(l)
+		lead := mark
+		if i > 0 && level > 1 {
+			lead = pad
+		}
+		if level == 1 {
+			body := renderCellsOn(l, inkH1Ground)
+			used := markW
+			for _, c := range l {
+				used += c.w
+			}
+			fill := lipgloss.NewStyle().Background(inkH1Ground).Render(strings.Repeat(" ", max(w-used, 0)))
+			out[i] = ansi.Truncate(lead+body+fill, w, "")
+			continue
+		}
+		out[i] = ansi.Truncate(lead+renderCells(l), w, "")
 	}
-	if level > 2 {
-		return out
-	}
-	last := len(lines) - 1
-	used := 0
-	for _, c := range lines[last] {
-		used += c.w
-	}
-	if free := w - used - 1; free >= 1 {
-		out[last] += " " + styleInk(inkPinkDim).Render(strings.Repeat("─", free))
-	} else {
-		out = append(out, styleInk(inkPinkDim).Render(strings.Repeat("─", w)))
+	switch level {
+	case 1:
+		return append(out, "")
+	case 2:
+		last := len(lines) - 1
+		used := markW
+		for _, c := range lines[last] {
+			used += c.w
+		}
+		if free := w - used - 1; free >= 1 {
+			out[last] += " " + styleInk(inkPinkDim).Render(strings.Repeat("━", free))
+		} else {
+			out = append(out, styleInk(inkPinkDim).Render(strings.Repeat("━", w)))
+		}
 	}
 	return out
 }

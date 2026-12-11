@@ -39,15 +39,22 @@ var (
 	colorSelected color.Color = lipgloss.Color("#2e3a4d")
 )
 
-// The ink of Markdown: the pink of a heading, a number, a bullet and a rule,
-// and the red of an inline `code`. Only markdown.go uses these, and no state
-// is shown in them, so a pink or a red on the screen is never a status.
+// The ink of Markdown (G16): the pink of a heading, a number, a bullet and a
+// quote bar, the lilac of a link, and the red of an inline `code`. Only
+// markdown.go uses these, and no state is shown in them, so a pink, a lilac or
+// a red on the screen is never a status.
 var (
-	inkPink       color.Color = lipgloss.Color("212")     // headings, numbers, bullets, the h1 band
-	inkPinkDim    color.Color = lipgloss.Color("132")     // rules, the quote bar, tags, the N of M done line
+	inkPink       color.Color = lipgloss.Color("212")     // h2, numbers, bullets, quote bars, code tags
+	inkPinkDim    color.Color = lipgloss.Color("96")      // the rule of h2, the rule line
+	inkPinkLight  color.Color = lipgloss.Color("218")     // h3
+	inkLilac      color.Color = lipgloss.Color("183")     // links, issue references, the alt of an image
+	inkH1Ground   color.Color = lipgloss.Color("#3a1f38") // the band of h1
+	inkH1Text     color.Color = lipgloss.Color("#ffd7f0") // the text of h1
 	inkTableHead  color.Color = lipgloss.Color("#4a2a40") // the ground of a table header
+	inkTableRow   color.Color = lipgloss.Color("#21252e") // the ground of every second table row
 	inkCodeFg     color.Color = lipgloss.Color("210")     // an inline `code`
-	inkCodeGround color.Color = lipgloss.Color("#3b2229") // the shade behind an inline `code`
+	inkCodeGround color.Color = lipgloss.Color("#2e2430") // the shade behind an inline `code`
+	inkCodeBlock  color.Color = lipgloss.Color("#232731") // the ground of a fenced code block
 )
 
 // headerColors is the color of a section header: the name in the strong one,
