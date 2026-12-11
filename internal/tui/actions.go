@@ -25,6 +25,9 @@ type Actions interface {
 	// RequestFix asks the session of an issue that is in review to change
 	// its work; it continues the same session.
 	RequestFix(ctx context.Context, number int, text string) error
+	// RetryStartsOver says Retry of number starts from the first instruction,
+	// so the start screen takes a policy for it; false means it resumes.
+	RetryStartsOver(number int) (bool, error)
 	// Retry runs a failed session again.
 	Retry(ctx context.Context, number int, policy string) error
 	// Approve resumes the session of an issue stopped with a plan, with the
@@ -51,7 +54,10 @@ type actedMsg struct {
 	reopen *input
 	// reopenPlan is the plan screen to open again when a revision fails.
 	reopenPlan *planView
-	failed     string
+	// reopenStart is the start screen to open again, with what the user
+	// typed, when a start fails.
+	reopenStart *startView
+	failed      string
 }
 
 // openedMsg is the result of Open.
@@ -93,21 +99,20 @@ func (m Model) enter() (Model, tea.Cmd) {
 	case state.ActionOpenPlan:
 		m.plan = &planView{number: n}
 	case state.ActionStart:
-		return m.act("starting…", func() actedMsg {
-			queued, err := acts.Start(context.Background(), n, "")
-			switch {
-			case err != nil:
-				return actedMsg{err: err}
-			case queued:
-				return actedMsg{text: fmt.Sprintf("Queued a session for #%d.", n)}
-			}
-			return actedMsg{text: fmt.Sprintf("Started a session for #%d.", n)}
-		})
+		return m.openStart(is, a), nil
 	case state.ActionRetry:
-		return m.act("retrying…", func() actedMsg {
-			err := acts.Retry(context.Background(), n, "")
-			return actedMsg{text: fmt.Sprintf("Retrying the session for #%d.", n), err: err}
-		})
+		starts, err := acts.RetryStartsOver(n)
+		switch {
+		case err != nil:
+			m.msg, m.msgTone = oneLine(fmt.Sprintf("Could not read the session of #%d: %s", n, err)), toneAttention
+		case starts:
+			return m.openStart(is, a), nil
+		default:
+			return m.act("retrying…", func() actedMsg {
+				err := acts.Retry(context.Background(), n, "")
+				return actedMsg{text: fmt.Sprintf("Retrying the session for #%d.", n), err: err}
+			})
+		}
 	}
 	return m, nil
 }
@@ -136,6 +141,13 @@ func (m Model) acted(msg actedMsg) (Model, tea.Cmd) {
 			in := *msg.reopen
 			in.err = m.msg
 			m.input = &in
+		}
+		if msg.reopenStart != nil {
+			v := *msg.reopenStart
+			in := *v.input
+			in.err = m.msg
+			v.input = &in
+			m.start = &v
 		}
 		if msg.reopenPlan != nil {
 			p := *msg.reopenPlan

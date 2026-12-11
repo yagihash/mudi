@@ -181,6 +181,16 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 		p := &pump{t: t, m: m, pending: []tea.Cmd{m.Init()}}
 		t.Logf("start:\n%s", p.until("Not started 1", "first issue"))
 		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
+		t.Logf("start screen:\n%s", p.until("Start", "How should Claude handle it?", "enter start  shift+enter new line"))
+		for _, r := range "keep it small" {
+			p.send(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
+		p.send(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
+		for _, r := range "no new deps" {
+			p.send(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
+		t.Logf("typed:\n%s", p.until("▎keep it small", "▎no new deps█"))
+		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
 		t.Logf("started:\n%s", p.until("Started a session for #1.", "1 needs input"))
 		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
 		for _, r := range "B" {
@@ -198,7 +208,7 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 	}
 	b, _ := os.ReadFile(calls)
 	got := string(b)
-	for _, want := range []string{"--model m-x", "--append-system-prompt USERS-PROMPT", "Handle issue https://github.com/o/r/issues/1.", "--resume s1 -- B"} {
+	for _, want := range []string{"--model m-x", "--append-system-prompt USERS-PROMPT", "Handle issue https://github.com/o/r/issues/1.", "keep it small no new deps", "--resume s1 -- B"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("claude calls lack %q:\n%s", want, got)
 		}

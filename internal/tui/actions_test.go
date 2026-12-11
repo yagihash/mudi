@@ -19,10 +19,15 @@ type fakeActions struct {
 	calls  []string
 	queued bool
 	err    error
+	// startsOver is what RetryStartsOver says; policies are the policies Start
+	// and Retry were given.
+	startsOver bool
+	policies   []string
 }
 
-func (f *fakeActions) Start(_ context.Context, n int, _ string) (bool, error) {
+func (f *fakeActions) Start(_ context.Context, n int, policy string) (bool, error) {
 	f.calls = append(f.calls, fmt.Sprintf("Start(%d)", n))
+	f.policies = append(f.policies, policy)
 	return f.queued, f.err
 }
 func (f *fakeActions) Answer(_ context.Context, n int, text string) error {
@@ -33,8 +38,10 @@ func (f *fakeActions) RequestFix(_ context.Context, n int, text string) error {
 	f.calls = append(f.calls, fmt.Sprintf("RequestFix(%d,%q)", n, text))
 	return f.err
 }
-func (f *fakeActions) Retry(_ context.Context, n int, _ string) error {
+func (f *fakeActions) RetryStartsOver(int) (bool, error) { return f.startsOver, nil }
+func (f *fakeActions) Retry(_ context.Context, n int, policy string) error {
 	f.calls = append(f.calls, fmt.Sprintf("Retry(%d)", n))
+	f.policies = append(f.policies, policy)
 	return f.err
 }
 func (f *fakeActions) Approve(_ context.Context, n int) error {
@@ -108,6 +115,18 @@ func moveTo(m Model, n int) Model {
 	return m
 }
 
+// startFromList presses enter on the selected Not started issue, which opens
+// the start screen, types policy there and presses enter again.
+func startFromList(t *testing.T, m Model, policy string) (Model, tea.Cmd) {
+	t.Helper()
+	m, cmd := special(m, tea.KeyEnter)
+	if m.start == nil || cmd != nil {
+		t.Fatalf("enter did not open the start screen (start = %v)", m.start)
+	}
+	m = typeText(m, policy)
+	return special(m, tea.KeyEnter)
+}
+
 func lastMessage(m Model) string {
 	lines := strings.Split(strip(m.render()), "\n")
 	return strings.TrimSpace(lines[len(lines)-2])
@@ -120,7 +139,7 @@ func TestEnterStartsAndSaysWhetherItWasQueued(t *testing.T) {
 	}{{false, "Started a session for #2."}, {true, "Queued a session for #2."}} {
 		f := &fakeActions{queued: c.queued}
 		m := moveTo(newActing(t, f), 2)
-		m, cmd := special(m, tea.KeyEnter)
+		m, cmd := startFromList(t, m, "")
 		m = settle(t, m, cmd)
 		if got := strings.Join(f.calls, ","); got != "Start(2)" {
 			t.Errorf("calls = %s", got)
@@ -181,10 +200,10 @@ func TestOperationErrorIsOneLineOnTheMessageLine(t *testing.T) {
 		if key == "o" {
 			m, cmd = press(m, "o")
 		} else {
-			m, cmd = special(m, tea.KeyEnter)
+			m, cmd = startFromList(t, m, "")
 		}
 		m = settle(t, m, cmd)
-		got := lastMessage(m)
+		got := strip(m.render()) // for a failed start, the start screen shows the error
 		if !strings.Contains(got, "boom") || strings.ContainsAny(m.msg, "\x1b\n") {
 			t.Errorf("%s: message = %q", key, m.msg)
 		}
@@ -223,7 +242,7 @@ func TestAnswerOpensTheInputAndSendsOnce(t *testing.T) {
 func TestSecondEnterWhileSendingSendsNothing(t *testing.T) {
 	f := &fakeActions{}
 	m := moveTo(newActing(t, f), 2)
-	m, cmd := special(m, tea.KeyEnter)
+	m, cmd := startFromList(t, m, "")
 	m, again := special(m, tea.KeyEnter)
 	if again != nil {
 		t.Error("enter while busy started another operation")
@@ -367,7 +386,7 @@ func TestOutsideTextNeverReachesTheScreenWithControlOrDirectionCharacters(t *tes
 	m := load(t, New(listOf(is, nil), Options{MaxSessions: 3, Actions: f}))
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 14})
 	m = next.(Model)
-	m, cmd := special(m, tea.KeyEnter)
+	m, cmd := startFromList(t, m, "")
 	m = settle(t, m, cmd)
 	got := strip(m.render())
 	if !strings.Contains(got, "title") || !strings.Contains(got, "boom") {

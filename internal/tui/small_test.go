@@ -143,7 +143,7 @@ func TestTruncateCutsBetweenGraphemeClusters(t *testing.T) {
 func TestReloadAfterAnOperationKeepsBothMessages(t *testing.T) {
 	f := &fakeActions{}
 	m := moveTo(newActing(t, f), 2)
-	m, cmd := special(m, tea.KeyEnter)
+	m, cmd := startFromList(t, m, "")
 	next, read := m.Update(cmd()) // the operation ends; its read is running
 	m = next.(Model)
 	m, _ = press(m, "r") // r while that read runs
@@ -166,7 +166,7 @@ func TestReloadAfterAnOperationKeepsBothMessages(t *testing.T) {
 // only the operation's own words are the attention color.
 func TestReloadAfterAFailedOperationIsNotPaintedAsAttention(t *testing.T) {
 	f := &fakeActions{err: errors.New("boom")}
-	m := moveTo(newActing(t, f), 2)
+	m := moveTo(newActing(t, f), 5) // a failed session: enter retries it at once
 	m, cmd := special(m, tea.KeyEnter)
 	next, read := m.Update(cmd()) // the operation fails; its read is running
 	m = next.(Model)
