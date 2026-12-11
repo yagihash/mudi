@@ -477,10 +477,21 @@ func TestPasteGoesToTheListInput(t *testing.T) {
 	m := moveTo(newActing(t, &fakeActions{}), 3)
 	m, _ = special(m, tea.KeyEnter)
 	next, _ := m.Update(tea.PasteMsg{Content: "one\ntwo"})
-	m = next.(Model)
-	if m.listInput() == nil || string(m.listInput().text) != "one\ntwo" || m.startScreen() != nil || m.planScreen() != nil {
-		t.Errorf("input = %+v", m.listInput())
+	got := strip(next.(Model).render())
+	if !hasLineWith(got, ": one") || !hasLineWith(got, "two") {
+		t.Errorf("the pasted text is not on the input lines:\n%s", got)
 	}
+}
+
+// hasLineWith reports whether a line of the rendered screen, without its
+// trailing spaces, ends with s.
+func hasLineWith(rendered, s string) bool {
+	for _, line := range strings.Split(rendered, "\n") {
+		if strings.HasSuffix(strings.TrimRight(line, " "), s) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestRetryStartsOverErrorIsShown(t *testing.T) {

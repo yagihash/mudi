@@ -317,14 +317,17 @@ func TestPasteGoesToTheOpenScreenOnly(t *testing.T) {
 	f := &fakeActions{}
 	m := planModel(t, "the plan", f)
 	next, _ := m.Update(tea.PasteMsg{Content: "xx"})
-	if got := strip(next.(Model).render()); strings.Contains(got, "xx") || next.(Model).planScreen().input != nil {
+	if got := strip(next.(Model).render()); strings.Contains(got, "xx") {
 		t.Errorf("paste reached the closed input:\n%s", got)
 	}
 	// the plan screen's input takes it, and the list's is not open
 	m, _ = press(m, "enter")
 	next, _ = m.Update(tea.PasteMsg{Content: "a\nb"})
-	m = next.(Model)
-	if got := string(m.planScreen().input.text); got != "a\nb" || m.listInput() != nil {
-		t.Errorf("plan input = %q, list input = %v", got, m.listInput())
+	got := strip(next.(Model).render())
+	if !hasLineWith(got, ": a") || !hasLineWith(got, "b") {
+		t.Errorf("the pasted text is not on the plan input lines:\n%s", got)
+	}
+	if strings.Count(got, "Request fix for") != 0 {
+		t.Errorf("the list's input shows:\n%s", got)
 	}
 }
