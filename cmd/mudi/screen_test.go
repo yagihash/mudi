@@ -179,7 +179,7 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 	d.Exe = exe
 	d.Show = func(m tea.Model) error {
 		p := &pump{t: t, m: m, pending: []tea.Cmd{m.Init()}}
-		t.Logf("start:\n%s", p.until("Not started (1)", "first issue"))
+		t.Logf("start:\n%s", p.until("Not started 1", "first issue"))
 		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
 		t.Logf("started:\n%s", p.until("Started a session for #1.", "1 needs input"))
 		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -189,7 +189,7 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 		t.Logf("typing:\n%s", p.until("Answer #1: B"))
 		out(`{"type":"result","subtype":"success","is_error":false,"session_id":"s1","structured_output":{"status":"done","outcome":"commented"}}`)
 		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
-		t.Logf("done:\n%s", p.until("Sent the answer for #1.", "Done (1)"))
+		t.Logf("done:\n%s", p.until("Sent the answer for #1.", "Done 1"))
 		return nil
 	}
 	var errOut bytes.Buffer
@@ -250,7 +250,7 @@ func planScreen(t *testing.T, claudeOut string, steps func(p *pump, d screenDeps
 	}
 	d.Show = func(m tea.Model) error {
 		p := &pump{t: t, m: m, pending: []tea.Cmd{m.Init()}}
-		t.Logf("list:\n%s", p.until("In progress (1)", "needs input", "enter review plan"))
+		t.Logf("list:\n%s", p.until("In progress 1", "needs input", "enter review plan"))
 		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
 		t.Logf("plan screen:\n%s", p.until("Plan", "change repo b", "a approve  x reject  enter request changes  esc back"))
 		steps(p, d)
@@ -267,9 +267,9 @@ func planScreen(t *testing.T, claudeOut string, steps func(p *pump, d screenDeps
 func TestScreenRejectsAPlanEndToEnd(t *testing.T) {
 	d, fake, calls := planScreen(t, `{}`, func(p *pump, d screenDeps) {
 		p.send(tea.KeyPressMsg{Code: 'x', Text: "x"})
-		t.Logf("rejected:\n%s", p.until("Rejected the plan for #1.", "In progress (1)"))
+		t.Logf("rejected:\n%s", p.until("Rejected the plan for #1.", "In progress 1"))
 		p.send(tea.KeyPressMsg{Code: 'r', Text: "r"})
-		t.Logf("reloaded:\n%s", p.until("Done (1)", "Rejected"))
+		t.Logf("reloaded:\n%s", p.until("Done 1", "Rejected"))
 	})
 	if calls != "" {
 		t.Errorf("claude ran for a reject:\n%s", calls)
@@ -288,7 +288,7 @@ func TestScreenApprovesAPlanEndToEnd(t *testing.T) {
 			p.send(tea.KeyPressMsg{Code: 'a', Text: "a"})
 			t.Logf("approved:\n%s", p.until("Approved the plan for #1."))
 			p.send(tea.KeyPressMsg{Code: 'r', Text: "r"})
-			t.Logf("reloaded:\n%s", p.until("Done (1)", "commented"))
+			t.Logf("reloaded:\n%s", p.until("Done 1", "commented"))
 		})
 	if !strings.Contains(calls, "--resume s1 -- "+launch.ApprovalPrompt) {
 		t.Errorf("claude calls:\n%s", calls)

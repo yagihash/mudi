@@ -46,7 +46,7 @@ func listOf(is []state.Issue, err error) Lister {
 func TestSectionsAreShownInOrder(t *testing.T) {
 	m := load(t, newTest(listOf(issuesAllSections(t), nil)))
 	got := strip(m.render())
-	want := []string{"In review (1)", "in review", "Not started (1)", "fresh", "In progress (1)", "working", "Done (1)", "done one"}
+	want := []string{"In review 1", "in review", "Not started 1", "fresh", "In progress 1", "working", "Done 1", "done one"}
 	last := -1
 	for _, w := range want {
 		i := strings.Index(got, w)
@@ -59,7 +59,7 @@ func TestSectionsAreShownInOrder(t *testing.T) {
 
 func TestEmptySectionHasNoHeader(t *testing.T) {
 	m := load(t, newTest(listOf([]state.Issue{{Number: 1, Title: "x"}}, nil)))
-	if got := strip(m.render()); strings.Contains(got, "Done") || !strings.Contains(got, "Not started (1)") {
+	if got := strip(m.render()); strings.Contains(got, "Done") || !strings.Contains(got, "Not started 1") {
 		t.Errorf("unexpected screen:\n%s", got)
 	}
 }

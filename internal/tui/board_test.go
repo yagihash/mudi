@@ -66,7 +66,7 @@ func TestScreenFromTheFakeGitHubAndWorktreeRecords(t *testing.T) {
 	plain := ansi.ReplaceAllString(raw, "")
 
 	order := []string{"mudi", "o/r", "1 needs input", "0/3 running",
-		"In review (1)", "#124", "Not started (1)", "#7", "In progress (1)", "#123", "…", "◐ needs input"}
+		"In review 1", "#124", "Not started 1", "#7", "In progress 1", "#123", "…", "◐ needs input"}
 	last := -1
 	for _, w := range order {
 		i := strings.Index(plain[max(last, 0):], w)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/sessionlog"
@@ -389,15 +390,18 @@ func (m Model) bodyHeight() (h int, limited bool) {
 	return max(m.height-m.chrome(), 0), true
 }
 
-// bodyLines is a header line per section that has issues, then its rows. It
-// also says which line holds the cursor.
+// bodyLines is a header line per section that has issues, then its rows, with
+// an empty line between sections. It also says which line holds the cursor.
 func (m Model) bodyLines(width int) (lines []string, cursorLine int) {
 	layout := NewLayout(m.issues, width)
 	var current state.Section
 	for i, is := range m.issues {
 		if sec := state.SectionOf(is); sec != current {
+			if current != 0 {
+				lines = append(lines, "")
+			}
 			current = sec
-			lines = append(lines, m.sectionHeader(sec))
+			lines = append(lines, m.sectionHeader(sec, width))
 		}
 		if i == m.cursor {
 			cursorLine = len(lines)
@@ -407,12 +411,21 @@ func (m Model) bodyLines(width int) (lines []string, cursorLine int) {
 	return lines, cursorLine
 }
 
-func (m Model) sectionHeader(sec state.Section) string {
+// sectionHeader is the name in bold, the count and a rule to the end of width.
+func (m Model) sectionHeader(sec state.Section, width int) string {
 	n := 0
 	for _, is := range m.issues {
 		if state.SectionOf(is) == sec {
 			n++
 		}
 	}
-	return paint(toneMuted, fmt.Sprintf("%s (%d)", sec, n))
+	strong, faint := headerColors(sec)
+	name, count := sec.String(), fmt.Sprintf(" %d ", n)
+	rule := max(width-lipgloss.Width(name)-lipgloss.Width(count), 0)
+	line := lipgloss.NewStyle().Bold(true).Foreground(strong).Render(name) +
+		lipgloss.NewStyle().Foreground(faint).Render(count+strings.Repeat("─", rule))
+	if width > 0 {
+		line = lipgloss.NewStyle().MaxWidth(width).Render(line)
+	}
+	return line
 }

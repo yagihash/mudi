@@ -55,25 +55,27 @@ func NewLayout(issues []state.Issue, width int) Layout {
 	return l
 }
 
-// Row renders one issue as one line of exactly Layout's width at most.
+// Row renders one issue as one line of exactly Layout's width at most. The
+// cursor row has the selected background under every cell, spaces included,
+// and a bold title.
 func (l Layout) Row(is state.Issue, cursor bool) string {
-	mark := " "
+	mark := paintOn(toneNone, " ", cursor)
 	if cursor {
-		mark = paint(toneBusy, cursorMark)
+		mark = paintOn(toneBusy, cursorMark, true)
 	}
 	plain := truncate(textsafe.Line(is.Title), l.titleW)
 	title := plain
 	if cursor {
-		title = lipgloss.NewStyle().Bold(true).Render(plain)
+		title = lipgloss.NewStyle().Bold(true).Background(colorSelected).Render(plain)
 	}
-	sp := strings.Repeat(" ", gap)
+	sp := paintOn(toneNone, strings.Repeat(" ", gap), cursor)
 	line := mark + sp +
-		pad(cell{text: numberText(is), tone: toneMuted}, l.numW) + sp +
-		title + strings.Repeat(" ", max(l.titleW-lipgloss.Width(plain), 0)) + sp +
-		pad(sessionCell(is), sessionWidth) + sp +
-		pad(outcomeCell(is), outcomeWidth) + sp +
-		pad(prCell(is), prWidth) + sp +
-		pad(subCell(is), l.subW)
+		pad(cell{text: numberText(is), tone: toneMuted}, l.numW, cursor) + sp +
+		title + paintOn(toneNone, strings.Repeat(" ", max(l.titleW-lipgloss.Width(plain), 0)), cursor) + sp +
+		pad(sessionCell(is), sessionWidth, cursor) + sp +
+		pad(outcomeCell(is), outcomeWidth, cursor) + sp +
+		pad(prCell(is), prWidth, cursor) + sp +
+		pad(subCell(is), l.subW, cursor)
 	if l.width > 0 {
 		line = lipgloss.NewStyle().MaxWidth(l.width).Render(line)
 	}
@@ -140,14 +142,15 @@ func subCell(is state.Issue) cell {
 }
 
 // pad paints a cell and fills the rest of width with plain spaces, so a
-// background color does not run into the padding.
-func pad(c cell, width int) string {
+// background color does not run into the padding. On the selected row the
+// spaces have the selected background.
+func pad(c cell, width int, on bool) string {
 	w := lipgloss.Width(c.text)
 	if w > width {
 		c.text = truncate(c.text, width)
 		w = lipgloss.Width(c.text)
 	}
-	return paint(c.tone, c.text) + strings.Repeat(" ", max(width-w, 0))
+	return paintOn(c.tone, c.text, on) + paintOn(toneNone, strings.Repeat(" ", max(width-w, 0)), on)
 }
 
 // truncate cuts s to width display columns and marks the cut with "…". It

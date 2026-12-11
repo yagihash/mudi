@@ -253,17 +253,17 @@ func TestStartAnswerDoneAndTheWorktreeIsCleared(t *testing.T) {
 	r := w.reloader(3, time.Hour)
 	s := newScreen(t, w, r, 3)
 
-	s.until("Not started (2)")
+	s.until("Not started 2")
 	s.key("enter")
 	s.until("Started a session for #1.")
-	s.until("1 needs input", "In progress (1)", "Not started (1)")
+	s.until("1 needs input", "In progress 1", "Not started 1")
 
 	s.key("enter") // answer
 	s.typeText("use B")
 	w.output(finish)
 	s.key("enter")
 	s.until("Sent the answer for #1.")
-	s.until("Done (1)", "Not started (1)")
+	s.until("Done 1", "Not started 1")
 	// The sweep removed the worktree and kept the Done record, so #1 stays Done.
 	wt := workspace.WorktreePath(w.data, repo, 1)
 	deadline := time.Now().Add(5 * time.Second)
@@ -274,13 +274,13 @@ func TestStartAnswerDoneAndTheWorktreeIsCleared(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the worktree of the Done issue is still there")
 		}
-		s.until("Done (1)")
+		s.until("Done 1")
 		time.Sleep(10 * time.Millisecond)
 	}
 	if _, ok, err := done.Load(w.data, repo, 1); err != nil || !ok {
 		t.Errorf("Done record = %v, %v", ok, err)
 	}
-	s.until("Done (1)", "Not started (1)")
+	s.until("Done 1", "Not started 1")
 	if got := w.calls(); len(got) != 2 {
 		t.Errorf("claude ran %v, want twice (start, answer) in issue-1", got)
 	}
@@ -297,7 +297,7 @@ func TestAtTheLimitTheSecondIsQueuedAndStartsWhenTheFirstEnds(t *testing.T) {
 	r := w.reloader(1, time.Hour)
 	s := newScreen(t, w, r, 1)
 
-	s.until("Not started (2)")
+	s.until("Not started 2")
 	s.key("enter") // #1 runs (its claude waits at its gate)
 	s.until("Started a session for #1.", "1/1 running")
 	s.key("k") // the screen lists Not started (#2) above In progress (#1)
@@ -331,18 +331,18 @@ func TestRReadsGitHubAtOnceAndTheTimerDoesNot(t *testing.T) {
 	w.issues(1)
 	r := w.reloader(3, time.Hour)
 	s := newScreen(t, w, r, 3)
-	s.until("Not started (1)")
+	s.until("Not started 1")
 
 	w.issues(2) // GitHub changed
 	for i := 0; i < 5; i++ {
-		s.until("Not started (1)")
+		s.until("Not started 1")
 		time.Sleep(10 * time.Millisecond)
 	}
 	if n := len(w.fake.Searches()); n != 1 {
 		t.Fatalf("GitHub was searched %d times while the timer ran, want 1", n)
 	}
 	s.key("r")
-	s.until("Not started (2)")
+	s.until("Not started 2")
 	if n := len(w.fake.Searches()); n != 2 {
 		t.Errorf("GitHub was searched %d times, want 2", n)
 	}
@@ -353,11 +353,11 @@ func TestAFailedReadOfGitHubKeepsTheLastIssuesAndSaysSo(t *testing.T) {
 	w.issues(1)
 	r := w.reloader(3, 0) // every read goes to GitHub
 	s := newScreen(t, w, r, 3)
-	s.until("Not started (1)")
+	s.until("Not started 1")
 
 	w.fake.FailNext("POST", "/graphql", 500)
 	s.key("r")
-	s.until("could not read", "Not started (1)")
+	s.until("could not read", "Not started 1")
 	s.key("r")
 	s.until("reloaded: 1 issues")
 }

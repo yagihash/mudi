@@ -78,7 +78,7 @@ func TestSectionHeaderStaysWithTheCursorOnAnyFirstRow(t *testing.T) {
 		m := sized(load(t, newTest(listOf(is, nil))), 80, h)
 		for i := range is {
 			got := strip(m.render())
-			if i == 3 && !strings.Contains(got, "In progress (3)") {
+			if i == 3 && !strings.Contains(got, "In progress 3") {
 				t.Errorf("height %d: first row of a section without its header:\n%s", h, got)
 			}
 			if !strings.Contains(got, cursorMark) {
