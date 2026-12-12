@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.6.0](https://github.com/yagihash/mudi/compare/v0.5.0...v0.6.0) - 2026-12-11
+
+### Features
+- feat(tui): show HTML tags in Markdown as their look by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/177
+### Bug Fixes
+- fix(tui): count a task list split by blank lines as one list by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/178
+- fix(tui): keep list items whole around HTML block tags; tags in <code>/<kbd> are text by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/179
+- fix(tui): keep words apart and items whole around block tags in list items by @yagihash-cage-developer[bot] in https://github.com/yagihash/mudi/pull/181
+
 ## [v0.5.0](https://github.com/yagihash/mudi/compare/v0.4.0...v0.5.0) - 2026-12-11
 
 ### Features
