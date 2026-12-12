@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.6.1](https://github.com/yagihash/mudi/compare/v0.6.0...v0.6.1) - 2026-12-12
+
+### Other changes
+- ci: list uncategorized changes under Other changes by @yagihash in https://github.com/yagihash/mudi/pull/182
+
 ## [v0.6.0](https://github.com/yagihash/mudi/compare/v0.5.0...v0.6.0) - 2026-12-11
 
 ### Features
