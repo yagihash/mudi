@@ -187,16 +187,34 @@ func startLocked(o Options, prev session.Record, hasPrev, fromQueue bool) error 
 	}
 }
 
+// lock takes the worktree's launch.lock. The holder before may have removed
+// the worktree (a sweep of a Done issue that is being started again): the
+// lock then held is of a file that is gone, so the directory is made again and
+// the lock taken again on the file that is there now.
 func lock(worktree string) (unlock func(), err error) {
-	f, err := os.OpenFile(filepath.Join(session.Dir(worktree), "launch.lock"), os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return nil, fmt.Errorf("launch: %w", err)
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	path := filepath.Join(session.Dir(worktree), "launch.lock")
+	for {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return nil, fmt.Errorf("launch: %w", err)
+		}
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+		if err != nil {
+			return nil, fmt.Errorf("launch: %w", err)
+		}
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("launch: %w", err)
+		}
+		held, herr := f.Stat()
+		now, nerr := os.Stat(path)
+		if herr == nil && nerr == nil && os.SameFile(held, now) {
+			return func() { _ = f.Close() }, nil // closing releases the lock
+		}
 		f.Close()
-		return nil, fmt.Errorf("launch: %w", err)
+		if herr != nil {
+			return nil, fmt.Errorf("launch: %w", herr)
+		}
 	}
-	return func() { _ = f.Close() }, nil // closing releases the lock
 }
 
 // stamp identifies one write of a record: the record is replaced atomically,

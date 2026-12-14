@@ -693,3 +693,42 @@ func retry(t *testing.T, o Options) error {
 	_, err := Queue{DataDir: data, Repo: repo, Max: 100, Exe: o.Exe}.Retry(7, o)
 	return err
 }
+
+// A lock taken while the holder before removes the worktree (a sweep of a
+// Done issue that is being started again) holds the launch.lock that is there
+// afterwards, in a worktree that exists, not the removed file.
+func TestLockAfterTheWorktreeWasRemovedHoldsTheNewLockFile(t *testing.T) {
+	wt := filepath.Join(t.TempDir(), "issue-7")
+	unlock, err := lock(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := make(chan struct{})
+	got := make(chan func(), 1)
+	go func() {
+		close(opened)
+		u, err := lock(wt)
+		if err != nil {
+			t.Error(err)
+		}
+		got <- u
+	}()
+	<-opened
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	u := <-got
+	if u == nil {
+		return
+	}
+	defer u()
+	f, err := os.OpenFile(filepath.Join(session.Dir(wt), "launch.lock"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatalf("the lock file is not there: %v", err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+		t.Error("the lock file that is there is not held")
+	}
+}

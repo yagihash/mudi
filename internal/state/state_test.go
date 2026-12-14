@@ -41,7 +41,7 @@ func TestSectionAndEnterAction(t *testing.T) {
 	add("queued", Queued(), InProgress, ActionNone)
 	add("needs input", ni, InProgress, ActionAnswer)
 	for _, o := range []Outcome{Commented, NeedsHuman, Unclear} {
-		add("ended "+o.String(), endedSession(t, o), Done, ActionNone)
+		add("ended "+o.String(), endedSession(t, o), Done, ActionRestart)
 	}
 	add("ended Failed", endedSession(t, Failed), InProgress, ActionRetry)
 	add("ended Rejected", endedSession(t, Rejected), Done, ActionNone)
@@ -54,7 +54,7 @@ func TestSectionAndEnterAction(t *testing.T) {
 		name:    "ended PRs opened",
 		session: endedSession(t, PRsOpened),
 		section: map[string]Section{"none": Done, "someOpen": InReview, "allClosed": Done},
-		action:  map[string]Action{"none": ActionNone, "someOpen": ActionRequestFix, "allClosed": ActionNone},
+		action:  map[string]Action{"none": ActionRestart, "someOpen": ActionRequestFix, "allClosed": ActionRestart},
 	})
 
 	for _, tc := range cases {

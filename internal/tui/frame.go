@@ -70,6 +70,8 @@ func (m Model) enterKey() string {
 		switch state.EnterAction(m.issues[m.cursor]) {
 		case state.ActionStart:
 			label = "start"
+		case state.ActionRestart:
+			label = "restart"
 		case state.ActionAnswer:
 			label = "answer"
 		case state.ActionRequestFix:

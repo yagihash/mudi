@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yagihash/mudi/internal/config"
+	donerec "github.com/yagihash/mudi/internal/done"
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
@@ -691,5 +692,53 @@ func TestRetryStartsOverIsFalseWithoutARecord(t *testing.T) {
 	e := newEnv(t)
 	if got, err := e.actions(3).RetryStartsOver(9); err != nil || got {
 		t.Errorf("RetryStartsOver = %v, %v", got, err)
+	}
+}
+
+// A Done issue is started again (state.ActionRestart) with Start: what the
+// ended session left, its worktree with the record or only the Done record
+// after a sweep, does not stop a new session, which does not resume the old one.
+func TestStartOnADoneIssueStartsANewSessionWithThePolicy(t *testing.T) {
+	for _, swept := range []bool{false, true} {
+		name := "worktree left"
+		if swept {
+			name = "swept"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.output(done)
+			a := e.actions(3)
+			if _, err := a.Start(context.Background(), 7, ""); err != nil {
+				t.Fatal(err)
+			}
+			if o, _ := state.OutcomeOf(e.waitKind(7, state.KindEnded)); o != state.Commented {
+				t.Fatalf("outcome = %v", o)
+			}
+			if swept {
+				dr, err := donerec.New("sess-1", state.Commented, time.Now())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := donerec.Save(e.data, a.Queue.Repo, 7, dr); err != nil {
+					t.Fatal(err)
+				}
+				if err := workspace.RemoveWorktree(context.Background(), e.data, a.Queue.Repo, 7); err != nil {
+					t.Fatal(err)
+				}
+				if o, _ := state.OutcomeOf(e.read(7)); o != state.Commented {
+					t.Fatalf("after the sweep the issue is %v", e.read(7))
+				}
+			}
+			e.output(question)
+			if _, err := a.Start(context.Background(), 7, "reply to the new comment"); err != nil {
+				t.Fatal(err)
+			}
+			e.waitKind(7, state.KindNeedsInput)
+			c := e.calls()
+			want := "Handle issue https://github.com/o/r/issues/7.  " + launch.PolicyHeading + " reply to the new comment"
+			if len(c) != 2 || strings.Contains(c[1], "--resume") || !strings.Contains(c[1], want) {
+				t.Errorf("calls = %q, want a fresh second start containing %q", c, want)
+			}
+		})
 	}
 }

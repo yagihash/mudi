@@ -302,6 +302,70 @@ func TestRequestFixKeepsTheInputOfTheList(t *testing.T) {
 	}
 }
 
+func TestEnterOnDoneOpensTheRestartScreenAndStartsANewSessionWithTheRequest(t *testing.T) {
+	f := &fakeActions{}
+	m := moveTo(newActing(t, f), 1) // done, commented
+	m, cmd := special(m, tea.KeyEnter)
+	if m.composeScreen() == nil || m.composeScreen().action != state.ActionRestart || cmd != nil || len(f.calls) != 0 {
+		t.Fatalf("restart = %+v, cmd = %v, calls = %q", m.composeScreen(), cmd, f.calls)
+	}
+	lines := strings.Split(strip(m.render()), "\n")
+	if !strings.HasSuffix(lines[0], "Restart") {
+		t.Errorf("top line %q does not end with Restart", lines[0])
+	}
+	if got := strip(m.render()); !strings.Contains(got, "What should Claude do this time?") ||
+		!strings.Contains(got, "enter start  shift+enter new line") {
+		t.Errorf("screen:\n%s", got)
+	}
+	m = typeText(m, "reply to the new comment")
+	m, cmd = special(m, tea.KeyEnter)
+	if m.composeScreen() != nil {
+		t.Error("the restart screen stayed")
+	}
+	m = settle(t, m, cmd)
+	if got := strings.Join(f.calls, ","); got != "Start(1)" || f.policies[0] != "reply to the new comment" {
+		t.Errorf("calls = %s, policies = %q", got, f.policies)
+	}
+	if got := lastMessage(m); got != "Started a session for #1." {
+		t.Errorf("message = %q", got)
+	}
+}
+
+func TestFailedRestartOpensTheRestartScreenAgainWithTheTypedText(t *testing.T) {
+	f := &fakeActions{err: errors.New("no slot")}
+	m := moveTo(newActing(t, f), 1)
+	m, _ = special(m, tea.KeyEnter)
+	m = typeText(m, "keep me")
+	m, cmd := special(m, tea.KeyEnter)
+	m = settle(t, m, cmd)
+	v := m.composeScreen()
+	if v == nil || v.action != state.ActionRestart || string(v.input.text) != "keep me" {
+		t.Fatalf("restart = %+v", v)
+	}
+	if got := strip(m.render()); !strings.Contains(got, "Could not start the session for #1: no slot") {
+		t.Errorf("screen:\n%s", got)
+	}
+}
+
+func TestRestartScreenClosesWhenTheIssueIsNoLongerDone(t *testing.T) {
+	m := moveTo(newActing(t, &fakeActions{}), 1)
+	m, _ = special(m, tea.KeyEnter)
+	next, _ := m.Update(loadedMsg{issues: []state.Issue{{Number: 1, Title: "done", Session: state.Running()}}, kind: loadPeriodic})
+	if next.(Model).composeScreen() != nil {
+		t.Error("the restart screen stayed after the issue started running")
+	}
+}
+
+func TestEnterOnARejectedPlanDoesNothing(t *testing.T) {
+	f := &fakeActions{}
+	is := []state.Issue{{Number: 1, Title: "rejected", Session: mustEnded(t, state.Rejected)}}
+	m := load(t, New(listOf(is, nil), Options{MaxSessions: 3, Actions: f}))
+	m, cmd := special(m, tea.KeyEnter)
+	if m.screen != nil || cmd != nil || len(f.calls) != 0 {
+		t.Errorf("screen = %v, cmd = %v, calls = %q", m.screen, cmd, f.calls)
+	}
+}
+
 func TestStartPgUpMovesAfterTheInputShrinks(t *testing.T) {
 	m := startModel(t, numberedBody(30), 60, 14)
 	rng := func(m Model) string {

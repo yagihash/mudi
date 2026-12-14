@@ -93,14 +93,14 @@ func TestList(t *testing.T) {
 			name:    "prs opened, all sub-issues closed",
 			subs:    []githubtest.SubIssue{closedSub(100), closedSub(101)},
 			record:  func() (session.Record, error) { return session.NewWritten("sid", "out", prs) },
-			section: state.Done, action: state.ActionNone,
+			section: state.Done, action: state.ActionRestart,
 		},
 		{
 			name: "commented",
 			record: func() (session.Record, error) {
 				return session.NewWritten("sid", "out", result.Done{Outcome: result.Commented})
 			},
-			section: state.Done, action: state.ActionNone,
+			section: state.Done, action: state.ActionRestart,
 		},
 		{
 			name:    "dead runner",
