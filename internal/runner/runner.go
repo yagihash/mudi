@@ -41,7 +41,7 @@ var ErrAlreadyRunning = errors.New("runner: a session is already running in this
 type Publisher interface {
 	AddLabels(ctx context.Context, repo config.Repo, n int, labels []string) error
 	AddComment(ctx context.Context, repo config.Repo, n int, key, body string) (bool, error)
-	CreateSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string) (string, error)
+	CreateSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string, extra config.SubIssue) (string, error)
 }
 
 // Options describes one run.
@@ -64,6 +64,8 @@ type Options struct {
 	Mode session.Mode
 	// Model is passed with --model when non-empty.
 	Model string
+	// SubIssue is what each sub-issue the session proposes is created with.
+	SubIssue config.SubIssue
 }
 
 // Args returns the arguments passed to claude. sessionID is only used when
@@ -215,7 +217,7 @@ func (o Options) resumeWithSubIssues(ctx context.Context, rec session.Record, su
 	urls := make([]string, 0, len(sub.Issues))
 	for i, s := range sub.Issues {
 		key := markKey("sub", rec.SessionID(), strconv.Itoa(i), s.Title, s.Body)
-		u, err := o.GitHub.CreateSubIssue(ctx, o.Repo, o.Issue, key, s.Title, s.Body)
+		u, err := o.GitHub.CreateSubIssue(ctx, o.Repo, o.Issue, key, s.Title, s.Body, o.SubIssue)
 		if err != nil {
 			return session.Record{}, err
 		}

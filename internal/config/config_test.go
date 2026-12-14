@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -22,7 +23,33 @@ func TestParse(t *testing.T) {
 			if _, ok := c.Model.Name(); ok {
 				t.Error("model should be unset")
 			}
+			if len(c.SubIssue.Labels) != 0 || !slices.Equal(c.SubIssue.Assignees, []string{Me}) {
+				t.Errorf("sub-issue = %+v, want no labels and assignee @me", c.SubIssue)
+			}
 		}},
+		{"sub-issue labels and assignees", "sub_issue_labels = [\"mudi\", \"good first issue\"]\nsub_issue_assignees = [\"@me\", \"octocat\"]\n", "", func(t *testing.T, c Config) {
+			if !slices.Equal(c.SubIssue.Labels, []string{"mudi", "good first issue"}) || !slices.Equal(c.SubIssue.Assignees, []string{"@me", "octocat"}) {
+				t.Errorf("sub-issue = %+v", c.SubIssue)
+			}
+		}},
+		{"empty sub-issue assignees means none", "sub_issue_assignees = []\n", "", func(t *testing.T, c Config) {
+			if len(c.SubIssue.Assignees) != 0 {
+				t.Errorf("assignees = %q, want none", c.SubIssue.Assignees)
+			}
+		}},
+		{"empty sub-issue labels", "sub_issue_labels = []\n", "", func(t *testing.T, c Config) {
+			if len(c.SubIssue.Labels) != 0 || !slices.Equal(c.SubIssue.Assignees, []string{Me}) {
+				t.Errorf("sub-issue = %+v", c.SubIssue)
+			}
+		}},
+		{"empty sub-issue label", "sub_issue_labels = [\"a\", \"\"]\n", "sub_issue_labels: item 2 is empty", nil},
+		{"blank sub-issue assignee", "sub_issue_assignees = [\" \"]\n", "sub_issue_assignees: item 1 is empty", nil},
+		{"duplicate sub-issue label", "sub_issue_labels = [\"Bug\", \"bug\"]\n", "sub_issue_labels:", nil},
+		{"duplicate sub-issue assignee", "sub_issue_assignees = [\"@me\", \"@me\"]\n", "sub_issue_assignees:", nil},
+		{"newline in sub-issue label", "sub_issue_labels = [\"a\\nb\"]\n", "sub_issue_labels:", nil},
+		{"tab in sub-issue assignee", "sub_issue_assignees = [\"a\\tb\"]\n", "sub_issue_assignees:", nil},
+		{"sub-issue labels not a list", "sub_issue_labels = \"bug\"\n", "sub_issue_labels", nil},
+		{"sub-issue assignees not strings", "sub_issue_assignees = [1]\n", "sub_issue_assignees", nil},
 		{"all fields", "repo = \"a/b\"\nquery = \"is:open\"\nmax_sessions = 5\nmodel = \"opus\"\n", "", func(t *testing.T, c Config) {
 			m, ok := c.Model.Name()
 			if c.Repo != (Repo{"a", "b"}) || !c.HasRepo || c.Query != "is:open" || c.MaxSessions != 5 || m != "opus" || !ok {

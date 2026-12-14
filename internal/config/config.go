@@ -22,6 +22,8 @@ import (
 const (
 	DefaultQuery       = "is:open assignee:@me no:parent-issue"
 	DefaultMaxSessions = 3
+	// Me stands for the user the token belongs to in sub_issue_assignees.
+	Me = "@me"
 )
 
 // Repo is a GitHub repository.
@@ -66,18 +68,30 @@ type Config struct {
 	Query       string
 	MaxSessions int
 	Model       Model
+	SubIssue    SubIssue
+}
+
+// SubIssue is what a sub-issue mudi creates is given when it is created.
+// Labels and Assignees are names as GitHub knows them; an assignee of Me is
+// the user the token belongs to. Empty lists give none.
+type SubIssue struct {
+	Labels    []string
+	Assignees []string
 }
 
 type raw struct {
-	Repo        *string `toml:"repo"`
-	Query       *string `toml:"query"`
-	MaxSessions *int    `toml:"max_sessions"`
-	Model       *string `toml:"model"`
+	Repo              *string   `toml:"repo"`
+	Query             *string   `toml:"query"`
+	MaxSessions       *int      `toml:"max_sessions"`
+	Model             *string   `toml:"model"`
+	SubIssueLabels    *[]string `toml:"sub_issue_labels"`
+	SubIssueAssignees *[]string `toml:"sub_issue_assignees"`
 }
 
-// Defaults returns the configuration used when there is no file.
+// Defaults returns the configuration used when there is no file. A sub-issue
+// is assigned to the user running mudi and has no labels.
 func Defaults() Config {
-	return Config{Query: DefaultQuery, MaxSessions: DefaultMaxSessions}
+	return Config{Query: DefaultQuery, MaxSessions: DefaultMaxSessions, SubIssue: SubIssue{Assignees: []string{Me}}}
 }
 
 // Path returns the config file path: $XDG_CONFIG_HOME/mudi/config.toml, or
@@ -151,7 +165,45 @@ func Parse(data []byte) (Config, error) {
 	if r.Model != nil && *r.Model != "" {
 		c.Model = Model{name: *r.Model, set: true}
 	}
+	if r.SubIssueLabels != nil {
+		if err := checkNames(*r.SubIssueLabels); err != nil {
+			return Config{}, fmt.Errorf("sub_issue_labels: %w", err)
+		}
+		c.SubIssue.Labels = *r.SubIssueLabels
+	}
+	if r.SubIssueAssignees != nil {
+		if err := checkNames(*r.SubIssueAssignees); err != nil {
+			return Config{}, fmt.Errorf("sub_issue_assignees: %w", err)
+		}
+		// An empty list, written out, means no assignee.
+		c.SubIssue.Assignees = *r.SubIssueAssignees
+	}
 	return c, nil
+}
+
+// checkNames rejects a list of label or user names with an empty or blank
+// name, a name with a control or direction-changing character (newline and
+// tab included: a name is one line), or the same name twice. GitHub compares
+// both kinds of name without case, so the check does too. Whether a name
+// exists is left to GitHub.
+func checkNames(names []string) error {
+	seen := map[string]bool{}
+	for i, n := range names {
+		if strings.TrimSpace(n) == "" {
+			return fmt.Errorf("item %d is empty", i+1)
+		}
+		for _, r := range n {
+			if r == '\n' || r == '\t' || textsafe.IsUnsafe(r) {
+				return fmt.Errorf("item %d contains control or direction-changing character %U", i+1, r)
+			}
+		}
+		k := strings.ToLower(n)
+		if seen[k] {
+			return fmt.Errorf("%q is listed twice", n)
+		}
+		seen[k] = true
+	}
+	return nil
 }
 
 // checkText rejects free text that could not be shown safely on a terminal or

@@ -53,6 +53,12 @@ func Args(o runner.Options) []string {
 	if o.Model != "" {
 		args = append(args, "-model", o.Model)
 	}
+	for _, l := range o.SubIssue.Labels {
+		args = append(args, "-sub-issue-label", l)
+	}
+	for _, a := range o.SubIssue.Assignees {
+		args = append(args, "-sub-issue-assignee", a)
+	}
 	if o.Mode.Resumes() {
 		args = append(args, "-resume")
 	}

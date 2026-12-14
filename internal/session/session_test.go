@@ -27,6 +27,7 @@ func TestRoundTrip(t *testing.T) {
 		{state: Rejected, sessionID: "s1", outputFile: out},
 		{state: Queued, outputFile: out, queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "go", SystemPrompt: "sp"}},
 		{state: Queued, sessionID: "s1", outputFile: out, queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "the answer", SystemPrompt: "sp", Model: "opus", Mode: ModeResume}},
+		{state: Queued, outputFile: out, queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "go", SystemPrompt: "sp", SubIssueLabels: []string{"a", "b"}, SubIssueAssignees: []string{"@me"}}},
 	}
 	for _, want := range cases {
 		if err := Save(wt, want); err != nil {

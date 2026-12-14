@@ -101,7 +101,7 @@ func runScreen(stderr io.Writer, d screenDeps) int {
 		Log: func(is state.Issue) ([]sessionlog.Entry, error) {
 			return sessionlog.Load(workspace.WorktreePath(d.DataDir, repo, is.Number))
 		},
-		Actions: actions.Actions{Queue: queue, Host: d.Host, SystemPrompt: system, Model: model},
+		Actions: actions.Actions{Queue: queue, Host: d.Host, SystemPrompt: system, Model: model, SubIssue: cfg.SubIssue},
 	})
 	if err := d.Show(screen); err != nil {
 		return fail("%v", err)

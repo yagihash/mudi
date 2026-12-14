@@ -85,6 +85,14 @@ func runSession(args []string, stderr io.Writer, newGitHub func() (runner.Publis
 	fs.StringVar(&o.Prompt, "prompt", "", "instruction for claude")
 	fs.StringVar(&o.SystemPrompt, "system-prompt", "", "text for --append-system-prompt")
 	fs.StringVar(&o.Model, "model", "", "model; omitted when empty")
+	fs.Func("sub-issue-label", "label put on each sub-issue created (repeatable)", func(v string) error {
+		o.SubIssue.Labels = append(o.SubIssue.Labels, v)
+		return nil
+	})
+	fs.Func("sub-issue-assignee", "user each sub-issue created is assigned to, @me for the token's user (repeatable)", func(v string) error {
+		o.SubIssue.Assignees = append(o.SubIssue.Assignees, v)
+		return nil
+	})
 	var resume, answer bool
 	fs.BoolVar(&resume, "resume", false, "continue the recorded session")
 	fs.BoolVar(&answer, "answer", false, "the prompt is the user's answer (with -resume)")

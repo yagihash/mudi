@@ -124,6 +124,38 @@ func TestSessionSubcommandWritesDoneToGitHub(t *testing.T) {
 	}
 }
 
+func TestSessionSubcommandCreatesSubIssuesWithTheFlags(t *testing.T) {
+	bin := t.TempDir()
+	// The first call proposes a sub-issue; the resumed one is done.
+	script := "#!/bin/sh\nif [ -e '" + filepath.Join(bin, "once") + "' ]; then\n" +
+		"printf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s1\",\"structured_output\":{\"status\":\"done\",\"outcome\":\"commented\",\"labels\":[],\"comment\":\"ok\"}}'\n" +
+		"else\n: > '" + filepath.Join(bin, "once") + "'\n" +
+		"printf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s1\",\"structured_output\":{\"status\":\"sub_issues\",\"sub_issues\":[{\"title\":\"child\",\"body\":\"b\"}]}}'\nfi\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 7})
+	newGitHub := func() (runner.Publisher, error) {
+		return github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
+	}
+	fake.SetAssignable(githubtest.Login, "octocat")
+	args := []string{"__session", "-worktree", t.TempDir(), "-repo", "o/r", "-issue", "7", "-prompt", "go",
+		"-sub-issue-label", "from-mudi", "-sub-issue-label", "-odd", "-sub-issue-assignee", "@me", "-sub-issue-assignee", "octocat"}
+	var out, errOut bytes.Buffer
+	if code := runWith(args, &out, &errOut, newGitHub); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	created := fake.Created()
+	if len(created) != 1 {
+		t.Fatalf("created = %+v", created)
+	}
+	if labels, assignees := fake.CreatedWith(created[0].Number); strings.Join(labels, ",") != "from-mudi,-odd" || strings.Join(assignees, ",") != githubtest.Login+",octocat" {
+		t.Errorf("labels = %q, assignees = %q", labels, assignees)
+	}
+}
+
 func TestSessionSubcommandRejectsABadRepo(t *testing.T) {
 	var out, errOut bytes.Buffer
 	args := []string{"__session", "-worktree", t.TempDir(), "-repo", "nope", "-issue", "1", "-prompt", "go"}

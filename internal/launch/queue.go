@@ -161,7 +161,8 @@ func (q Queue) place(o Options, prev session.Record, hasPrev bool) (queued bool,
 	if o.Mode.Resumes() && (!hasPrev || prev.SessionID() == "") {
 		return false, errNothingToResume
 	}
-	run := session.QueuedRun{At: q.now(), Prompt: o.Prompt, SystemPrompt: o.SystemPrompt, Model: o.Model, Mode: o.Mode}
+	run := session.QueuedRun{At: q.now(), Prompt: o.Prompt, SystemPrompt: o.SystemPrompt, Model: o.Model, Mode: o.Mode,
+		SubIssueLabels: o.SubIssue.Labels, SubIssueAssignees: o.SubIssue.Assignees}
 	if o.Mode.Answers() {
 		run.Answer = prev.Answer() // zero without a record
 	}
@@ -221,6 +222,7 @@ func (q Queue) Fill() (started []string, err error) {
 		o := Options{Exe: q.Exe}
 		o.Repo, o.Issue = q.Repo, w.wt.Number
 		o.Worktree, o.Prompt, o.SystemPrompt, o.Model, o.Mode = w.wt.Path, r.Prompt, r.SystemPrompt, r.Model, r.Mode
+		o.SubIssue.Labels, o.SubIssue.Assignees = r.SubIssueLabels, r.SubIssueAssignees
 		if err := start(o, true); err != nil {
 			errs = append(errs, err)
 			continue

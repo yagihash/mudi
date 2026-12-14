@@ -41,15 +41,23 @@ mudi reads `~/.config/mudi/config.toml` (or `$XDG_CONFIG_HOME/mudi/config.toml`)
 | `query`        | `is:open assignee:@me no:parent-issue` | GitHub issue search qualifiers selecting the issues to list. The default leaves out sub-issues. |
 | `max_sessions` | `3`                    | How many `claude` sessions run at once (1 or more); the rest are queued. |
 | `model`        | unset                  | Model passed to `claude` with `--model`. When unset or empty, `--model` is not passed. |
+| `sub_issue_labels` | unset (no labels)  | Labels put on each sub-issue mudi creates. |
+| `sub_issue_assignees` | `["@me"]`       | Users each sub-issue mudi creates is assigned to. `@me` is the user of the token. `[]` assigns nobody. |
 
 ```toml
 repo = "yourname/issues"
 query = "is:open assignee:@me label:ready"
 max_sessions = 2
 model = "sonnet"
+sub_issue_labels = ["mudi"]
+sub_issue_assignees = ["@me"]
 ```
 
 `query` is sent to GitHub's advanced issue search (GraphQL `search(type: ISSUE_ADVANCED)`), so write it in that syntax: it reads `AND`, `OR` and parentheses, and understands qualifiers such as `no:parent-issue`, which the legacy search silently ignores. mudi wraps it in parentheses after `repo:`, so an `OR` stays inside the management repository. mudi refuses an empty `query` and one whose parentheses do not pair up (outside double quotes) when it reads the config file. Because it is not known whether GitHub treats a backslash inside double quotes as an escape, a `query` must be well formed under both readings: `"a\" x) OR (y"` is refused. A `query` in the config file replaces the default entirely, including `no:parent-issue`.
+
+`sub_issue_labels` and `sub_issue_assignees` are sent with the request that creates the sub-issue, not added afterwards. mudi refuses an empty name, a name with a control character, and a name listed twice (ignoring case); whether a name exists is left to GitHub. Setting labels and assignees on a new issue needs push access to the management repository; without it GitHub creates the issue but silently drops them. With push access, a label that does not exist yet may be created by GitHub, and an assignee who cannot be assigned in the repository (no such user, or no access to it) makes GitHub refuse the request: the sub-issue is not created, the session's result is not written, and mudi's error names the assignees. An issue that was created but could not be linked to its parent is linked on a retry as it is: the labels and assignees are not put on it again. Like `model`, these keys are read when mudi starts and are given to each session it starts.
+
+Because sub-issues are assigned to you by default, a custom `query` with `assignee:@me` should keep `no:parent-issue`, or the sub-issues mudi creates are listed too.
 
 To replace the built-in system prompt given to Claude, put your own in `system-prompt.md` next to `config.toml`; an unreadable or empty file is an error, not a fallback to the default.
 
