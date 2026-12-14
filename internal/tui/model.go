@@ -238,6 +238,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.enter()
 		case "o":
 			return m.open()
+		case "p":
+			return m.openPRs()
 		case "r":
 			m = m.reloadMsg("reloading…")
 			return m.load(loadManual)

@@ -96,6 +96,7 @@ func (m Model) keyLine() string {
 	line := strings.Join([]string{
 		m.enterKey(),
 		key("o") + " open",
+		key("p") + " PRs",
 		key("tab") + " switch",
 		key("j/k") + " move",
 		key("r") + " reload",

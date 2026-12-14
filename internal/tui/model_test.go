@@ -188,7 +188,7 @@ func TestKeyLineIsOnTheLastLineAndEnterFollowsTheSelectedIssue(t *testing.T) {
 		} else if col != qCol {
 			t.Errorf("case %d: o is at %d, want %d (keys must not move)", i, col, qCol)
 		}
-		for _, k := range []string{"o open", "tab", "j/k", "r reload", "q quit"} {
+		for _, k := range []string{"o open", "p PRs", "tab", "j/k", "r reload", "q quit"} {
 			if !strings.Contains(keys, k) {
 				t.Errorf("key line lacks %q: %q", k, keys)
 			}

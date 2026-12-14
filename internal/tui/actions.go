@@ -172,6 +172,36 @@ func (m Model) open() (Model, tea.Cmd) {
 	return m, func() tea.Msg { return openedMsg{err: acts.Open(url)} }
 }
 
+// openPRs gives the URL of each open pull request of the selected issue to
+// Actions.Open, in the order of the detail screen. These are the pull
+// requests of Issue.PRs, the ones the detail screen lists: one per sub-issue. Merged pull requests are
+// done, and closed ones were given up, so neither is opened. When there is
+// none to open, the message line says so. The first error stops the rest.
+func (m Model) openPRs() (Model, tea.Cmd) {
+	if m.opts.Actions == nil || m.cursor >= len(m.issues) {
+		return m, nil
+	}
+	var urls []string
+	for _, pr := range m.issues[m.cursor].PRs() {
+		if pr.State == state.PROpen {
+			urls = append(urls, pr.URL)
+		}
+	}
+	if len(urls) == 0 {
+		m.msg, m.msgTone, m.msgTail = "no open pull requests", toneMuted, ""
+		return m, nil
+	}
+	acts := m.opts.Actions
+	return m, func() tea.Msg {
+		for _, u := range urls {
+			if err := acts.Open(u); err != nil {
+				return openedMsg{err: err}
+			}
+		}
+		return openedMsg{}
+	}
+}
+
 func (m Model) opened(msg openedMsg) Model {
 	if msg.err != nil {
 		m.msg, m.msgTone = oneLine(msg.err.Error()), toneAttention
