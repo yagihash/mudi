@@ -23,7 +23,8 @@ import (
 // input is always open: the screen is for typing.
 type composeView struct {
 	number int
-	// action is state.ActionStart, state.ActionRetry (a failed session that
+	// action is state.ActionStart, state.ActionRestart (a Done issue that
+	// starts a new session), state.ActionRetry (a failed session that
 	// starts over) or state.ActionAnswer. It decides everything that differs between the screens
 	// (see composeSpec). A read that says the issue's enter does something
 	// else closes the screen.
@@ -53,6 +54,15 @@ func specOf(a state.Action) composeSpec {
 			enter:      "send",
 		}
 	}
+	if a == state.ActionRestart {
+		return composeSpec{
+			label:      "Restart",
+			labelColor: colorBlue,
+			guide:      "What should Claude do this time? Leave empty to go by the issue alone.",
+			rule:       "Issue",
+			enter:      "start",
+		}
+	}
 	return composeSpec{
 		label:      "Start",
 		labelColor: colorBlue,
@@ -63,8 +73,8 @@ func specOf(a state.Action) composeSpec {
 }
 
 // openCompose is the compose screen of is, with an empty policy. It is the only
-// place that makes one; the caller has decided what enter on is does: start
-// or retry with a policy, or answer.
+// place that makes one; the caller has decided what enter on is does: start,
+// restart or retry with a policy, or answer.
 func (m Model) openCompose(is state.Issue, action state.Action) Model {
 	m.screen = &composeView{number: is.Number, action: action, input: &input{number: is.Number, action: action}}
 	return m
@@ -298,8 +308,9 @@ func (m Model) updateCompose(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// submitCompose is what enter does on the compose screen. For a start it starts
-// the session (or runs the failed one again from the start) with the typed
+// submitCompose is what enter does on the compose screen. For a start or a
+// restart it starts a new session (or runs the failed one again from the
+// start) with the typed
 // policy, an empty one going by the issue alone; for an answer it sends the
 // text, and an empty or blank one is not sent. Either way it goes back to the
 // list. When it fails, the screen is opened again with the typed text and the

@@ -97,7 +97,7 @@ func (m Model) enter() (Model, tea.Cmd) {
 		return m.openCompose(is, a), nil
 	case state.ActionOpenPlan:
 		m.screen = &planView{number: n}
-	case state.ActionStart:
+	case state.ActionStart, state.ActionRestart:
 		return m.openCompose(is, a), nil
 	case state.ActionRetry:
 		starts, err := acts.RetryStartsOver(n)

@@ -73,6 +73,10 @@ const (
 	// ActionOpenPlan opens the plan screen of a session that stopped with a
 	// plan; the plan is answered there, not on the list.
 	ActionOpenPlan
+	// ActionRestart starts a new session for an issue whose session ended
+	// (Done), with the user's request added like a start. The old session is
+	// not resumed.
+	ActionRestart
 )
 
 // EnterAction decides what enter does on an issue.
@@ -91,6 +95,12 @@ func EnterAction(i Issue) Action {
 		}
 		if o, _ := OutcomeOf(i.session()); o == Failed {
 			return ActionRetry
+		}
+	case Done:
+		// A rejected plan is not started again: launch refuses any start over
+		// its record (launch.ErrRejected).
+		if o, _ := OutcomeOf(i.session()); o != Rejected {
+			return ActionRestart
 		}
 	}
 	return ActionNone

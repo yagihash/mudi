@@ -169,7 +169,7 @@ func TestKeyLineIsOnTheLastLineAndEnterFollowsTheSelectedIssue(t *testing.T) {
 	cases := []struct { // cursor order: #4 in review, #2 not started, #3 running, #1 done
 		moves int
 		enter string
-	}{{0, "enter request fix"}, {1, "enter start"}, {1, "enter —"}, {1, "enter —"}}
+	}{{0, "enter request fix"}, {1, "enter start"}, {1, "enter —"}, {1, "enter restart"}}
 	var qCol int
 	for i, c := range cases {
 		for range c.moves {
@@ -193,6 +193,14 @@ func TestKeyLineIsOnTheLastLineAndEnterFollowsTheSelectedIssue(t *testing.T) {
 				t.Errorf("key line lacks %q: %q", k, keys)
 			}
 		}
+	}
+}
+
+func TestEnterLabelOfARejectedPlanIsEmpty(t *testing.T) {
+	is := []state.Issue{{Number: 1, Title: "a", Session: mustEnded(t, state.Rejected)}}
+	m := load(t, newTest(listOf(is, nil)))
+	if k := strip(m.keyLine()); !strings.HasPrefix(k, "enter —") {
+		t.Errorf("%q", k)
 	}
 }
 
