@@ -73,18 +73,19 @@ type Server struct {
 	srv  *httptest.Server
 	repo string
 
-	mu       sync.Mutex
-	issues   []Issue
-	searches []string
-	raw      map[string]string
-	labels   map[int]map[string]bool
-	comments map[int][]comment
-	rawREST  map[string]string
-	created  []createdIssue
-	links    map[int][]int // parent number -> numbers of created issues
-	fails    []failRule
-	token    string   // when set, the only token accepted
-	auths    []string // the Authorization of each request, in order
+	mu         sync.Mutex
+	issues     []Issue
+	searches   []string
+	raw        map[string]string
+	labels     map[int]map[string]bool
+	comments   map[int][]comment
+	rawREST    map[string]string
+	created    []createdIssue
+	links      map[int][]int // parent number -> numbers of created issues
+	fails      []failRule
+	assignable []string // users an issue can be assigned to
+	token      string   // when set, the only token accepted
+	auths      []string // the Authorization of each request, in order
 }
 
 // Login is the user the fake's token belongs to, and the author of every
@@ -94,9 +95,11 @@ const Login = "mudi-user"
 type comment struct{ Author, Body string }
 
 type createdIssue struct {
-	Number int
-	Title  string
-	Body   string
+	Number    int
+	Title     string
+	Body      string
+	Labels    []string
+	Assignees []string
 }
 
 type failRule struct {
@@ -110,7 +113,7 @@ func issueID(n int) int { return 1_000_000 + n }
 
 // New starts a fake GitHub that holds the issues of repo ("owner/name").
 func New(t testing.TB, repo string) *Server {
-	s := &Server{t: t, repo: repo, raw: map[string]string{}, labels: map[int]map[string]bool{}, comments: map[int][]comment{}, rawREST: map[string]string{}, links: map[int][]int{}}
+	s := &Server{t: t, repo: repo, raw: map[string]string{}, labels: map[int]map[string]bool{}, comments: map[int][]comment{}, rawREST: map[string]string{}, links: map[int][]int{}, assignable: []string{Login}}
 	// REST routes name the host, as the real API does. GraphQL stays on the
 	// catch-all, which does not care about the host.
 	mux := http.NewServeMux()
@@ -489,6 +492,26 @@ func (s *Server) Created() []Issue {
 	return out
 }
 
+// CreatedWith returns the labels and assignees issue n was given when it was
+// created through the REST API.
+func (s *Server) CreatedWith(n int) (labels, assignees []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.createdIssue(n); c != nil {
+		return slices.Clone(c.Labels), slices.Clone(c.Assignees)
+	}
+	return nil, nil
+}
+
+// SetAssignable sets the users an issue can be assigned to; Login alone by
+// default. Creating an issue assigned to anyone else fails with 422, as on
+// GitHub.
+func (s *Server) SetAssignable(logins ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.assignable = slices.Clone(logins)
+}
+
 // Parent returns the number of the issue that issue n is a sub-issue of, or
 // 0 when it is nobody's sub-issue.
 func (s *Server) Parent(n int) int {
@@ -687,8 +710,10 @@ func (s *Server) restCreateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Title string `json:"title"`
-		Body  string `json:"body"`
+		Title     string   `json:"title"`
+		Body      string   `json:"body"`
+		Labels    []string `json:"labels"`
+		Assignees []string `json:"assignees"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Title == "" {
 		s.restError(w, http.StatusUnprocessableEntity, "bad body")
@@ -696,6 +721,16 @@ func (s *Server) restCreateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// GitHub refuses the whole request when an assignee cannot be assigned.
+	for _, a := range in.Assignees {
+		if !slices.ContainsFunc(s.assignable, func(b string) bool { return strings.EqualFold(a, b) }) {
+			s.restJSON(w, http.StatusUnprocessableEntity, map[string]any{
+				"message": "Validation Failed",
+				"errors":  []map[string]string{{"value": a, "resource": "Issue", "field": "assignees", "code": "invalid"}},
+			})
+			return
+		}
+	}
 	next := 0
 	for _, is := range s.issues {
 		next = max(next, is.Number)
@@ -703,7 +738,7 @@ func (s *Server) restCreateIssue(w http.ResponseWriter, r *http.Request) {
 	for _, c := range s.created {
 		next = max(next, c.Number)
 	}
-	c := createdIssue{Number: next + 1, Title: in.Title, Body: in.Body}
+	c := createdIssue{Number: next + 1, Title: in.Title, Body: in.Body, Labels: in.Labels, Assignees: in.Assignees}
 	s.created = append(s.created, c)
 	s.restJSON(w, http.StatusCreated, s.issueJSON(r.Host, c))
 }

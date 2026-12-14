@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
@@ -246,6 +247,30 @@ func TestSubIssuesAreCreatedThenTheSessionIsResumed(t *testing.T) {
 	out, _ := os.ReadFile(session.OutputPath(wt))
 	if got := strings.Count(string(out), `"type":"result"`); got != 2 {
 		t.Errorf("output has %d result lines, want 2", got)
+	}
+}
+
+func TestSubIssuesGetTheConfiguredLabelsAndAssignees(t *testing.T) {
+	wt := worktree(t)
+	fakeClaudeSeq(t,
+		initLine+"\n"+subsLine("sess-1", "first", "second"),
+		doneLine(`"mudi-done"`, "all done"))
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 7})
+	o := Options{Worktree: wt, Prompt: "p", SystemPrompt: "s", Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake),
+		SubIssue: config.SubIssue{Labels: []string{"from-mudi"}, Assignees: []string{config.Me}}}
+	if _, err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	created := fake.Created()
+	if len(created) != 2 {
+		t.Fatalf("created = %+v", created)
+	}
+	for _, c := range created {
+		labels, assignees := fake.CreatedWith(c.Number)
+		if strings.Join(labels, ",") != "from-mudi" || strings.Join(assignees, ",") != githubtest.Login {
+			t.Errorf("issue #%d: labels = %q, assignees = %q", c.Number, labels, assignees)
+		}
 	}
 }
 

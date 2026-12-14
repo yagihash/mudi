@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
@@ -30,6 +31,8 @@ type Actions struct {
 	SystemPrompt string
 	// Model is the config's model; empty means claude's default.
 	Model string
+	// SubIssue is what the config puts on each sub-issue a session creates.
+	SubIssue config.SubIssue
 	// Opener shows a URL in the browser; nil means the system's opener.
 	Opener func(url string) error
 }
@@ -72,7 +75,7 @@ func (a Actions) RetryStartsOver(number int) (bool, error) {
 
 func (a Actions) options(prompt string, mode session.Mode) launch.Options {
 	return launch.Options{Options: runner.Options{
-		Prompt: prompt, SystemPrompt: a.SystemPrompt, Model: a.Model, Mode: mode,
+		Prompt: prompt, SystemPrompt: a.SystemPrompt, Model: a.Model, Mode: mode, SubIssue: a.SubIssue,
 	}}
 }
 

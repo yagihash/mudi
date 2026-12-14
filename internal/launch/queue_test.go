@@ -227,6 +227,25 @@ func TestQueuedResumeKeepsTheAnswerAndSessionID(t *testing.T) {
 	}
 }
 
+func TestQueuedRunKeepsTheSubIssueSettings(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(1)
+	e.begin(q, 1, "go", false) // takes the only slot
+	sub := config.SubIssue{Labels: []string{"from-mudi"}, Assignees: []string{config.Me, "octocat"}}
+	queued, err := q.Begin(2, Options{Options: runner.Options{Prompt: "go", SystemPrompt: "sp", SubIssue: sub}})
+	if err != nil || !queued {
+		t.Fatalf("Begin = %v, %v", queued, err)
+	}
+	rec, _, err := session.Load(e.wt(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, ok := rec.Queued()
+	if !ok || !equal(run.SubIssueLabels, sub.Labels) || !equal(run.SubIssueAssignees, sub.Assignees) {
+		t.Errorf("queued run = %+v", run)
+	}
+}
+
 func TestResumeWithoutSessionIsNotQueued(t *testing.T) {
 	e := newQueueEnv(t, done)
 	q := e.queue(1)

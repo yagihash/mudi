@@ -56,6 +56,9 @@ func FuzzParse(f *testing.F) {
 		`query = '"a\" x) OR (y"'`,
 		`query = '"a\\" (b)'`,
 		"query = \"line\\nbreak\\tand tab\"",
+		`sub_issue_labels = ["a", "A"]`,
+		`sub_issue_assignees = ["@me", "x\u202e"]`,
+		`sub_issue_assignees = []`,
 	} {
 		f.Add(s)
 	}
@@ -67,6 +70,11 @@ func FuzzParse(f *testing.F) {
 		for _, escapes := range []bool{true, false} {
 			if !wrapsAsOneGroup("repo:x ("+c.Query+")", escapes) {
 				t.Fatalf("accepted query %q does not stay inside its group (backslash escapes: %v)", c.Query, escapes)
+			}
+		}
+		for _, names := range [][]string{c.SubIssue.Labels, c.SubIssue.Assignees} {
+			if err := checkNames(names); err != nil {
+				t.Fatalf("accepted %q: %v", names, err)
 			}
 		}
 		texts := []string{c.Query}
@@ -121,6 +129,14 @@ func TestParseRepoRejectsDots(t *testing.T) {
 }
 
 func TestParseRejectsUnsafeText(t *testing.T) {
+	for _, key := range []string{"sub_issue_labels", "sub_issue_assignees"} {
+		for _, bad := range []string{`\u0000`, `\u001b`, `\u007f`, `\u0085`, `‮`, `⁦`, `⁩`} {
+			_, err := Parse([]byte(key + ` = ["a` + bad + `b"]` + "\n"))
+			if err == nil || !strings.Contains(err.Error(), key) {
+				t.Errorf("%s with %s: err = %v", key, bad, err)
+			}
+		}
+	}
 	for _, key := range []string{"query", "model"} {
 		for _, bad := range []string{`\u0000`, `\u001b`, `\u007f`, `\u0085`, `‮`, `⁦`, `⁩`} {
 			_, err := Parse([]byte(key + ` = "a` + bad + `b"` + "\n"))

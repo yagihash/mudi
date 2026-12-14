@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/cli/go-gh/v2/pkg/api"
 
 	"github.com/yagihash/mudi/internal/config"
 )
@@ -265,15 +268,21 @@ func (c *Client) isOrphan(ctx context.Context, repo config.Repo, n issueRef) (bo
 //     linked to another parent is skipped, so the link cannot fail with 422
 //     again and again);
 //  3. else the issue is created, then linked.
-func (c *Client) CreateSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string) (string, error) {
-	issueURL, err := c.createSubIssue(ctx, repo, parent, key, title, body)
+//
+// The issue is created with the labels and assignees of extra, in the same
+// request, so a failure cannot leave it half labelled. An assignee of
+// config.Me is the token's user. An issue found in step 1 or 2 is taken as
+// it is: it was given them when it was created, and they are not put on
+// again (someone may have changed them since).
+func (c *Client) CreateSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string, extra config.SubIssue) (string, error) {
+	issueURL, err := c.createSubIssue(ctx, repo, parent, key, title, body, extra)
 	if err != nil {
 		return "", fmt.Errorf("sub-issue of issue #%d of %s: %w", parent, repo, err)
 	}
 	return issueURL, nil
 }
 
-func (c *Client) createSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string) (string, error) {
+func (c *Client) createSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string, extra config.SubIssue) (string, error) {
 	mark, err := marker(key)
 	if err != nil {
 		return "", err
@@ -294,11 +303,20 @@ func (c *Client) createSubIssue(ctx context.Context, repo config.Repo, parent in
 	if err != nil {
 		return "", fmt.Errorf("look for an unlinked issue: %w", err)
 	}
+	// An orphan found here keeps the labels and assignees it was created
+	// with: they are not put on again.
 	if orphan == nil {
 		var made issueRef
-		in := map[string]string{"title": title, "body": strings.TrimRight(body, "\n") + "\n\n" + mark}
+		in := map[string]any{"title": title, "body": strings.TrimRight(body, "\n") + "\n\n" + mark}
+		if len(extra.Labels) > 0 {
+			in["labels"] = extra.Labels
+		}
+		assignees := resolveAssignees(extra.Assignees, me)
+		if len(assignees) > 0 {
+			in["assignees"] = assignees
+		}
 		if err := c.post(ctx, fmt.Sprintf("repos/%s/issues", repo), in, &made); err != nil {
-			return "", fmt.Errorf("create the issue: %w", err)
+			return "", fmt.Errorf("create the issue: %w", explainCreateError(err, assignees))
 		}
 		orphan = &made
 	}
@@ -310,4 +328,35 @@ func (c *Client) createSubIssue(ctx context.Context, repo config.Repo, parent in
 		return "", fmt.Errorf("link %s: %w", issueURL, err)
 	}
 	return issueURL, nil
+}
+
+// resolveAssignees puts me in place of config.Me and drops a name already
+// listed (without case, as GitHub compares logins), which "@me" next to the
+// user's own login would give.
+func resolveAssignees(names []string, me string) []string {
+	var out []string
+	for _, n := range names {
+		if n == config.Me {
+			n = me
+		}
+		if !slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, n) }) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// explainCreateError adds a hint to a 422 from creating an issue with
+// assignees: GitHub answers so, naming the assignees field, when one of them
+// cannot be assigned in the repository (no such user, or no access to it).
+func explainCreateError(err error, assignees []string) error {
+	var he *api.HTTPError
+	if len(assignees) == 0 || !errors.As(err, &he) || he.StatusCode != 422 {
+		return err
+	}
+	// A 422 that names another field is not about the assignees.
+	if len(he.Errors) > 0 && !slices.ContainsFunc(he.Errors, func(e api.HTTPErrorItem) bool { return e.Field == "assignees" }) {
+		return err
+	}
+	return fmt.Errorf("%w (the issue was to be assigned to %s: check that each can be assigned in the repository, or change sub_issue_assignees in config.toml)", err, strings.Join(assignees, ", "))
 }

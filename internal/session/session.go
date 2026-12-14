@@ -55,6 +55,10 @@ type QueuedRun struct {
 	Prompt       string
 	SystemPrompt string
 	Model        string
+	// SubIssueLabels and SubIssueAssignees are what the sub-issues the
+	// session creates are given (config.SubIssue).
+	SubIssueLabels    []string
+	SubIssueAssignees []string
 	// Mode says whether the run continues the record's SessionID and whether
 	// Prompt is the user's answer to the session's question.
 	Mode Mode
@@ -302,14 +306,16 @@ type stored struct {
 }
 
 type storedQueued struct {
-	At           time.Time `json:"at"`
-	Prompt       string    `json:"prompt"`
-	SystemPrompt string    `json:"system_prompt"`
-	Model        string    `json:"model,omitempty"`
-	Resume       bool      `json:"resume,omitempty"`
-	Answer       bool      `json:"answer,omitempty"`
-	AnswerSeq    int       `json:"answer_seq,omitempty"`
-	AnswerText   string    `json:"answer_text,omitempty"`
+	At                time.Time `json:"at"`
+	Prompt            string    `json:"prompt"`
+	SystemPrompt      string    `json:"system_prompt"`
+	Model             string    `json:"model,omitempty"`
+	SubIssueLabels    []string  `json:"sub_issue_labels,omitempty"`
+	SubIssueAssignees []string  `json:"sub_issue_assignees,omitempty"`
+	Resume            bool      `json:"resume,omitempty"`
+	Answer            bool      `json:"answer,omitempty"`
+	AnswerSeq         int       `json:"answer_seq,omitempty"`
+	AnswerText        string    `json:"answer_text,omitempty"`
 }
 
 func (r Record) validate() error {
@@ -372,7 +378,7 @@ func Save(worktree string, r Record) error {
 		s.EndedAt = &at
 	}
 	if q := r.queued; q != nil {
-		s.Queued = &storedQueued{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Resume: q.Mode.Resumes(), Answer: q.Mode.Answers(), AnswerSeq: q.Answer.seq, AnswerText: q.Answer.text}
+		s.Queued = &storedQueued{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, SubIssueLabels: q.SubIssueLabels, SubIssueAssignees: q.SubIssueAssignees, Resume: q.Mode.Resumes(), Answer: q.Mode.Answers(), AnswerSeq: q.Answer.seq, AnswerText: q.Answer.text}
 	}
 	if r.result != nil {
 		b, err := encodeResult(r.result)
@@ -435,7 +441,7 @@ func Load(worktree string) (r Record, ok bool, err error) {
 				return Record{}, false, fmt.Errorf("session: corrupt record %s: %w", Path(worktree), err)
 			}
 		}
-		r.queued = &QueuedRun{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, Mode: mode, Answer: ans}
+		r.queued = &QueuedRun{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, SubIssueLabels: q.SubIssueLabels, SubIssueAssignees: q.SubIssueAssignees, Mode: mode, Answer: ans}
 	}
 	if len(s.Result) > 0 {
 		res, err := result.Parse(s.Result)

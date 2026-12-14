@@ -7,8 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/github/githubtest"
 )
+
+// none puts no labels and no assignees on a sub-issue.
+var none = config.SubIssue{}
 
 func TestAddLabelsTwiceIsOnce(t *testing.T) {
 	fake := githubtest.New(t, "o/r")
@@ -127,7 +131,7 @@ func TestCreateSubIssueTwiceIsOne(t *testing.T) {
 	c := client(t, fake)
 	var urls []string
 	for range 2 {
-		u, err := c.CreateSubIssue(context.Background(), repo, 1, "s1", "child", "do it")
+		u, err := c.CreateSubIssue(context.Background(), repo, 1, "s1", "child", "do it", none)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -144,7 +148,7 @@ func TestCreateSubIssueTwiceIsOne(t *testing.T) {
 		t.Errorf("url = %q, want %q", urls[0], want)
 	}
 	// A different key is a different issue.
-	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "s2", "other", "x"); err != nil {
+	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "s2", "other", "x", none); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(fake.Created()); n != 2 {
@@ -157,13 +161,13 @@ func TestCreateSubIssueRetryAfterLinkFails(t *testing.T) {
 	fake.SetIssues(githubtest.Issue{Number: 1, Title: "p", URL: "https://github.com/o/r/issues/1"})
 	c := client(t, fake)
 	fake.FailNext("POST", "/issues/1/sub_issues", 500)
-	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "s1", "child", "x"); err == nil {
+	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "s1", "child", "x", none); err == nil {
 		t.Fatal("want the injected failure")
 	}
 	if len(fake.Created()) != 1 || fake.Parent(fake.Created()[0].Number) != 0 {
 		t.Fatalf("after the failure: created = %+v", fake.Created())
 	}
-	u, err := c.CreateSubIssue(context.Background(), repo, 1, "s1", "child", "x")
+	u, err := c.CreateSubIssue(context.Background(), repo, 1, "s1", "child", "x", none)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +181,7 @@ func TestCreateSubIssueShowsInIssueList(t *testing.T) {
 	fake := githubtest.New(t, "o/r")
 	fake.SetIssues(githubtest.Issue{Number: 1, Title: "p", Body: "b", URL: "https://github.com/o/r/issues/1"})
 	c := client(t, fake)
-	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "s1", "child", "x"); err != nil {
+	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "s1", "child", "x", none); err != nil {
 		t.Fatal(err)
 	}
 	issues, err := c.ListIssues(context.Background(), repo, "is:open")
@@ -199,7 +203,7 @@ func TestCreateSubIssueBrokenResponses(t *testing.T) {
 			fake := githubtest.New(t, "o/r")
 			fake.SetIssues(githubtest.Issue{Number: 1})
 			fake.SetRawREST("POST", "/repos/o/r/issues", body)
-			if _, err := client(t, fake).CreateSubIssue(context.Background(), repo, 1, "k", "t", "b"); err == nil {
+			if _, err := client(t, fake).CreateSubIssue(context.Background(), repo, 1, "k", "t", "b", none); err == nil {
 				t.Error("want an error")
 			}
 		})
@@ -212,13 +216,13 @@ func TestCreateSubIssueFindsMarkOnLaterPage(t *testing.T) {
 	c := client(t, fake)
 	// 130 unlinked issues by the same user push the marked one to page 2.
 	for i := range 130 {
-		if _, err := c.CreateSubIssue(context.Background(), repo, 1, fmt.Sprintf("k%d", i), "t", "b"); err != nil {
+		if _, err := c.CreateSubIssue(context.Background(), repo, 1, fmt.Sprintf("k%d", i), "t", "b", none); err != nil {
 			t.Fatal(err)
 		}
 	}
 	fake.FailNext("POST", "/issues/1/sub_issues", 500)
-	_, _ = c.CreateSubIssue(context.Background(), repo, 1, "late", "t", "b")
-	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "late", "t", "b"); err != nil {
+	_, _ = c.CreateSubIssue(context.Background(), repo, 1, "late", "t", "b", none)
+	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "late", "t", "b", none); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(fake.Created()); n != 131 {
@@ -263,7 +267,7 @@ func TestCreateSubIssueSkipsIssueLinkedElsewhere(t *testing.T) {
 	ctx := context.Background()
 	// Created, but not linked to parent 1 ...
 	fake.FailNext("POST", "/issues/1/sub_issues", 500)
-	if _, err := c.CreateSubIssue(ctx, repo, 1, "k", "t", "b"); err == nil {
+	if _, err := c.CreateSubIssue(ctx, repo, 1, "k", "t", "b", none); err == nil {
 		t.Fatal("want the injected failure")
 	}
 	// ... and then linked to parent 2 by someone else.
@@ -272,7 +276,7 @@ func TestCreateSubIssueSkipsIssueLinkedElsewhere(t *testing.T) {
 	// The REST list does not tell parents (the fake sends no parent_issue_url).
 	var urls []string
 	for range 2 {
-		u, err := c.CreateSubIssue(ctx, repo, 1, "k", "t", "b")
+		u, err := c.CreateSubIssue(ctx, repo, 1, "k", "t", "b", none)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -284,6 +288,90 @@ func TestCreateSubIssueSkipsIssueLinkedElsewhere(t *testing.T) {
 	}
 	if fake.Parent(stray) != 2 || fake.Parent(created[1].Number) != 1 {
 		t.Errorf("parents: stray %d, new %d", fake.Parent(stray), fake.Parent(created[1].Number))
+	}
+}
+
+func TestCreateSubIssueSendsLabelsAndAssigneesWithTheIssue(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1})
+	fake.SetAssignable(githubtest.Login, "octocat")
+	c := client(t, fake)
+	extra := config.SubIssue{Labels: []string{"mudi", "good first issue"}, Assignees: []string{config.Me, "octocat", githubtest.Login}}
+	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "k", "t", "b", extra); err != nil {
+		t.Fatal(err)
+	}
+	created := fake.Created()
+	if len(created) != 1 {
+		t.Fatalf("created = %+v", created)
+	}
+	labels, assignees := fake.CreatedWith(created[0].Number)
+	if want := []string{"mudi", "good first issue"}; !reflect.DeepEqual(labels, want) {
+		t.Errorf("labels = %q, want %q", labels, want)
+	}
+	// @me is the token's user, listed once.
+	if want := []string{githubtest.Login, "octocat"}; !reflect.DeepEqual(assignees, want) {
+		t.Errorf("assignees = %q, want %q", assignees, want)
+	}
+}
+
+func TestCreateSubIssueWithoutLabelsOrAssigneesSendsNone(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1})
+	if _, err := client(t, fake).CreateSubIssue(context.Background(), repo, 1, "k", "t", "b", none); err != nil {
+		t.Fatal(err)
+	}
+	if labels, assignees := fake.CreatedWith(fake.Created()[0].Number); labels != nil || assignees != nil {
+		t.Errorf("labels = %q, assignees = %q, want none sent", labels, assignees)
+	}
+}
+
+func TestCreateSubIssueDoesNotPutLabelsOnAnUnlinkedIssueAgain(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1})
+	c := client(t, fake)
+	ctx := context.Background()
+	fake.FailNext("POST", "/issues/1/sub_issues", 500)
+	if _, err := c.CreateSubIssue(ctx, repo, 1, "k", "t", "b", config.SubIssue{Labels: []string{"a"}}); err == nil {
+		t.Fatal("want the injected failure")
+	}
+	// The repeat finds the unlinked issue and links it; the new settings are
+	// not put on it, and it is not created again.
+	fake.SetAssignable() // an assignee would now fail the request
+	if _, err := c.CreateSubIssue(ctx, repo, 1, "k", "t", "b", config.SubIssue{Labels: []string{"b"}, Assignees: []string{config.Me}}); err != nil {
+		t.Fatal(err)
+	}
+	created := fake.Created()
+	if len(created) != 1 || fake.Parent(created[0].Number) != 1 {
+		t.Fatalf("created = %+v", created)
+	}
+	if labels, assignees := fake.CreatedWith(created[0].Number); !reflect.DeepEqual(labels, []string{"a"}) || assignees != nil {
+		t.Errorf("labels = %q, assignees = %q", labels, assignees)
+	}
+	if got := fake.Labels(created[0].Number); len(got) != 0 {
+		t.Errorf("labels added later = %q", got)
+	}
+}
+
+func TestCreateSubIssueWithAnAssigneeThatCannotBeAssigned(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1})
+	_, err := client(t, fake).CreateSubIssue(context.Background(), repo, 1, "k", "t", "b", config.SubIssue{Assignees: []string{"no-such-user"}})
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	for _, want := range []string{"422", "no-such-user", "sub_issue_assignees"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err %q lacks %q", err, want)
+		}
+	}
+	if n := len(fake.Created()); n != 0 {
+		t.Errorf("%d issues created, want none", n)
+	}
+	// A 422 when no assignee was asked for gets no hint about them.
+	fake.FailNext("POST", "/repos/o/r/issues", 422)
+	_, err = client(t, fake).CreateSubIssue(context.Background(), repo, 1, "k", "t", "b", none)
+	if err == nil || strings.Contains(err.Error(), "sub_issue_assignees") {
+		t.Errorf("err = %v, want one without the assignee hint", err)
 	}
 }
 
