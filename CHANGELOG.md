@@ -1,5 +1,16 @@
 # Changelog
 
+## [v0.7.0](https://github.com/yagihash/mudi/compare/v0.6.0...v0.7.0) - 2026-12-14
+
+### Features
+- feat(tui): open the open pull requests of the selected issue with p by @yagihash in https://github.com/yagihash/mudi/pull/185
+- feat: move the caret in text inputs with the arrow keys by @yagihash in https://github.com/yagihash/mudi/pull/186
+- feat: start a Done issue again from enter with a request by @yagihash in https://github.com/yagihash/mudi/pull/187
+- feat: set labels and assignees of sub-issues from config.toml by @yagihash in https://github.com/yagihash/mudi/pull/188
+### Other changes
+- ci: list uncategorized changes under Other changes by @yagihash in https://github.com/yagihash/mudi/pull/182
+- chore: stop managing this repository with cage by @yagihash in https://github.com/yagihash/mudi/pull/184
+
 ## [v0.6.0](https://github.com/yagihash/mudi/compare/v0.5.0...v0.6.0) - 2026-12-11
 
 ### Features
