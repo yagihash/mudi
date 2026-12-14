@@ -194,14 +194,71 @@ func TestOpenGivesTheURLOfTheSelectedIssue(t *testing.T) {
 	}
 }
 
+// withPRs is a list of one In review issue whose sub-issues are closed by an
+// open, a merged and a closed pull request, then by the open one again.
+func withPRs(t *testing.T, f *fakeActions) Model {
+	open := &state.PR{URL: "https://github.com/o/x/pull/1", State: state.PROpen}
+	is := []state.Issue{{Number: 4, Title: "review", URL: "https://example.test/4", Session: mustEnded(t, state.PRsOpened),
+		SubIssues: []state.SubIssue{
+			{Number: 9, ClosedBy: open},
+			{Number: 10, Closed: true, ClosedBy: &state.PR{URL: "https://github.com/o/x/pull/2", State: state.PRMerged}},
+			{Number: 11, ClosedBy: &state.PR{URL: "https://github.com/o/x/pull/3", State: state.PRClosed}},
+			{Number: 12, ClosedBy: &state.PR{URL: "https://github.com/o/y/pull/4", State: state.PROpen}},
+			{Number: 13, ClosedBy: open},
+		}}}
+	m := load(t, New(listOf(is, nil), Options{MaxSessions: 3, Actions: f}))
+	next, _ := m.Update(insideMargin(100, 14))
+	return next.(Model)
+}
+
+func TestOpenPRsGivesEachOpenPullRequestOnce(t *testing.T) {
+	f := &fakeActions{}
+	m, cmd := press(withPRs(t, f), "p")
+	settle(t, m, cmd)
+	want := "Open(https://github.com/o/x/pull/1),Open(https://github.com/o/y/pull/4)"
+	if got := strings.Join(f.calls, ","); got != want {
+		t.Errorf("calls = %s, want %s", got, want)
+	}
+}
+
+func TestOpenPRsWithoutOpenPullRequestsSaysSo(t *testing.T) {
+	f := &fakeActions{}
+	m := moveTo(newActing(t, f), 2)
+	m, cmd := press(m, "p")
+	if cmd != nil {
+		t.Error("p without open pull requests started a command")
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("calls = %v", f.calls)
+	}
+	if !strings.Contains(strip(m.render()), "no open pull requests") {
+		t.Errorf("message = %q", m.msg)
+	}
+}
+
+func TestOpenPRsStopsAtTheFirstError(t *testing.T) {
+	f := &fakeActions{err: errors.New("boom")}
+	m, cmd := press(withPRs(t, f), "p")
+	m = settle(t, m, cmd)
+	if len(f.calls) != 1 {
+		t.Errorf("calls = %v", f.calls)
+	}
+	if m.msg != "boom" || m.msgTone != toneAttention {
+		t.Errorf("message = %q (tone %v)", m.msg, m.msgTone)
+	}
+}
+
 func TestOperationErrorIsOneLineOnTheMessageLine(t *testing.T) {
-	for _, key := range []string{"enter", "o"} {
+	for _, key := range []string{"enter", "o", "p"} {
 		f := &fakeActions{err: errors.New("boom\x1b[31m\nsecond line")}
 		m := moveTo(newActing(t, f), 2)
 		var cmd tea.Cmd
-		if key == "o" {
+		switch key {
+		case "o":
 			m, cmd = press(m, "o")
-		} else {
+		case "p":
+			m, cmd = press(withPRs(t, f), "p")
+		default:
 			m, cmd = startFromList(t, m, "")
 		}
 		m = settle(t, m, cmd)

@@ -63,6 +63,7 @@ The list has four sections, in this order: **In review**, **Not started**, **In 
 | `enter` | Depends on the section: start a session (Not started); answer Claude's question (In progress, waiting for input); open the plan screen (In progress, stopped with a plan); retry (In progress, failed); request changes (In review) |
 | `tab` | Switch the right side between the session log and the issue body |
 | `o` | Open the issue in the browser |
+| `p` | Open in the browser the pull requests listed in the issue's detail that are still open (merged and closed ones are left out) |
 | `r` | Reload |
 | `q` | Quit |
 
