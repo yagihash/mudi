@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/state"
@@ -547,4 +548,208 @@ func TestImmediateRetryErrorHasThePrefixAndWhileRunningSaysRetrying(t *testing.T
 		t.Errorf("message = %q", got)
 	}
 	t.Logf("view:\n%s", strip(m.render()))
+}
+
+// keys presses each key of keys on in, as the terminal names them.
+func keys(in *input, names ...string) *input {
+	codes := map[string]tea.KeyPressMsg{
+		"left":      {Code: tea.KeyLeft},
+		"right":     {Code: tea.KeyRight},
+		"up":        {Code: tea.KeyUp},
+		"down":      {Code: tea.KeyDown},
+		"home":      {Code: tea.KeyHome},
+		"end":       {Code: tea.KeyEnd},
+		"ctrl+a":    {Code: 'a', Mod: tea.ModCtrl},
+		"ctrl+e":    {Code: 'e', Mod: tea.ModCtrl},
+		"backspace": {Code: tea.KeyBackspace},
+		"delete":    {Code: tea.KeyDelete},
+		"ctrl+j":    {Code: 'j', Mod: tea.ModCtrl},
+	}
+	for _, name := range names {
+		msg, ok := codes[name]
+		if !ok {
+			msg = tea.KeyPressMsg{Code: []rune(name)[0], Text: name}
+		}
+		in, _ = in.press(msg)
+	}
+	return in
+}
+
+func TestInputCaretKeysEditWhereTheCaretIs(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		text  string
+		keys  []string
+		want  string
+		caret int
+	}{
+		{"typed text goes in at the caret", "abd", []string{"left", "c"}, "abcd", 3},
+		{"backspace deletes before the caret", "abxc", []string{"left", "backspace"}, "abc", 2},
+		{"delete deletes after the caret", "abxc", []string{"left", "left", "delete"}, "abc", 2},
+		{"delete at the end does nothing", "abc", []string{"delete"}, "abc", 3},
+		{"backspace at the start does nothing", "abc", []string{"home", "backspace"}, "abc", 0},
+		{"left stops at the start", "ab", []string{"left", "left", "left", "x"}, "xab", 1},
+		{"right stops at the end", "ab", []string{"left", "right", "right", "x"}, "abx", 3},
+		{"home and end are the line's", "one\ntwo", []string{"home", "<", "end", ">"}, "one\n<two>", 9},
+		{"ctrl+a and ctrl+e are the line's", "one\ntwo", []string{"up", "ctrl+a", "<", "ctrl+e", ">"}, "<one>\ntwo", 5},
+		{"a line break goes in at the caret", "onetwo", []string{"left", "left", "left", "ctrl+j"}, "one\ntwo", 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := keys(&input{text: []rune(tc.text)}, tc.keys...)
+			if got := string(in.text); got != tc.want || in.caret() != tc.caret {
+				t.Errorf("text = %q caret = %d, want %q caret %d", got, in.caret(), tc.want, tc.caret)
+			}
+		})
+	}
+}
+
+func TestInputUpAndDownKeepTheColumn(t *testing.T) {
+	in := &input{text: []rune("hello\nhi\nworld")}
+	in = keys(in, "left") // after "worl"
+	if in = keys(in, "up"); in.caret() != 8 {
+		t.Errorf("up onto a shorter line: caret = %d, want 8 (the end of hi)", in.caret())
+	}
+	if in = keys(in, "up"); in.caret() != 2 {
+		t.Errorf("up again: caret = %d, want 2 (after he)", in.caret())
+	}
+	if in = keys(in, "up"); in.caret() != 2 {
+		t.Errorf("up on the first line moved the caret to %d", in.caret())
+	}
+	if in = keys(in, "down", "down"); in.caret() != 11 {
+		t.Errorf("down twice: caret = %d, want 11 (after wo)", in.caret())
+	}
+	if in = keys(in, "down"); in.caret() != 11 {
+		t.Errorf("down on the last line moved the caret to %d", in.caret())
+	}
+	// columns are columns of the screen: a wide character is two
+	wide := keys(&input{text: []rune("あいう\nabcdef")}, "left", "left", "left", "up")
+	if wide.caret() != 1 {
+		t.Errorf("up from column 3 under wide characters: caret = %d, want 1 (after あ)", wide.caret())
+	}
+}
+
+func TestMovingTheCaretKeepsTheErrorAndEditingClearsIt(t *testing.T) {
+	in := &input{text: []rune("abc"), err: "boom"}
+	if in = keys(in, "left", "home", "end", "up", "down", "right"); in.err != "boom" {
+		t.Errorf("moving the caret cleared the error")
+	}
+	if in = keys(in, "left", "x"); in.err != "" || string(in.text) != "abxc" {
+		t.Errorf("after typing: text = %q err = %q", string(in.text), in.err)
+	}
+}
+
+func TestArrowsInTheListInputMoveTheCaretNotTheSelection(t *testing.T) {
+	f := &fakeActions{}
+	m := moveTo(newActing(t, f), 4)
+	m, _ = special(m, tea.KeyEnter)
+	m = typeText(m, "fix it")
+	cursor := m.cursor
+	for _, k := range []rune{tea.KeyDown, tea.KeyUp, tea.KeyLeft, tea.KeyLeft} {
+		m, _ = special(m, k)
+	}
+	if m.cursor != cursor || m.listInput() == nil {
+		t.Fatalf("an arrow reached the list: cursor %d -> %d, input %v", cursor, m.cursor, m.listInput())
+	}
+	if raw := m.render(); !strings.Contains(raw, lipgloss.NewStyle().Reverse(true).Render("i")) {
+		t.Errorf("the caret is not drawn on the i:\n%q", raw)
+	}
+	if got := lastMessage(m); !strings.HasPrefix(got, "Request fix for #4: fix it") {
+		t.Errorf("input line = %q", got)
+	}
+	m = typeText(m, "all of ")
+	next, _ := m.Update(tea.PasteMsg{Content: "\tand "})
+	m, cmd := special(next.(Model), tea.KeyEnter)
+	settle(t, m, cmd)
+	if got := strings.Join(f.calls, ","); got != `RequestFix(4,"fix all of \tand it")` {
+		t.Errorf("calls = %s", got)
+	}
+}
+
+func TestLongInputShowsTheCaretWhenItMovesToTheStart(t *testing.T) {
+	m := moveTo(newActing(t, &fakeActions{}), 4)
+	next, _ := m.Update(insideMargin(30, 14))
+	m, _ = special(next.(Model), tea.KeyEnter)
+	m = typeText(m, "BEGIN"+strings.Repeat("x", 60)+"END")
+	m, _ = special(m, tea.KeyHome)
+	line := strings.Split(strip(m.render()), "\n")
+	got := line[len(line)-2]
+	if !strings.Contains(got, "BEGIN") || strings.Contains(got, "END") || len([]rune(got)) > 30 {
+		t.Errorf("input line = %q", got)
+	}
+}
+
+func TestInputCaretMovesAndDeletesWholeCharacters(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		text  string
+		keys  []string
+		want  string
+		caret int
+	}{
+		{"left steps over an emoji with its variation selector", "a❤️b", []string{"left", "left", "x"}, "ax❤️b", 2},
+		{"delete removes the emoji with its selector", "a❤️b", []string{"home", "right", "delete"}, "ab", 1},
+		{"backspace removes a whole flag", "a🇯🇵", []string{"backspace"}, "a", 1},
+		{"backspace removes a letter with its combining mark", "aé", []string{"backspace"}, "a", 1},
+		{"a mark typed before a letter does not split it", "ab", []string{"left", "́"}, "áb", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := keys(&input{text: []rune(tc.text)}, tc.keys...)
+			if got := string(in.text); got != tc.want || in.caret() != tc.caret {
+				t.Errorf("text = %q caret = %d, want %q caret %d", got, in.caret(), tc.want, tc.caret)
+			}
+		})
+	}
+	// the caret on an emoji is drawn on the whole of it
+	m := moveTo(newActing(t, &fakeActions{}), 4)
+	m, _ = special(m, tea.KeyEnter)
+	next, _ := m.Update(tea.PasteMsg{Content: "a❤️b"})
+	m, _ = special(next.(Model), tea.KeyLeft)
+	m, _ = special(m, tea.KeyLeft)
+	if raw := m.render(); !strings.Contains(raw, lipgloss.NewStyle().Reverse(true).Render("❤️")) {
+		t.Errorf("the caret is not on the emoji:\n%q", raw)
+	}
+}
+
+func TestInputUpAndDownCountATabAsFourColumns(t *testing.T) {
+	in := keys(&input{text: []rune("\tab\nxxxxxxx")}, "up", "end", "left", "down")
+	if in.caret() != 9 {
+		t.Errorf("down from after \\ta (column 5): caret = %d, want 9 (column 5 of the second line)", in.caret())
+	}
+}
+
+func TestInputCaretOnAWideCharacterAtTheRightEdgeIsShown(t *testing.T) {
+	m := moveTo(newActing(t, &fakeActions{}), 4)
+	next, _ := m.Update(insideMargin(30, 14))
+	m, _ = special(next.(Model), tea.KeyEnter)
+	m = typeText(m, strings.Repeat("x", 40)+"あいう")
+	for i := 0; i < 3; i++ {
+		m, _ = special(m, tea.KeyLeft)
+	}
+	line := strings.Split(m.render(), "\n")
+	got := line[len(line)-2]
+	if !strings.Contains(got, lipgloss.NewStyle().Reverse(true).Render("あ")) || lipgloss.Width(got) > 30 {
+		t.Errorf("input line = %q (width %d)", got, lipgloss.Width(got))
+	}
+}
+
+func TestTallInputKeepsTheCaretLineOnTheScreen(t *testing.T) {
+	var b strings.Builder
+	for i := 1; i <= 20; i++ {
+		fmt.Fprintf(&b, "L%02d\n", i)
+	}
+	m := moveTo(newActing(t, &fakeActions{}), 4)
+	next, _ := m.Update(insideMargin(40, 8))
+	m, _ = special(next.(Model), tea.KeyEnter)
+	next, _ = m.Update(tea.PasteMsg{Content: b.String() + "END"})
+	m = next.(Model)
+	for i := 0; i < 20; i++ {
+		m, _ = special(m, tea.KeyUp)
+	}
+	got := strings.Split(strip(m.render()), "\n")
+	if len(got) != 8 || !strings.Contains(strings.Join(got, "\n"), "L01") {
+		t.Errorf("caret on the first line, the screen is:\n%s", strings.Join(got, "\n"))
+	}
+	if !strings.HasPrefix(got[len(got)-1], "enter") {
+		t.Errorf("the key line is gone: %q", got[len(got)-1])
+	}
 }

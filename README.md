@@ -67,7 +67,7 @@ The list has four sections, in this order: **In review**, **Not started**, **In 
 | `r` | Reload |
 | `q` | Quit |
 
-When a session stops with a plan, `enter` opens the plan screen, which shows the plan. There: `a` approves it, `x` rejects it, `enter` types changes to request, `j`/`k` and `pgup`/`pgdown` scroll, and `esc` goes back. In any text input, `enter` sends and `esc` cancels.
+When a session stops with a plan, `enter` opens the plan screen, which shows the plan. There: `a` approves it, `x` rejects it, `enter` types changes to request, `j`/`k` and `pgup`/`pgdown` scroll, and `esc` goes back. In any text input, `enter` sends, `shift+enter` (or `ctrl+j`) starts a new line and `esc` cancels; the arrows move the caret (`up`/`down` by a line), `home`/`end` (or `ctrl+a`/`ctrl+e`) go to the start and end of the line, and `backspace`/`delete` delete before and after it.
 
 ## Data
 
