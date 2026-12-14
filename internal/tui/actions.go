@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/textsafe"
@@ -70,6 +71,9 @@ type input struct {
 	number int
 	action state.Action
 	text   []rune
+	// after is how many runes of text come after the caret, so the zero value
+	// puts the caret at the end, where the user types.
+	after int
 	// err is why the last send failed. The input hides the message line, so
 	// the lines under the input show it, wrapped, until the user changes the text.
 	err string
@@ -189,9 +193,12 @@ const (
 	keyQuit
 )
 
-// press is the only place a key edits an input, for the list and the plan
-// screen alike: every key is text except enter, shift+enter and ctrl+j (a line
-// break), esc, backspace and ctrl+c.
+// press is the only place a key edits an input, for the list, the plan and
+// the compose screen alike: every key is text except enter, shift+enter and
+// ctrl+j (a line break), esc, backspace, delete, ctrl+c and the keys that move
+// the caret: left and right by a character, up and down by a line, home and
+// ctrl+a to the start of the line, end and ctrl+e to its end. So while an
+// input is open no key reaches the screen under it.
 // It returns the input after the key. Any change of the text clears err, so
 // the error of a failed send stays until the user edits the text.
 func (in *input) press(msg tea.KeyPressMsg) (*input, inputKey) {
@@ -205,23 +212,40 @@ func (in *input) press(msg tea.KeyPressMsg) (*input, inputKey) {
 	case "shift+enter", "ctrl+j":
 		return in.appended("\n"), keyEdited
 	case "backspace":
-		n := len(in.text)
-		if n == 0 {
+		at := in.caret()
+		if at == 0 {
 			return in, keyEdited
 		}
-		next := *in
-		next.text = in.text[: n-1 : n-1]
-		next.err = ""
-		return &next, keyEdited
+		return in.cut(in.prevCluster(at), at), keyEdited
+	case "delete":
+		at := in.caret()
+		if at == len(in.text) {
+			return in, keyEdited
+		}
+		return in.cut(at, in.nextCluster(at)), keyEdited
+	case "left":
+		return in.movedTo(in.prevCluster(in.caret())), keyEdited
+	case "right":
+		return in.movedTo(in.nextCluster(in.caret())), keyEdited
+	case "up":
+		return in.movedTo(in.lineMove(-1)), keyEdited
+	case "down":
+		return in.movedTo(in.lineMove(1)), keyEdited
+	case "home", "ctrl+a":
+		start, _ := in.lineAt(in.caret())
+		return in.movedTo(start), keyEdited
+	case "end", "ctrl+e":
+		_, end := in.lineAt(in.caret())
+		return in.movedTo(end), keyEdited
 	}
 	return in.with(msg.Text), keyEdited
 }
 
-// with returns the input with s typed at the end, without control characters;
+// with returns the input with s typed at the caret, without control characters;
 // a newline or tab becomes a space, so a key never adds a line.
 func (in *input) with(s string) *input { return in.appended(textsafe.Line(s)) }
 
-// pasted returns the input with the pasted s at the end. Its newlines and tabs
+// pasted returns the input with the pasted s at the caret. Its newlines and tabs
 // stay, so the input grows by a line for each; the other control characters
 // are dropped. A terminal may send \r\n or \r for a line break.
 func (in *input) pasted(s string) *input {
@@ -229,13 +253,162 @@ func (in *input) pasted(s string) *input {
 	return in.appended(textsafe.Multiline(s))
 }
 
-// appended is the only place text is added, for a key and for a paste. s is
-// already free of control characters.
+// appended is the only place text is added, for a key and for a paste: s goes
+// in at the caret, which stays after it (after the character s joins, when it
+// is a mark that combines with the next one). s is already free of control
+// characters. An empty s changes nothing, so a key without text keeps err.
 func (in *input) appended(s string) *input {
+	if s == "" {
+		return in
+	}
+	at := in.caret()
 	next := *in
 	next.err = ""
-	next.text = append(in.text[:len(in.text):len(in.text)], []rune(s)...)
+	text := make([]rune, 0, len(in.text)+len(s))
+	text = append(text, in.text[:at]...)
+	text = append(text, []rune(s)...)
+	next.text = append(text, in.text[at:]...)
+	next.after = len(next.text) - next.snapped(at+utf8.RuneCountInString(s))
 	return &next
+}
+
+// cut returns the input without the runes from i up to j, with the caret at i
+// (or after the character the runes around i make once joined).
+func (in *input) cut(i, j int) *input {
+	next := *in
+	next.err = ""
+	text := make([]rune, 0, len(in.text)-(j-i))
+	text = append(text, in.text[:i]...)
+	next.text = append(text, in.text[j:]...)
+	next.after = len(next.text) - next.snapped(i)
+	return &next
+}
+
+// The caret moves by character as the screen shows it, a grapheme cluster: an
+// emoji with its variation selector, a flag or a letter with combining marks
+// is one character, and the caret never stops inside one.
+
+// prevCluster is the start of the character before the index at; 0 at the start.
+func (in *input) prevCluster(at int) int {
+	prev := 0
+	for _, b := range clusterStarts(in.text) {
+		if b >= at {
+			break
+		}
+		prev = b
+	}
+	return prev
+}
+
+// nextCluster is the end of the character the index at is on; len(text) at the end.
+func (in *input) nextCluster(at int) int {
+	for _, b := range clusterStarts(in.text) {
+		if b > at {
+			return b
+		}
+	}
+	return len(in.text)
+}
+
+// snapped is the index at, or the end of the character it is inside.
+func (in *input) snapped(at int) int {
+	for _, b := range clusterStarts(in.text) {
+		if b >= at {
+			return b
+		}
+	}
+	return len(in.text)
+}
+
+// clusterStarts is the index in rs where each character starts, then len(rs).
+// A line break is a character of its own.
+func clusterStarts(rs []rune) []int {
+	out := []int{0}
+	n := 0
+	for _, c := range clusters(string(rs)) {
+		n += utf8.RuneCountInString(c)
+		out = append(out, n)
+	}
+	return out
+}
+
+// clusters is s cut into its characters.
+func clusters(s string) []string {
+	var out []string
+	for s != "" {
+		c, _ := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+		if c == "" {
+			_, size := utf8.DecodeRuneInString(s)
+			c = s[:size]
+		}
+		out = append(out, c)
+		s = s[len(c):]
+	}
+	return out
+}
+
+// cellWidth is how wide s is drawn in the input, where a tab is four spaces.
+func cellWidth(s string) int { return lipgloss.Width(strings.ReplaceAll(s, "\t", "    ")) }
+
+// caret is the index in text of the rune the caret is before; len(text) when it
+// is at the end.
+func (in *input) caret() int {
+	return len(in.text) - min(max(in.after, 0), len(in.text))
+}
+
+// movedTo returns the input with the caret at the index at, kept within the
+// text. The text and err stay.
+func (in *input) movedTo(at int) *input {
+	at = min(max(at, 0), len(in.text))
+	if at == in.caret() {
+		return in
+	}
+	next := *in
+	next.after = len(in.text) - at
+	return &next
+}
+
+// lineAt is the start of the line the index at is on and its end, the index of
+// its line break or len(text).
+func (in *input) lineAt(at int) (start, end int) {
+	start, end = at, at
+	for start > 0 && in.text[start-1] != '\n' {
+		start--
+	}
+	for end < len(in.text) && in.text[end] != '\n' {
+		end++
+	}
+	return start, end
+}
+
+// lineMove is where the caret goes when it moves by one line, up for -1 and
+// down for 1: to the column it is at on the line above or below, or the end of
+// that line when it is shorter. Columns count the width on the screen, so a
+// wide character is two and a tab four. On the first line up, and on the last
+// line down, the caret stays.
+func (in *input) lineMove(dir int) int {
+	at := in.caret()
+	start, end := in.lineAt(at)
+	col := cellWidth(string(in.text[start:at]))
+	var from int
+	switch {
+	case dir < 0 && start > 0:
+		from, _ = in.lineAt(start - 1)
+	case dir > 0 && end < len(in.text):
+		from = end + 1
+	default:
+		return at
+	}
+	_, to := in.lineAt(from)
+	w, i := 0, from
+	for _, c := range clusters(string(in.text[from:to])) {
+		w += cellWidth(c)
+		if w > col {
+			return i
+		}
+		i += utf8.RuneCountInString(c)
+	}
+	return to
 }
 
 // extraLines is how many lines the input is higher than one.
@@ -324,30 +497,80 @@ func (m Model) inputBlock(in *input) []string {
 }
 
 // inputLines draws the input on the message lines, one for each line of the
-// text. A line wider than the screen shows its end, where the user types on
-// the last one.
+// text, with the caret on the character it is before (a reversed space at the
+// end of a line). A line wider than the screen shows its end; the line of the
+// caret drops just enough of its start to show the caret. An input higher than
+// the screen shows the lines around the caret.
 func (m Model) inputLines(in *input) []string {
 	w := m.rowWidth()
 	prompt := in.prompt()
-	caret := lipgloss.NewStyle().Reverse(true).Render(" ")
-	text := strings.ReplaceAll(string(in.text), "\t", "    ")
-	parts := strings.Split(text, "\n")
-	out := make([]string, len(parts))
-	for i, part := range parts {
+	at := in.caret()
+	var out []string
+	start, row := 0, 0
+	for i, line := range strings.Split(string(in.text), "\n") {
+		runes := []rune(line)
 		lead := ""
 		if i == 0 {
 			lead = prompt
 		}
 		avail := max(w-lipgloss.Width(lead)-1, 0)
-		for lipgloss.Width(part) > avail && part != "" {
-			_, size := utf8.DecodeRuneInString(part)
-			part = part[size:]
+		var drawn string
+		if at >= start && at <= start+len(runes) {
+			before, under, rest := caretSplit(runes, at-start)
+			// a wide character under the caret takes more than the one column kept for it
+			before = trimStart(before, max(avail-(lipgloss.Width(under)-1), 0))
+			drawn = before + lipgloss.NewStyle().Reverse(true).Render(under) + rest
+			row = i
+		} else {
+			drawn = trimStart(strings.ReplaceAll(line, "\t", "    "), avail)
 		}
-		line := paint(toneMuted, lead) + part
-		if i == len(parts)-1 {
-			line += caret
-		}
-		out[i] = lipgloss.NewStyle().MaxWidth(w).Render(line)
+		out = append(out, lipgloss.NewStyle().MaxWidth(w).Render(paint(toneMuted, lead)+drawn))
+		start += len(runes) + 1
+	}
+	if m.height > 0 {
+		// the key line and the error stay under the input
+		out = around(out, row, max(m.height-1-len(m.errLines(in)), 1))
 	}
 	return out
+}
+
+// trimStart is s without as many characters at its start as it takes to be at
+// most w wide.
+func trimStart(s string, w int) string {
+	for lipgloss.Width(s) > w && s != "" {
+		c, _ := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+		if c == "" {
+			_, size := utf8.DecodeRuneInString(s)
+			c = s[:size]
+		}
+		s = s[len(c):]
+	}
+	return s
+}
+
+// around is at most n of lines, with the line row among them: the last n when
+// row is one of them, else n from row down.
+func around(lines []string, row, n int) []string {
+	if len(lines) <= n {
+		return lines
+	}
+	from := min(row, len(lines)-n)
+	return lines[from : from+n]
+}
+
+// caretSplit is a line of the input around the caret at the index at: the text
+// before it, the character it is on (a space at the end of the line) and the
+// text after it. A tab is four spaces, and the caret on one is on the first.
+func caretSplit(line []rune, at int) (before, under, rest string) {
+	tabs := func(s string) string { return strings.ReplaceAll(s, "\t", "    ") }
+	before = tabs(string(line[:at]))
+	if at == len(line) {
+		return before, " ", ""
+	}
+	cs := clusters(string(line[at:]))
+	rest = strings.Join(cs[1:], "")
+	if cs[0] == "\t" {
+		return before, " ", "   " + tabs(rest)
+	}
+	return before, cs[0], tabs(rest)
 }

@@ -102,8 +102,8 @@ func (m Model) keepCompose() Model {
 const composeFixedLines = 6
 
 // composeInputLines is the input drawn: a bar before each line, the policy
-// wrapped to the width of the screen, the caret after the last character; or
-// the caret and the guide when it is empty.
+// wrapped to the width of the screen, the caret on the character it is before
+// (a block at the end of a line); or the caret and the guide when it is empty.
 func (m Model) composeInputLines() []string {
 	w := m.rowWidth()
 	bar := lipgloss.NewStyle().Foreground(colorBlue).Render("▎")
@@ -112,16 +112,41 @@ func (m Model) composeInputLines() []string {
 		line := bar + "█ " + paint(toneMuted, specOf(m.composeScreen().action).guide)
 		return []string{lipgloss.NewStyle().MaxWidth(w).Render(line)}
 	}
-	text := strings.ReplaceAll(string(in.text), "\t", "    ")
+	at := in.caret()
+	w2 := max(w-2, 1)
 	var out []string
-	for _, part := range strings.Split(text, "\n") {
-		out = append(out, hardWrap(part, max(w-2, 1))...)
-	}
-	for i, l := range out {
-		if i == len(out)-1 {
-			l += "█"
+	start, row := 0, 0
+	for _, line := range strings.Split(string(in.text), "\n") {
+		runes := []rune(line)
+		if at < start || at > start+len(runes) {
+			for _, l := range hardWrap(strings.ReplaceAll(line, "\t", "    "), w2) {
+				out = append(out, bar+l)
+			}
+			start += len(runes) + 1
+			continue
 		}
-		out[i] = bar + l
+		before, under, rest := caretSplit(runes, at-start)
+		cs := clusters(before)
+		k := len(cs)
+		cs = append(append(cs, under), clusters(rest)...)
+		caret := lipgloss.NewStyle().Reverse(true).Render(under)
+		if at == start+len(runes) {
+			caret = "█"
+		}
+		for _, seg := range wrapClusters(cs, w2) {
+			l := strings.Join(cs[seg[0]:seg[1]], "")
+			if k >= seg[0] && k < seg[1] {
+				l = strings.Join(cs[seg[0]:k], "") + caret + strings.Join(cs[k+1:seg[1]], "")
+				row = len(out)
+			}
+			out = append(out, bar+l)
+		}
+		start += len(runes) + 1
+	}
+	if m.height > 0 {
+		// the lines under the input stay: the error, a blank line, the rule, a
+		// line of the body, the line of the range and the key line
+		out = around(out, row, max(m.height-composeFixedLines-1-len(m.errLines(in)), 1))
 	}
 	return out
 }
@@ -129,20 +154,28 @@ func (m Model) composeInputLines() []string {
 // hardWrap breaks s into lines of at most w columns, at the column where one
 // is full; an empty s is one empty line.
 func hardWrap(s string, w int) []string {
+	cs := clusters(s)
 	var out []string
-	var cur strings.Builder
-	width := 0
-	for _, r := range s {
-		rw := max(lipgloss.Width(string(r)), 0)
-		if width+rw > w && width > 0 {
-			out = append(out, cur.String())
-			cur.Reset()
-			width = 0
-		}
-		cur.WriteRune(r)
-		width += rw
+	for _, seg := range wrapClusters(cs, w) {
+		out = append(out, strings.Join(cs[seg[0]:seg[1]], ""))
 	}
-	return append(out, cur.String())
+	return out
+}
+
+// wrapClusters is where hardWrap breaks a line of the characters cs: the start
+// and end index in cs of each line.
+func wrapClusters(cs []string, w int) [][2]int {
+	var out [][2]int
+	from, width := 0, 0
+	for i, c := range cs {
+		cw := max(lipgloss.Width(c), 0)
+		if width+cw > w && width > 0 {
+			out = append(out, [2]int{from, i})
+			from, width = i, 0
+		}
+		width += cw
+	}
+	return append(out, [2]int{from, len(cs)})
 }
 
 // composeChrome is the lines around the body: the fixed ones, the lines of the

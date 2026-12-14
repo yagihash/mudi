@@ -420,3 +420,30 @@ func TestPlanLayoutFitsASixtyColumnTerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanInputArrowsMoveTheCaretNotTheScroll(t *testing.T) {
+	f := &fakeActions{}
+	m := planModel(t, numberedBody(30), f)
+	m, _ = special(m, tea.KeyPgDown)
+	m, _ = press(m, "enter")
+	m = typeText(m, "one")
+	m, _ = update(m, tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
+	m = typeText(m, "three")
+	scroll := m.planScreen().scroll
+	if scroll == 0 {
+		t.Fatal("pgdn did not scroll the plan")
+	}
+	m, _ = special(m, tea.KeyUp)
+	m, _ = special(m, tea.KeyDown)
+	m, _ = special(m, tea.KeyDown)
+	m, _ = special(m, tea.KeyHome)
+	if m.planScreen().scroll != scroll || m.planScreen().input == nil {
+		t.Fatalf("an arrow reached the plan: scroll %d -> %d", scroll, m.planScreen().scroll)
+	}
+	m = typeText(m, "two ")
+	m, cmd := special(m, tea.KeyEnter)
+	settle(t, m, cmd)
+	if want := `RevisePlan(47,"one\ntwo three")`; strings.Join(f.calls, ",") != want {
+		t.Errorf("calls = %q, want %s", f.calls, want)
+	}
+}

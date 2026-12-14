@@ -373,3 +373,66 @@ func TestRangeLineEndsWhereTheRuleDoes(t *testing.T) {
 		}
 	}
 }
+
+func TestStartInputEditsAndDrawsWhereTheCaretIs(t *testing.T) {
+	m := startModel(t, numberedBody(30), 60, 16)
+	m = typeText(m, "first")
+	m, _ = update(m, tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
+	m = typeText(m, "third")
+	scroll := m.composeScreen().scroll
+	m, _ = special(m, tea.KeyUp) // after "first"
+	m, _ = special(m, tea.KeyLeft)
+	if m.composeScreen().scroll != scroll {
+		t.Errorf("an arrow scrolled the body: %d -> %d", scroll, m.composeScreen().scroll)
+	}
+	out := m.render()
+	if !strings.Contains(out, lipgloss.NewStyle().Reverse(true).Render("t")) || strings.Contains(strip(out), "third█") {
+		t.Errorf("the caret is not on the t of first:\n%s", strip(out))
+	}
+	m, _ = special(m, tea.KeyEnd)
+	next, _ := m.Update(tea.PasteMsg{Content: "\nsecond"})
+	m = next.(Model)
+	if got := string(m.composeScreen().input.text); got != "first\nsecond\nthird" {
+		t.Errorf("text = %q", got)
+	}
+	if got := strip(m.render()); !strings.Contains(got, "▎second█") || !strings.Contains(got, "▎third\n") {
+		t.Errorf("the caret is not at the end of second:\n%s", got)
+	}
+}
+
+func TestStartInputCaretOnAWrappedLineStaysOnItsColumn(t *testing.T) {
+	m := startModel(t, "body", 20, 16)
+	m = typeText(m, strings.Repeat("a", 18)+"b"+strings.Repeat("c", 10))
+	for i := 0; i < 11; i++ {
+		m, _ = special(m, tea.KeyLeft)
+	}
+	lines := m.composeInputLines()
+	if len(lines) != 2 || !strings.HasPrefix(lines[1], lipgloss.NewStyle().Foreground(colorBlue).Render("▎")+lipgloss.NewStyle().Reverse(true).Render("b")) {
+		t.Errorf("input lines = %q", lines)
+	}
+	for _, l := range lines {
+		if w := lipgloss.Width(l); w > 20 {
+			t.Errorf("line %q is %d wide", strip(l), w)
+		}
+	}
+}
+
+func TestStartTallInputKeepsTheCaretLineOnTheScreen(t *testing.T) {
+	var b strings.Builder
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&b, "L%02d\n", i)
+	}
+	m := startModel(t, "body", 60, 16)
+	next, _ := m.Update(tea.PasteMsg{Content: b.String() + "END"})
+	m = next.(Model)
+	for i := 0; i < 40; i++ {
+		m, _ = special(m, tea.KeyUp)
+	}
+	got := strings.Split(strip(m.render()), "\n")
+	if len(got) != 16 || !strings.Contains(strings.Join(got, "\n"), "▎L01") {
+		t.Errorf("caret on the first line, the screen is:\n%s", strings.Join(got, "\n"))
+	}
+	if !strings.Contains(strings.Join(got, "\n"), "─ Issue ──") {
+		t.Errorf("the rule is gone:\n%s", strings.Join(got, "\n"))
+	}
+}
