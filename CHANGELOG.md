@@ -5,6 +5,16 @@
 ### Features
 - feat(tui): lavender Markdown text, violet links, violet plan number badge by @yagihash in https://github.com/yagihash/mudi/pull/191
 - feat(tui): right side at half the screen, move the border with < and > by @yagihash in https://github.com/yagihash/mudi/pull/192
+### Bug Fixes
+- fix(tui): put the terminal cursor at the caret of text inputs by @yagihash in https://github.com/yagihash/mudi/pull/193
+### Dependencies
+- chore(deps): update yagihash/actions action to v0.3.0 by @renovate[bot] in https://github.com/yagihash/mudi/pull/189
+
+## [v0.8.0](https://github.com/yagihash/mudi/compare/v0.7.0...v0.8.0) - 2026-12-16
+
+### Features
+- feat(tui): lavender Markdown text, violet links, violet plan number badge by @yagihash in https://github.com/yagihash/mudi/pull/191
+- feat(tui): right side at half the screen, move the border with < and > by @yagihash in https://github.com/yagihash/mudi/pull/192
 ### Dependencies
 - chore(deps): update yagihash/actions action to v0.3.0 by @renovate[bot] in https://github.com/yagihash/mudi/pull/189
 
