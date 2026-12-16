@@ -29,7 +29,7 @@ func margin(w int) int {
 type kind int
 
 const (
-	kindPlain kind = iota
+	kindPlain kind = iota // the lavender of the text
 	kindBold
 	kindCode
 	kindEm
@@ -39,13 +39,15 @@ const (
 	kindH3      // the light pink bold of an h3
 	kindH1      // the pale pink bold of an h1, on its band
 	kindBadge   // a small tag: dark on pink
-	kindRef     // an issue reference, and the alt of an image: lilac
+	kindRef     // an issue reference, and the alt of an image: violet
 	kindDim     // small text (<sub>, <sup>, <small>): gray
 )
 
 func (k kind) style() lipgloss.Style {
 	s := lipgloss.NewStyle()
 	switch k {
+	case kindPlain:
+		return s.Foreground(inkBody)
 	case kindBold:
 		return s.Bold(true).Foreground(colorWhite)
 	case kindCode:
@@ -55,7 +57,7 @@ func (k kind) style() lipgloss.Style {
 	case kindStrike:
 		return s.Strikethrough(true).Foreground(colorGray)
 	case kindLink:
-		return s.Underline(true).Foreground(inkLilac)
+		return s.Underline(true).Foreground(inkLink)
 	case kindHeading:
 		return s.Bold(true).Foreground(inkPink)
 	case kindH3:
@@ -65,7 +67,7 @@ func (k kind) style() lipgloss.Style {
 	case kindBadge:
 		return s.Bold(true).Foreground(colorBlack).Background(inkPink)
 	case kindRef:
-		return s.Foreground(inkLilac)
+		return s.Foreground(inkLink)
 	case kindDim:
 		return s.Foreground(colorGray)
 	}
@@ -93,7 +95,7 @@ type numberStyle int
 
 const (
 	numbersInk   numberStyle = iota // a bold pink number, no dot after it
-	numbersBadge                    // a bold black number on a yellow ground
+	numbersBadge                    // a bold pale violet number on a dark violet ground
 )
 
 // parseMarkup turns the markers of a line (**bold**, `code`, _em_, *em*,
@@ -458,8 +460,6 @@ func renderCellsOn(cs []glyph, bg color.Color) string {
 			j++
 		}
 		switch {
-		case cs[i].kind == kindPlain && bg == nil:
-			b.WriteString(t.String())
 		case cs[i].url != "":
 			b.WriteString(ansi.SetHyperlink(cs[i].url))
 			b.WriteString(cs[i].kind.styleOn(bg).Render(t.String()))
@@ -530,7 +530,7 @@ const (
 	blkHeading
 )
 
-// planMarkdown is the Markdown of a plan: numbers on the yellow badge.
+// planMarkdown is the Markdown of a plan: numbers on the violet badge.
 func planMarkdown(text string, w int) []string {
 	return renderMarkdown(text, w, numbersBadge)
 }
@@ -851,7 +851,7 @@ func layoutMarkdown(text string, w int, numbers numberStyle) []string {
 				ind := m0 + 4*depth
 				var lead string
 				if numbers == numbersBadge {
-					lead = strings.Repeat(" ", ind) + style(toneNeedsInput).Bold(true).Render(" "+m[2]+" ") + " "
+					lead = strings.Repeat(" ", ind) + numberBadgeStyle.Render(" "+m[2]+" ") + " "
 					hang = ind + len(m[2]) + 3
 				} else {
 					lead = strings.Repeat(" ", ind) + styleInk(inkPink).Bold(true).Render(m[2]) + "  "
@@ -911,6 +911,10 @@ func layoutMarkdown(text string, w int, numbers numberStyle) []string {
 	}
 	return out
 }
+
+// numberBadgeStyle is the number of an ordered list item in a plan: a badge
+// of the Markdown ink, not a tone, since a number is no state.
+var numberBadgeStyle = lipgloss.NewStyle().Bold(true).Foreground(inkNumberText).Background(inkNumberGround)
 
 // styleInk is a style in a pink (or red) of the Markdown ink.
 func styleInk(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
