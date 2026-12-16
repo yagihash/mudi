@@ -39,7 +39,7 @@ func TestStartScreenEmpty(t *testing.T) {
 	for i, want := range []string{
 		"#47 Add retry to the sync job",
 		"",
-		"▎█ How should Claude handle it? Leave empty to go by the issue alone.",
+		"▎  How should Claude handle it? Leave empty to go by the issue alone.",
 		"",
 		"─ Issue ──",
 		"Problem",
@@ -64,7 +64,7 @@ func TestStartScreenShowsTheTypedPolicyAndWraps(t *testing.T) {
 	m := startModel(t, "body", 30, 20)
 	m = typeText(m, "Use the backoff in pkg/retry; do not write a new one.")
 	got := strip(m.render())
-	if !strings.Contains(got, "▎Use the backoff in pkg/retry") || !strings.Contains(got, "█") || strings.Contains(got, "How should") {
+	if !strings.Contains(got, "▎Use the backoff in pkg/retry") || strings.Contains(got, "█") || strings.Contains(got, "How should") {
 		t.Errorf("typed:\n%s", got)
 	}
 	for _, l := range strings.Split(got, "\n") {
@@ -88,7 +88,7 @@ func TestStartInputTakesLineBreaksAndGrowsWhileTheBodyShrinks(t *testing.T) {
 		t.Fatalf("text = %q", got)
 	}
 	out := strip(m.render())
-	for _, want := range []string{"▎one", "▎two", "▎three█"} {
+	for _, want := range []string{"▎one", "▎two", "▎three"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q:\n%s", want, out)
 		}
@@ -247,7 +247,7 @@ func TestFailedStartOpensTheStartScreenAgainWithTheTypedText(t *testing.T) {
 		t.Fatalf("start = %+v", m.composeScreen())
 	}
 	got := strip(m.render())
-	if !strings.Contains(got, "▎keep me█") || !strings.Contains(got, "Could not start the session for #2: no slot") {
+	if !strings.Contains(got, "▎keep me") || !strings.Contains(got, "Could not start the session for #2: no slot") {
 		t.Errorf("screen:\n%s", got)
 	}
 	// typing clears the error, and a second try sends the same text once
@@ -449,9 +449,8 @@ func TestStartInputEditsAndDrawsWhereTheCaretIs(t *testing.T) {
 	if m.composeScreen().scroll != scroll {
 		t.Errorf("an arrow scrolled the body: %d -> %d", scroll, m.composeScreen().scroll)
 	}
-	out := m.render()
-	if !strings.Contains(out, lipgloss.NewStyle().Reverse(true).Render("t")) || strings.Contains(strip(out), "third█") {
-		t.Errorf("the caret is not on the t of first:\n%s", strip(out))
+	if before, after := atCursor(t, m); !strings.HasSuffix(before, "▎firs") || after != "t" {
+		t.Errorf("the caret is not on the t of first: %q|%q", before, after)
 	}
 	m, _ = special(m, tea.KeyEnd)
 	next, _ := m.Update(tea.PasteMsg{Content: "\nsecond"})
@@ -459,8 +458,11 @@ func TestStartInputEditsAndDrawsWhereTheCaretIs(t *testing.T) {
 	if got := string(m.composeScreen().input.text); got != "first\nsecond\nthird" {
 		t.Errorf("text = %q", got)
 	}
-	if got := strip(m.render()); !strings.Contains(got, "▎second█") || !strings.Contains(got, "▎third\n") {
-		t.Errorf("the caret is not at the end of second:\n%s", got)
+	if got := strip(m.render()); !strings.Contains(got, "▎second") || !strings.Contains(got, "▎third\n") {
+		t.Errorf("the lines are not drawn:\n%s", got)
+	}
+	if before, after := atCursor(t, m); !strings.HasSuffix(before, "▎second") || strings.TrimSpace(after) != "" {
+		t.Errorf("the caret is not at the end of second: %q|%q", before, after)
 	}
 }
 
@@ -470,9 +472,9 @@ func TestStartInputCaretOnAWrappedLineStaysOnItsColumn(t *testing.T) {
 	for i := 0; i < 11; i++ {
 		m, _ = special(m, tea.KeyLeft)
 	}
-	lines := m.composeInputLines()
-	if len(lines) != 2 || !strings.HasPrefix(lines[1], lipgloss.NewStyle().Foreground(colorBlue).Render("▎")+lipgloss.NewStyle().Reverse(true).Render("b")) {
-		t.Errorf("input lines = %q", lines)
+	lines, at := m.composeInputLines()
+	if len(lines) != 2 || !strings.HasPrefix(lines[1], lipgloss.NewStyle().Foreground(colorBlue).Render("▎")+"b") || at != (caretPos{row: 1, col: 1}) {
+		t.Errorf("input lines = %q, caret %+v", lines, at)
 	}
 	for _, l := range lines {
 		if w := lipgloss.Width(l); w > 20 {

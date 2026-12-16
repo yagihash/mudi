@@ -46,7 +46,7 @@ func TestAnswerScreenShowsTheQuestionUnderTheInput(t *testing.T) {
 	if !strings.HasPrefix(lines[0], "#47 Add retry to the sync job") || !strings.HasSuffix(lines[0], "Answer") {
 		t.Errorf("top line = %q", lines[0])
 	}
-	if !strings.Contains(lines[2], "█ Type your answer.") {
+	if !strings.Contains(lines[2], "▎  Type your answer.") {
 		t.Errorf("empty input = %q", lines[2])
 	}
 	if !strings.HasSuffix(lines[4], " Claude asks ──") || !strings.HasPrefix(lines[4], "──") {

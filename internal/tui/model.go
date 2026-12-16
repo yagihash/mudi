@@ -338,10 +338,18 @@ func inScreenOrder(issues []state.Issue) []state.Issue {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(textsafe.Line(s)), " ") }
 
-// View draws the list.
+// View draws the list, or the screen open over it. While an input is open the
+// terminal's cursor is shown at its caret, a bar like a text field's; it is the
+// only caret drawn, and the terminal's IME shows the text being composed
+// there. Otherwise the cursor is hidden.
 func (m Model) View() tea.View {
-	v := tea.NewView(m.framed(m.render()))
+	screen, at := m.draw()
+	v := tea.NewView(m.framed(screen))
 	v.AltScreen = true
+	if at != nil {
+		x, y := m.frameMargins()
+		v.Cursor = &tea.Cursor{Position: tea.Position{X: x + at.col, Y: y + at.row}, Shape: tea.CursorBar, Blink: true}
+	}
 	return v
 }
 
@@ -375,8 +383,8 @@ func margins(termWidth, termHeight int) (x, y int) {
 }
 
 // resized remembers the terminal's size and the room inside the margin. This
-// is the only place that subtracts the margin, and framed the only one that
-// adds it.
+// is the only place that subtracts the margin, and frameMargins the only one
+// that says how much framed (and the cursor of View) adds.
 func (m Model) resized(termWidth, termHeight int) Model {
 	m.termWidth, m.termHeight = termWidth, termHeight
 	m.width, m.height = termWidth, termHeight
@@ -387,12 +395,22 @@ func (m Model) resized(termWidth, termHeight int) Model {
 	return m
 }
 
+// frameMargins is the margin framed puts around the screen: x columns at
+// each side and y lines above and below; none until the terminal has told its
+// size.
+func (m Model) frameMargins() (x, y int) {
+	if m.termWidth <= 0 || m.termHeight <= 0 {
+		return 0, 0
+	}
+	return margins(m.termWidth, m.termHeight)
+}
+
 // framed puts the margin around a screen made for the room inside it.
 func (m Model) framed(screen string) string {
 	if m.termWidth <= 0 || m.termHeight <= 0 {
 		return screen
 	}
-	x, y := margins(m.termWidth, m.termHeight)
+	x, y := m.frameMargins()
 	pad := strings.Repeat(" ", x)
 	lines := strings.Split(screen, "\n")
 	for i, l := range lines {
@@ -404,10 +422,18 @@ func (m Model) framed(screen string) string {
 	return strings.Join(append(append(append([]string{}, blank...), lines...), blank...), "\n")
 }
 
-// render is the whole screen, without the margin (View adds it): the top
-// line, the list, the message line and the key line. With a known height the
-// list is padded to a fixed size, so the key line is always on the last line.
+// render is the whole screen, without the margin (View adds it).
 func (m Model) render() string {
+	s, _ := m.draw()
+	return s
+}
+
+// draw is the whole screen, without the margin, and where the caret of the
+// open input is on it; nil when no input is open or it is cut off. The list is
+// the top line, the list, the message line and the key line. With a known
+// height the list is padded to a fixed size, so the key line is always on the
+// last line.
+func (m Model) draw() (string, *caretPos) {
 	switch m.screen.(type) {
 	case *composeView:
 		return m.renderCompose()
@@ -433,13 +459,33 @@ func (m Model) render() string {
 		lines = joinColumns(lines, leftW, m.rightLines(rightW, h, limited))
 	}
 	all := append([]string{m.topLine()}, lines...)
-	all = append(all, m.messageLines()...)
-	all = append(all, m.keyLine())
-	if limited && len(all) > m.height {
-		// a terminal lower than the chrome: the last lines, key line first
-		all = all[len(all)-m.height:]
+	msg, at := m.messageLines()
+	if at != nil {
+		at.row += len(all)
 	}
-	return strings.Join(all, "\n")
+	all = append(all, msg...)
+	all = append(all, m.keyLine())
+	// a terminal lower than the chrome: the last lines, key line first
+	all, at = m.lastLines(all, at)
+	return strings.Join(all, "\n"), at
+}
+
+// lastLines is the last lines of a screen that fit the height, all of them
+// while the height is not known, with the caret at on them moved to match: nil
+// when its line is cut off.
+func (m Model) lastLines(all []string, at *caretPos) ([]string, *caretPos) {
+	if m.height <= 0 || len(all) <= m.height {
+		return all, at
+	}
+	cut := len(all) - m.height
+	if at != nil {
+		if at.row < cut {
+			at = nil
+		} else {
+			at = &caretPos{row: at.row - cut, col: at.col}
+		}
+	}
+	return all[cut:], at
 }
 
 // defaultWidth is used until the terminal has told its size.

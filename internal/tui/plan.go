@@ -80,7 +80,9 @@ func (m Model) maxScroll() int {
 	return max(len(m.planLines())-h, 0)
 }
 
-func (m Model) renderPlan() string {
+// renderPlan draws the plan screen and says where the caret of the input of
+// the changes is on it; nil when the input is closed.
+func (m Model) renderPlan() (string, *caretPos) {
 	p := m.planScreen()
 	all := m.planLines()
 	lines, start := all, 0
@@ -93,18 +95,22 @@ func (m Model) renderPlan() string {
 	}
 	shown := min(len(all)-start, len(lines))
 	msg := []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(m.messageText())}
+	var at *caretPos
 	if p.input != nil {
-		msg = m.inputBlock(p.input)
+		var c caretPos
+		msg, c = m.inputBlock(p.input)
+		at = &c
 	}
 	out := []string{m.planTopLine(), lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(paint(toneMuted, planAbout)), ""}
 	out = append(out, lines...)
 	out = append(out, m.rangeLine(start+1, start+shown, len(all)))
+	if at != nil {
+		at.row += len(out)
+	}
 	out = append(out, msg...)
 	out = append(out, m.planKeyLine())
-	if m.height > 0 && len(out) > m.height {
-		out = out[len(out)-m.height:]
-	}
-	return strings.Join(out, "\n")
+	out, at = m.lastLines(out, at)
+	return strings.Join(out, "\n"), at
 }
 
 // planAbout is the line under the top line that says what the screen asks.
