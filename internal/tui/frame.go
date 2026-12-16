@@ -95,14 +95,17 @@ func (m Model) keyLine() string {
 		line := key("enter") + " send  " + key("esc") + " cancel"
 		return lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(line)
 	}
-	line := strings.Join([]string{
+	keys := []string{
 		m.enterKey(),
 		key("o") + " open",
 		key("p") + " PRs",
 		key("tab") + " switch",
 		key("j/k") + " move",
-		key("r") + " reload",
-		key("q") + " quit",
-	}, "  ")
+	}
+	if _, rightW := m.split(); rightW > 0 { // < and > do nothing without the right side
+		keys = append(keys, key("</>")+" resize")
+	}
+	keys = append(keys, key("r")+" reload", key("q")+" quit")
+	line := strings.Join(keys, "  ")
 	return lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(line)
 }

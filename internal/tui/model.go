@@ -99,7 +99,11 @@ type Model struct {
 	cursor int
 
 	tab Tab
-	log []sessionlog.Entry // the Session log of the issue logOf
+	// splitPct is the share of the terminal the right side has, in percent,
+	// moved by < and >; 0 means defaultRightPct. It lives as long as the
+	// process: it is not saved.
+	splitPct int
+	log      []sessionlog.Entry // the Session log of the issue logOf
 	// logOf is the issue number log belongs to, so a log that arrives after the
 	// selection moved on is dropped.
 	logOf int
@@ -234,6 +238,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.refreshLog()
 		case "tab":
 			m.tab = m.tab.next()
+		case "<":
+			m = m.moveSplit(splitStepPct)
+		case ">":
+			m = m.moveSplit(-splitStepPct)
 		case "enter":
 			return m.enter()
 		case "o":

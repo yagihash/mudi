@@ -36,18 +36,64 @@ const (
 	// it the list gets the whole width: two cramped columns help nobody.
 	minSplitWidth = 100
 	minRightWidth = 40
+	// minLeftWidth is the narrowest list: the list's width at minSplitWidth.
+	// The fixed columns of a row take about 50 cells, so a narrower list clips
+	// the rightmost column and leaves the title a cell or two. 3 is the display
+	// width of separator.
+	minLeftWidth = minSplitWidth - 3 - minRightWidth
+
+	// defaultRightPct is the share of the terminal the right side starts with,
+	// in percent, and splitStepPct is what < and > move the border by.
+	defaultRightPct = 50
+	splitStepPct    = 5
 )
 
+// rightPct is the share of the terminal the right side asks for, in percent.
+// The model keeps it, not a width, so the border stays at the same place
+// relative to the terminal when its size changes.
+func (m Model) rightPct() int {
+	if m.splitPct == 0 {
+		return defaultRightPct
+	}
+	return m.splitPct
+}
+
 // split returns the widths of the list and of the right side. The right side
-// is two fifths of the terminal, but never narrower than minRightWidth; the
-// list gets the rest. rightW is 0 when the terminal is too narrow for both.
+// is rightPct of the terminal, but the list keeps at least minLeftWidth and
+// the right side at least minRightWidth; the list gets the rest. rightW is 0
+// when the terminal is too narrow for both.
 func (m Model) split() (leftW, rightW int) {
 	w := m.rowWidth()
+	sepW := lipgloss.Width(separator)
 	if w < minSplitWidth {
 		return w, 0
 	}
-	rightW = max(w*2/5, minRightWidth)
-	return w - lipgloss.Width(separator) - rightW, rightW
+	rightW = max(min(w*m.rightPct()/100, w-sepW-minLeftWidth), minRightWidth)
+	return w - sepW - rightW, rightW
+}
+
+// moveSplit moves the border by delta percent of the terminal: a positive
+// delta widens the right side. It moves from the share split shows, which a
+// narrow terminal may have cut, and keeps the share within what the current
+// width can show, so a key pressed at a limit is not stored up for later. A
+// key that asks to go further past a limit changes nothing, so a share chosen
+// on a wider terminal survives it. It does nothing while the right side is
+// hidden.
+func (m Model) moveSplit(delta int) Model {
+	w := m.rowWidth()
+	if w < minSplitWidth {
+		return m
+	}
+	ceilPct := func(cols int) int { return (cols*100 + w - 1) / w }
+	lo := ceilPct(minRightWidth)                                     // the smallest share that gives minRightWidth
+	hi := max(ceilPct(w-lipgloss.Width(separator)-minLeftWidth), lo) // the smallest that reaches the list's minimum; split cuts it to the column
+	cur := m.rightPct()
+	if (delta > 0 && cur >= hi) || (delta < 0 && cur <= lo) {
+		return m
+	}
+	cur = min(max(cur, lo), hi)
+	m.splitPct = min(max(cur+delta, lo), hi)
+	return m
 }
 
 // selected is the issue under the cursor.
