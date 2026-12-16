@@ -650,8 +650,8 @@ func TestArrowsInTheListInputMoveTheCaretNotTheSelection(t *testing.T) {
 	if m.cursor != cursor || m.listInput() == nil {
 		t.Fatalf("an arrow reached the list: cursor %d -> %d, input %v", cursor, m.cursor, m.listInput())
 	}
-	if raw := m.render(); !strings.Contains(raw, lipgloss.NewStyle().Reverse(true).Render("i")) {
-		t.Errorf("the caret is not drawn on the i:\n%q", raw)
+	if before, after := atCursor(t, m); !strings.HasSuffix(before, "Request fix for #4: fix ") || !strings.HasPrefix(after, "it") {
+		t.Errorf("the caret is not on the i: %q|%q", before, after)
 	}
 	if got := lastMessage(m); !strings.HasPrefix(got, "Request fix for #4: fix it") {
 		t.Errorf("input line = %q", got)
@@ -705,8 +705,8 @@ func TestInputCaretMovesAndDeletesWholeCharacters(t *testing.T) {
 	next, _ := m.Update(tea.PasteMsg{Content: "a❤️b"})
 	m, _ = special(next.(Model), tea.KeyLeft)
 	m, _ = special(m, tea.KeyLeft)
-	if raw := m.render(); !strings.Contains(raw, lipgloss.NewStyle().Reverse(true).Render("❤️")) {
-		t.Errorf("the caret is not on the emoji:\n%q", raw)
+	if before, after := atCursor(t, m); !strings.HasSuffix(before, ": a") || !strings.HasPrefix(after, "❤️b") {
+		t.Errorf("the caret is not on the emoji: %q|%q", before, after)
 	}
 }
 
@@ -727,8 +727,11 @@ func TestInputCaretOnAWideCharacterAtTheRightEdgeIsShown(t *testing.T) {
 	}
 	line := strings.Split(m.render(), "\n")
 	got := line[len(line)-2]
-	if !strings.Contains(got, lipgloss.NewStyle().Reverse(true).Render("あ")) || lipgloss.Width(got) > 30 {
+	if lipgloss.Width(got) > 30 {
 		t.Errorf("input line = %q (width %d)", got, lipgloss.Width(got))
+	}
+	if _, after := atCursor(t, m); !strings.HasPrefix(after, "あ") {
+		t.Errorf("the caret is not on the あ: %q", after)
 	}
 }
 

@@ -52,12 +52,14 @@ func (m Model) counts() string {
 	return strings.Join(parts, "  ")
 }
 
-// messageLines is the message, or the lines of the open input.
-func (m Model) messageLines() []string {
+// messageLines is the message, or the lines of the open input and where its
+// caret is in them; the caret is nil when no input is open.
+func (m Model) messageLines() ([]string, *caretPos) {
 	if in := m.listInput(); in != nil {
-		return m.inputBlock(in)
+		lines, at := m.inputBlock(in)
+		return lines, &at
 	}
-	return []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(m.messageText())}
+	return []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(m.messageText())}, nil
 }
 
 // enterKey is the text of enter on the selected issue, decided by

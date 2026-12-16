@@ -112,20 +112,23 @@ func (m Model) keepCompose() Model {
 const composeFixedLines = 6
 
 // composeInputLines is the input drawn: a bar before each line, the policy
-// wrapped to the width of the screen, the caret on the character it is before
-// (a block at the end of a line); or the caret and the guide when it is empty.
-func (m Model) composeInputLines() []string {
+// wrapped to the width of the screen, with a column kept for the caret at the
+// end of the line it is on; or the guide when it is empty, after a column for
+// the caret. It also says where the caret is: on the character it is before.
+func (m Model) composeInputLines() ([]string, caretPos) {
 	w := m.rowWidth()
 	bar := lipgloss.NewStyle().Foreground(colorBlue).Render("▎")
+	barW := lipgloss.Width(bar)
 	in := m.composeScreen().input
 	if len(in.text) == 0 {
-		line := bar + "█ " + paint(toneMuted, specOf(m.composeScreen().action).guide)
-		return []string{lipgloss.NewStyle().MaxWidth(w).Render(line)}
+		line := bar + "  " + paint(toneMuted, specOf(m.composeScreen().action).guide)
+		return []string{lipgloss.NewStyle().MaxWidth(w).Render(line)}, caretPos{col: min(barW, max(w-1, 0))}
 	}
 	at := in.caret()
 	w2 := max(w-2, 1)
 	var out []string
-	start, row := 0, 0
+	var caret caretPos
+	start := 0
 	for _, line := range strings.Split(string(in.text), "\n") {
 		runes := []rune(line)
 		if at < start || at > start+len(runes) {
@@ -139,26 +142,22 @@ func (m Model) composeInputLines() []string {
 		cs := clusters(before)
 		k := len(cs)
 		cs = append(append(cs, under), clusters(rest)...)
-		caret := lipgloss.NewStyle().Reverse(true).Render(under)
-		if at == start+len(runes) {
-			caret = "█"
-		}
 		for _, seg := range wrapClusters(cs, w2) {
-			l := strings.Join(cs[seg[0]:seg[1]], "")
 			if k >= seg[0] && k < seg[1] {
-				l = strings.Join(cs[seg[0]:k], "") + caret + strings.Join(cs[k+1:seg[1]], "")
-				row = len(out)
+				caret = caretPos{row: len(out), col: barW + lipgloss.Width(strings.Join(cs[seg[0]:k], ""))}
 			}
-			out = append(out, bar+l)
+			out = append(out, bar+strings.Join(cs[seg[0]:seg[1]], ""))
 		}
 		start += len(runes) + 1
 	}
 	if m.height > 0 {
 		// the lines under the input stay: the error, a blank line, the rule, a
 		// line of the body, the line of the range and the key line
-		out = around(out, row, max(m.height-composeFixedLines-1-len(m.errLines(in)), 1))
+		var from int
+		out, from = around(out, caret.row, max(m.height-composeFixedLines-1-len(m.errLines(in)), 1))
+		caret.row -= from
 	}
-	return out
+	return out, caret
 }
 
 // hardWrap breaks s into lines of at most w columns, at the column where one
@@ -191,7 +190,8 @@ func wrapClusters(cs []string, w int) [][2]int {
 // composeChrome is the lines around the body: the fixed ones, the lines of the
 // input and the lines of the error of a failed send.
 func (m Model) composeChrome() int {
-	return composeFixedLines + len(m.composeInputLines()) + len(m.errLines(m.composeScreen().input))
+	lines, _ := m.composeInputLines()
+	return composeFixedLines + len(lines) + len(m.errLines(m.composeScreen().input))
 }
 
 // composeRoom is the number of lines of body that fit; 0 means all of it.
@@ -234,7 +234,9 @@ func (m Model) composeMaxScroll() int {
 	return max(len(m.composeBody())-room, 0)
 }
 
-func (m Model) renderCompose() string {
+// renderCompose draws the compose screen and says where the caret of its input
+// is on it; nil when the input is cut off a screen too low for it.
+func (m Model) renderCompose() (string, *caretPos) {
 	w := m.rowWidth()
 	body := m.composeBody()
 	room := m.composeRoom()
@@ -252,7 +254,9 @@ func (m Model) renderCompose() string {
 		title = is.Title
 	}
 	all = append(all, m.titleLine(m.composeScreen().number, title, spec.label, spec.labelColor), "")
-	all = append(all, m.composeInputLines()...)
+	inputLines, at := m.composeInputLines()
+	caret := &caretPos{row: len(all) + at.row, col: at.col}
+	all = append(all, inputLines...)
 	all = append(all, m.errLines(m.composeScreen().input)...)
 	all = append(all, "", composeRule(w, spec.rule))
 	all = append(all, shown...)
@@ -260,10 +264,8 @@ func (m Model) renderCompose() string {
 		all = append(all, "")
 	}
 	all = append(all, m.rangeLine(from+1, to, len(body)), m.composeKeyLine())
-	if m.height > 0 && len(all) > m.height {
-		all = all[len(all)-m.height:]
-	}
-	return strings.Join(all, "\n")
+	all, caret = m.lastLines(all, caret)
+	return strings.Join(all, "\n"), caret
 }
 
 // composeRule is the faint rule above the text, with label at its right end.

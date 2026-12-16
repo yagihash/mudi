@@ -520,23 +520,32 @@ func (m Model) errLines(in *input) []string {
 	return lines
 }
 
+// caretPos is where the caret of an open input is in some lines: the line,
+// and the column (in cells) of the character it is before. The drawing of the
+// input finds it while it lays the text out, so the two can not disagree; View
+// puts the terminal's cursor there, which is the caret on the screen and where
+// the terminal's IME shows the text being composed.
+type caretPos struct{ row, col int }
+
 // inputBlock is the lines of the open input: its text, then the error of the
-// last failed send.
-func (m Model) inputBlock(in *input) []string {
-	return append(m.inputLines(in), m.errLines(in)...)
+// last failed send; and where the caret is in them.
+func (m Model) inputBlock(in *input) ([]string, caretPos) {
+	lines, at := m.inputLines(in)
+	return append(lines, m.errLines(in)...), at
 }
 
 // inputLines draws the input on the message lines, one for each line of the
-// text, with the caret on the character it is before (a reversed space at the
-// end of a line). A line wider than the screen shows its end; the line of the
-// caret drops just enough of its start to show the caret. An input higher than
-// the screen shows the lines around the caret.
-func (m Model) inputLines(in *input) []string {
+// text, and says where the caret is: on the character it is before, which
+// keeps a column for it at the end of a line. A line wider than the screen
+// shows its end; the line of the caret drops just enough of its start to show
+// the caret. An input higher than the screen shows the lines around the caret.
+func (m Model) inputLines(in *input) ([]string, caretPos) {
 	w := m.rowWidth()
 	prompt := in.prompt()
 	at := in.caret()
 	var out []string
-	start, row := 0, 0
+	var caret caretPos
+	start := 0
 	for i, line := range strings.Split(string(in.text), "\n") {
 		runes := []rune(line)
 		lead := ""
@@ -549,8 +558,9 @@ func (m Model) inputLines(in *input) []string {
 			before, under, rest := caretSplit(runes, at-start)
 			// a wide character under the caret takes more than the one column kept for it
 			before = trimStart(before, max(avail-(lipgloss.Width(under)-1), 0))
-			drawn = before + lipgloss.NewStyle().Reverse(true).Render(under) + rest
-			row = i
+			drawn = before + under + rest
+			// a prompt wider than the screen leaves the caret at its last column
+			caret = caretPos{row: i, col: min(lipgloss.Width(lead)+lipgloss.Width(before), max(w-1, 0))}
 		} else {
 			drawn = trimStart(strings.ReplaceAll(line, "\t", "    "), avail)
 		}
@@ -559,9 +569,11 @@ func (m Model) inputLines(in *input) []string {
 	}
 	if m.height > 0 {
 		// the key line and the error stay under the input
-		out = around(out, row, max(m.height-1-len(m.errLines(in)), 1))
+		var from int
+		out, from = around(out, caret.row, max(m.height-1-len(m.errLines(in)), 1))
+		caret.row -= from
 	}
-	return out
+	return out, caret
 }
 
 // trimStart is s without as many characters at its start as it takes to be at
@@ -579,13 +591,14 @@ func trimStart(s string, w int) string {
 }
 
 // around is at most n of lines, with the line row among them: the last n when
-// row is one of them, else n from row down.
-func around(lines []string, row, n int) []string {
+// row is one of them, else n from row down. from is the index in lines of the
+// first line it keeps.
+func around(lines []string, row, n int) (kept []string, from int) {
 	if len(lines) <= n {
-		return lines
+		return lines, 0
 	}
-	from := min(row, len(lines)-n)
-	return lines[from : from+n]
+	from = min(row, len(lines)-n)
+	return lines[from : from+n], from
 }
 
 // caretSplit is a line of the input around the caret at the index at: the text

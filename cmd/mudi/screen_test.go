@@ -191,7 +191,7 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 		for _, r := range "no new deps" {
 			p.send(tea.KeyPressMsg{Code: r, Text: string(r)})
 		}
-		t.Logf("typed:\n%s", p.until("▎keep it small", "▎no new deps█"))
+		t.Logf("typed:\n%s", p.until("▎keep it small", "▎no new deps"))
 		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
 		t.Logf("started:\n%s", p.until("Started a session for #1.", "1 needs input"))
 		p.send(tea.KeyPressMsg{Code: tea.KeyEnter})
