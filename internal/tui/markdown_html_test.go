@@ -126,8 +126,8 @@ func TestRenderMarkdownHTMLColor(t *testing.T) {
 		{"<i>x</i>", []string{"\x1b[3;"}},
 		{"<s>x</s>", []string{";9m"}},
 		{"<kbd>x</kbd>", []string{"38;5;210", "48;2;46;36;48"}},
-		{`<a href="https://x.example/a">t</a>`, []string{"\x1b[4;", "38;5;183", "\x1b]8;;https://x.example/a\a", "\x1b]8;;\a"}},
-		{`<img alt="a" src="u">`, []string{"38;5;183"}},
+		{`<a href="https://x.example/a">t</a>`, []string{"\x1b[4;", "38;2;169;139;255", "\x1b]8;;https://x.example/a\a", "\x1b]8;;\a"}},
+		{`<img alt="a" src="u">`, []string{"38;2;169;139;255"}},
 		{"<details><summary>S</summary>", []string{"38;5;212", "\x1b[1;", "38;5;244"}},
 	}
 	for _, tc := range tests {

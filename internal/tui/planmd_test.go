@@ -67,8 +67,11 @@ func TestPlanMarkdownColor(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(strings.Join(planMarkdown("plain", 40), ""), "\x1b") {
-		t.Error("plain text got styled")
+	if got := strings.Join(planMarkdown("plain", 40), ""); got != "  \x1b[38;2;200;184;236mplain\x1b[m" {
+		t.Errorf("plain text is not only lavender: %q", got)
+	}
+	if got := strings.Join(planMarkdown("1. x", 40), ""); strings.Contains(got, "48;5;220") || !strings.Contains(got, "48;2;61;49;87") {
+		t.Errorf("number badge is not violet: %q", got)
 	}
 }
 

@@ -66,7 +66,8 @@ func TestRenderMarkdownNumbers(t *testing.T) {
 		t.Errorf("pink number: %q", pink)
 	}
 	badge := strings.Join(renderMarkdown("1. a", 20, numbersBadge), "")
-	if !strings.Contains(badge, "48;5;220") {
+	// The badge is pale violet bold on a dark violet ground: no tone's yellow.
+	if !strings.Contains(badge, "\x1b[1;38;2;230;220;255;48;2;61;49;87m 1 \x1b[m") || strings.Contains(badge, "220m") || strings.Contains(badge, "48;5;220") {
 		t.Errorf("badge: %q", badge)
 	}
 	ls := plainLines(renderMarkdown("1. aaa bbb ccc", 10, numbersInk))
@@ -83,9 +84,9 @@ func TestRenderMarkdownInlineColor(t *testing.T) {
 		{"~~x~~", []string{";9m"}},
 		{"[t](https://x.example/a)", []string{"\x1b[4;", "\x1b]8;;https://x.example/a\a", "\x1b]8;;\a"}},
 		{"see https://x.example/a.", []string{"\x1b[4;", "\x1b]8;;https://x.example/a\a"}},
-		{"![a](https://x.example/l)", []string{"38;5;183"}},
-		{"[t](https://x.example/a)", []string{"38;5;183"}},
-		{"see #31 now", []string{"38;5;183"}},
+		{"![a](https://x.example/l)", []string{"38;2;169;139;255"}},
+		{"[t](https://x.example/a)", []string{"38;2;169;139;255"}},
+		{"see #31 now", []string{"38;2;169;139;255"}},
 		{"_e_", []string{"\x1b[3;"}},
 		{"~~s~~", []string{"38;5;244"}},
 		{"`c`", []string{"38;5;210", "48;2;46;36;48"}},
@@ -524,7 +525,8 @@ func TestInkIsNotAStateColor(t *testing.T) {
 		colors = append(colors, strong, faint)
 	}
 	for name, ink := range map[string]color.Color{
-		"pink": inkPink, "dim pink": inkPinkDim, "light pink": inkPinkLight, "lilac": inkLilac,
+		"pink": inkPink, "dim pink": inkPinkDim, "light pink": inkPinkLight, "body": inkBody, "link": inkLink,
+		"number text": inkNumberText, "number ground": inkNumberGround,
 		"h1 ground": inkH1Ground, "h1 text": inkH1Text, "table head": inkTableHead, "table row": inkTableRow,
 		"code": inkCodeFg, "code ground": inkCodeGround, "code block": inkCodeBlock,
 	} {
@@ -554,13 +556,13 @@ func TestRenderMarkdownEveryElementAt40Columns(t *testing.T) {
 	}
 }
 
-func TestRenderMarkdownIssueReferenceIsLilac(t *testing.T) {
+func TestRenderMarkdownIssueReferenceIsViolet(t *testing.T) {
 	got := strings.Join(renderMarkdown("see #31, not a#31 or #x", 40, numbersInk), "")
-	if !strings.Contains(got, "\x1b[38;5;183m#31\x1b[m") {
-		t.Errorf("#31 is not lilac: %q", got)
+	if !strings.Contains(got, "\x1b[38;2;169;139;255m#31\x1b[m") {
+		t.Errorf("#31 is not violet: %q", got)
 	}
-	if strings.Count(got, "38;5;183") != 1 {
-		t.Errorf("a #31 that is not a reference is lilac: %q", got)
+	if strings.Count(got, "38;2;169;139;255") != 1 {
+		t.Errorf("a #31 that is not a reference is violet: %q", got)
 	}
 }
 
@@ -593,7 +595,7 @@ func TestRenderMarkdownTableRowGrounds(t *testing.T) {
 
 func TestRenderMarkdownH1KeepsInlineInTheBand(t *testing.T) {
 	got := renderMarkdown("# a `c` ~~s~~ [l](https://x.example/a)", 40, numbersInk)[0]
-	for _, sub := range []string{"48;2;46;36;48", ";9m", "\x1b]8;;https://x.example/a\a", "38;5;183;48;2;58;31;56"} {
+	for _, sub := range []string{"48;2;46;36;48", ";9m", "\x1b]8;;https://x.example/a\a", "38;2;169;139;255;48;2;58;31;56"} {
 		if !strings.Contains(got, sub) {
 			t.Errorf("h1 lacks %q: %q", sub, got)
 		}
@@ -639,5 +641,72 @@ func TestRenderMarkdownBlankLines(t *testing.T) {
 		if !strings.Contains(got, sub) {
 			t.Errorf("lacks %q:\n%s", sub, got)
 		}
+	}
+}
+
+// bodySGR is the lavender of the text of a Markdown (inkBody).
+const bodySGR = "38;2;200;184;236"
+
+func TestRenderMarkdownTextIsLavender(t *testing.T) {
+	for _, nm := range []numberStyle{numbersInk, numbersBadge} {
+		for _, tc := range []struct{ name, in, text string }{
+			{"paragraph", "plain words", "\x1b[" + bodySGR + "mplain words\x1b[m"},
+			{"bullet", "- an item", "\x1b[" + bodySGR + "man item\x1b[m"},
+			{"ordered", "1. an item", "\x1b[" + bodySGR + "man item\x1b[m"},
+			{"task", "- [ ] open task", "\x1b[" + bodySGR + "mopen task\x1b[m"},
+			{"continuation", "- one\n  more", "\x1b[" + bodySGR + "mmore\x1b[m"},
+			{"table cell", "| h |\n|---|\n| cell |", "\x1b[" + bodySGR + "mcell"},
+			{"html", "<p>in a tag</p>", "\x1b[" + bodySGR + "min a tag\x1b[m"},
+		} {
+			got := strings.Join(renderMarkdown(tc.in, 40, nm), "\n")
+			if !strings.Contains(got, tc.text) {
+				t.Errorf("%s: text is not lavender: %q", tc.name, got)
+			}
+		}
+	}
+}
+
+func TestRenderMarkdownLavenderOnAGround(t *testing.T) {
+	// The second row of a table has a ground: the text keeps its lavender on it.
+	ls := renderMarkdown("| a |\n|---|\n| b |\n| c |", 12, numbersInk)
+	if !strings.Contains(ls[2], bodySGR+";48;2;33;37;46mc") {
+		t.Errorf("lavender lost on the row ground: %q", ls[2])
+	}
+}
+
+func TestRenderMarkdownLavenderStaysInTheText(t *testing.T) {
+	for _, tc := range []struct{ name, in string }{
+		{"code block", "```\nplain code\n```"},
+		{"go code", "```go\nx := y\n```"},
+		{"inline code", "`c`"},
+		{"h1", "# Title"},
+		{"h2", "## Title"},
+		{"h3", "### Title"},
+		{"bold", "**b**"},
+		{"em", "_e_"},
+		{"strike", "~~s~~"},
+		{"link", "[t](https://x.example/a)"},
+		{"reference", "#31"},
+		{"quote", "> quoted"},
+		{"done task", "- [x] done"},
+		{"rule", "---"},
+	} {
+		got := strings.Join(renderMarkdown(tc.in, 40, numbersInk), "\n")
+		if strings.Contains(got, bodySGR) {
+			t.Errorf("%s is lavender: %q", tc.name, got)
+		}
+	}
+}
+
+func TestRenderMarkdownLinkIsNotTheText(t *testing.T) {
+	got := strings.Join(renderMarkdown("see [t](https://x.example/a) and #31", 40, numbersInk), "")
+	if !strings.Contains(got, "\x1b[4;38;2;169;139;255;4mt") {
+		t.Errorf("link is not underlined violet: %q", got)
+	}
+	if !strings.Contains(got, "\x1b[38;2;169;139;255m#31") {
+		t.Errorf("reference is not violet: %q", got)
+	}
+	if inkLink == inkBody {
+		t.Error("a link has the color of the text")
 	}
 }
