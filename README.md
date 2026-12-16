@@ -70,6 +70,7 @@ The list has four sections, in this order: **In review**, **Not started**, **In 
 | `j` / `k`, arrows | Move the selection |
 | `enter` | Depends on the section: start a session (Not started); answer Claude's question (In progress, waiting for input); open the plan screen (In progress, stopped with a plan); retry (In progress, failed); request changes (In review); start a new session with a request (Done, except a rejected plan) |
 | `tab` | Switch the right side between the session log and the issue body |
+| `<` / `>` | Move the border between the list and the right side left (a wider right side) or right, by 5% of the terminal (shown when the terminal is wide enough for the right side). The right side starts at half of the terminal; the setting lasts until mudi quits |
 | `o` | Open the issue in the browser |
 | `p` | Open in the browser the pull requests listed in the issue's detail that are still open (merged and closed ones are left out) |
 | `r` | Reload |

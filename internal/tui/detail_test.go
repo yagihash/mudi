@@ -298,7 +298,7 @@ func TestTabRuleIsTheWidthAndFollowsTheTab(t *testing.T) {
 		return
 	}
 	w, f, tot := rule(m)
-	if w != len("Session log") || tot != 120*2/5 {
+	if w != len("Session log") || tot != 120/2 {
 		t.Errorf("log tab: white %d faint %d total %d", w, f, tot)
 	}
 	m = key(m, tea.KeyPressMsg{Code: tea.KeyTab})
