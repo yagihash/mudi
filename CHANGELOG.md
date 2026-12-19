@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.9.0](https://github.com/yagihash/mudi/compare/v0.8.1...v0.9.0) - 2026-12-19
+
+### Features
+- feat: set the management issue's status to follow its session by @yagihash in https://github.com/yagihash/mudi/pull/203
+- feat: let the user stop a running or queued session by @yagihash in https://github.com/yagihash/mudi/pull/204
+### Dependencies
+- chore(deps): update yagihash/actions action to v0.4.0 by @renovate[bot] in https://github.com/yagihash/mudi/pull/201
+
 ## [v0.8.1](https://github.com/yagihash/mudi/compare/v0.8.0...v0.8.1) - 2026-12-19
 
 ### Dependencies
