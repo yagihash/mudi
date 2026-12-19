@@ -230,6 +230,24 @@ func TestOpenPRsGivesEachOpenPullRequestOnce(t *testing.T) {
 	}
 }
 
+// An open pull request of a sub-issue closed by hand counts as done, but it is
+// still open, so p still opens it.
+func TestOpenPRsOpensTheOpenPullRequestOfAClosedSubIssue(t *testing.T) {
+	f := &fakeActions{}
+	is := []state.Issue{{Number: 4, Title: "done", URL: "https://example.test/4", Session: mustEnded(t, state.PRsOpened),
+		SubIssues: []state.SubIssue{
+			{Number: 9, Closed: true, ClosedBy: &state.PR{URL: "https://github.com/o/x/pull/1", State: state.PROpen}},
+			{Number: 10, Closed: true, ClosedBy: &state.PR{URL: "https://github.com/o/x/pull/2", State: state.PRClosed}},
+		}}}
+	m := load(t, New(listOf(is, nil), Options{MaxSessions: 3, Actions: f}))
+	next, _ := m.Update(insideMargin(100, 14))
+	m, cmd := press(next.(Model), "p")
+	settle(t, m, cmd)
+	if got := strings.Join(f.calls, ","); got != "Open(https://github.com/o/x/pull/1)" {
+		t.Errorf("calls = %s", got)
+	}
+}
+
 func TestOpenPRsWithoutOpenPullRequestsSaysSo(t *testing.T) {
 	f := &fakeActions{}
 	m := moveTo(newActing(t, f), 2)

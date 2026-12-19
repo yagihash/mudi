@@ -336,11 +336,70 @@ func TestOnePRClosingTwoSubIssuesIsCountedOnce(t *testing.T) {
 	m = settle(m, m.Init())
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 124, Height: 26})
 	screen := ansi.ReplaceAllString(m.View().Content, "")
-	if !strings.Contains(screen, "1/1 merged") || strings.Contains(screen, "2/2 merged") {
-		t.Errorf("the row is not 1/1 merged:\n%s", screen)
+	if !strings.Contains(screen, "1/1 done") || strings.Contains(screen, "2/2 done") {
+		t.Errorf("the row is not 1/1 done:\n%s", screen)
 	}
 	if n := strings.Count(right(m), "y#3"); n != 1 {
 		t.Errorf("the pull request is listed %d times:\n%s", n, right(m))
+	}
+	t.Log("\n" + screen)
+}
+
+// Sub-issues closed without their pull requests being merged (by hand, as not
+// planned, or after the pull request was closed) are finished: the row is all
+// done and in Done, the pull requests keep their own state on the right with
+// "sub-issue closed".
+func TestSubIssuesClosedWithoutMergeAreDone(t *testing.T) {
+	repo := config.Repo{Owner: "o", Name: "r"}
+	data := t.TempDir()
+	fake := githubtest.New(t, repo.String())
+	fake.SetIssues(githubtest.Issue{Number: 5, URL: "https://github.com/o/r/issues/5", Title: "closed by hand",
+		SubIssues: []githubtest.SubIssue{
+			{Number: 90, Title: "a", State: githubtest.IssueClosed,
+				ClosedBy: []githubtest.PR{{URL: "https://github.com/o/x/pull/1", Title: "merged one", State: githubtest.PRMerged}}},
+			{Number: 91, Title: "b", State: githubtest.IssueClosed,
+				ClosedBy: []githubtest.PR{{URL: "https://github.com/o/x/pull/2", Title: "left open", State: githubtest.PROpen}}},
+			{Number: 92, Title: "c", State: githubtest.IssueClosed,
+				ClosedBy: []githubtest.PR{{URL: "https://github.com/o/x/pull/3", Title: "given up", State: githubtest.PRClosed}}},
+			{Number: 93, Title: "d", State: githubtest.IssueClosed},
+		}})
+	rec, err := session.NewWritten("sid", "out", result.Done{Outcome: result.PRsOpened})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := workspace.WorktreePath(data, repo, 5)
+	if err := session.Save(wt, rec); err != nil {
+		t.Fatal(err)
+	}
+	cl, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := func(ctx context.Context) ([]state.Issue, error) {
+		return board.List(ctx, cl, data, repo, config.DefaultQuery)
+	}
+	var m tea.Model = tui.New(list, tui.Options{Repo: repo, Query: config.DefaultQuery, MaxSessions: 3})
+	m = settle(m, m.Init())
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 140, Height: 26})
+	screen := ansi.ReplaceAllString(m.View().Content, "")
+	if !strings.Contains(screen, "Done 1") || strings.Contains(screen, "In review") {
+		t.Errorf("the issue is not in Done:\n%s", screen)
+	}
+	if !strings.Contains(screen, "3/3 done") || !strings.Contains(screen, "4/4") {
+		t.Errorf("the row is not all done:\n%s", screen)
+	}
+	r := right(m)
+	for _, want := range []string{
+		"✓ merged  x#1  merged one",
+		"○ open    x#2  sub-issue closed · left open",
+		"× closed  x#3  sub-issue closed · given up",
+	} {
+		if !strings.Contains(r, want) {
+			t.Errorf("lacks %q:\n%s", want, r)
+		}
+	}
+	if strings.Contains(r, "sub-issue closed · merged one") {
+		t.Errorf("a merged pull request has the note:\n%s", r)
 	}
 	t.Log("\n" + screen)
 }

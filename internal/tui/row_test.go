@@ -105,6 +105,7 @@ func TestCells(t *testing.T) {
 	merged := &state.PR{URL: "m", State: state.PRMerged}
 	merged2 := &state.PR{URL: "m2", State: state.PRMerged}
 	open := &state.PR{URL: "o", State: state.PROpen}
+	closedPR := &state.PR{URL: "c", State: state.PRClosed}
 	tests := []struct {
 		name string
 		is   state.Issue
@@ -124,12 +125,19 @@ func TestCells(t *testing.T) {
 		{"stopped", state.Issue{Session: mustEnded(t, state.Stopped)}, outcomeCell, cell{"Stopped", toneAttention}},
 		{"no outcome", state.Issue{Session: state.Running()}, outcomeCell, cell{empty, toneMuted}},
 		{"pr open", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: open}}}, prCell, cell{"open", toneBusy}},
-		{"pr merged", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: merged}}}, prCell, cell{"1/1 merged", toneGood}},
-		{"pr merged all", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: merged}, {ClosedBy: merged2}}}, prCell, cell{"2/2 merged", toneGood}},
-		{"pr merged, next sub has no PR", state.Issue{SubIssues: []state.SubIssue{{Closed: true, ClosedBy: merged}, {}}}, prCell, cell{"1/2 merged", toneBusy}},
+		{"pr merged", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: merged}}}, prCell, cell{"1/1 done", toneGood}},
+		{"pr merged all", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: merged}, {ClosedBy: merged2}}}, prCell, cell{"2/2 done", toneGood}},
+		{"pr merged, next sub has no PR", state.Issue{SubIssues: []state.SubIssue{{Closed: true, ClosedBy: merged}, {}}}, prCell, cell{"1/2 done", toneBusy}},
 		{"pr none, open sub", state.Issue{SubIssues: []state.SubIssue{{}}}, prCell, cell{empty, toneMuted}},
-		{"pr wide", state.Issue{SubIssues: manySubs(12)}, prCell, cell{"12/12 merged", toneGood}},
-		{"pr partly", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: merged}, {ClosedBy: open}}}, prCell, cell{"1/2 merged", toneBusy}},
+		{"pr wide", state.Issue{SubIssues: manySubs(12)}, prCell, cell{"12/12 done", toneGood}},
+		{"pr partly", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: merged}, {ClosedBy: open}}}, prCell, cell{"1/2 done", toneBusy}},
+		{"pr open, sub closed by hand", state.Issue{SubIssues: []state.SubIssue{{Closed: true, ClosedBy: open}}}, prCell, cell{"1/1 done", toneGood}},
+		{"pr closed unmerged, sub closed by hand", state.Issue{SubIssues: []state.SubIssue{{Closed: true, ClosedBy: closedPR}}}, prCell, cell{"1/1 done", toneGood}},
+		{"pr merged and open, subs closed", state.Issue{SubIssues: []state.SubIssue{{Closed: true, ClosedBy: merged}, {Closed: true, ClosedBy: open}}}, prCell, cell{"2/2 done", toneGood}},
+		{"pr open, sub closed by hand, next sub has no PR", state.Issue{SubIssues: []state.SubIssue{{Closed: true, ClosedBy: open}, {}}}, prCell, cell{"1/2 done", toneBusy}},
+		{"pr closed unmerged, sub open", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: closedPR}}}, prCell, cell{"open", toneBusy}},
+		{"pr open closing a closed and an open sub", state.Issue{SubIssues: []state.SubIssue{{Closed: true, ClosedBy: open}, {ClosedBy: open}}}, prCell, cell{"open", toneBusy}},
+		{"sub closed by hand with an open PR", state.Issue{SubIssues: []state.SubIssue{{Closed: true, ClosedBy: open}}}, subCell, cell{"1/1", toneGood}},
 		{"sub partly", state.Issue{SubIssues: []state.SubIssue{{Closed: true}, {}}}, subCell, cell{"1/2", toneBusy}},
 		{"sub all", state.Issue{SubIssues: []state.SubIssue{{Closed: true}}}, subCell, cell{"1/1", toneGood}},
 		{"sub none", state.Issue{}, subCell, cell{empty, toneMuted}},

@@ -190,16 +190,41 @@ func (i Issue) SubCounts() (closed, total int) {
 	return closed, len(i.SubIssues)
 }
 
+// PRDone reports whether the work of pull request pr of the issue is over:
+// it is merged, or every sub-issue it closes is closed. A sub-issue is closed
+// for any reason (by a pull request, by hand, as not planned or a duplicate),
+// so a pull request that was left open or closed without merging does not
+// keep a finished sub-issue from counting as done. It is the only place that
+// decides this; PRProgress counts with it, and the detail screen says why an
+// unmerged pull request is done.
+func (i Issue) PRDone(pr PR) bool {
+	if pr.State == PRMerged {
+		return true
+	}
+	closes := false
+	for _, s := range i.SubIssues {
+		if s.ClosedBy == nil || s.ClosedBy.URL != pr.URL {
+			continue
+		}
+		if !s.Closed {
+			return false
+		}
+		closes = true
+	}
+	return closes
+}
+
 // PRProgress returns what the pull request column shows: how many pull
-// requests are merged, how many there are to merge, and whether any pull
+// requests are done (PRDone), how many there are, and whether any pull
 // request exists. A pull request that closes several sub-issues is counted
 // once, as in PRs. The total is the pull requests plus the open sub-issues
-// that have no pull request yet.
-func (i Issue) PRProgress() (merged, total int, hasPR bool) {
+// that have no pull request yet; a closed sub-issue with no pull request is
+// finished and adds nothing.
+func (i Issue) PRProgress() (done, total int, hasPR bool) {
 	prs := i.PRs()
 	for _, p := range prs {
-		if p.State == PRMerged {
-			merged++
+		if i.PRDone(p) {
+			done++
 		}
 	}
 	total = len(prs)
@@ -208,7 +233,7 @@ func (i Issue) PRProgress() (merged, total int, hasPR bool) {
 			total++
 		}
 	}
-	return merged, total, len(prs) > 0
+	return done, total, len(prs) > 0
 }
 
 // PRs returns the pull requests that close the sub-issues, each once, in the

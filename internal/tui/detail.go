@@ -167,7 +167,7 @@ func (m Model) rightLines(w, h int, limited bool) []string {
 	for _, l := range wrap(fmt.Sprintf("#%d %s", is.Number, textsafe.Line(is.Title)), w) {
 		head = append(head, lipgloss.NewStyle().Bold(true).Render(l))
 	}
-	if prs := prLines(is.PRs(), w); prs != nil {
+	if prs := prLines(is, w); prs != nil {
 		head = append(head, "")
 		head = append(head, prs...)
 	}
@@ -244,9 +244,13 @@ func (m Model) tabLines(w int) []string {
 	return []string{tabs.String(), rule.String()}
 }
 
-// prLines is the section of the pull requests: a heading, then one line each
-// with the state, the link and the title, in columns. nil when there are none.
-func prLines(prs []state.PR, w int) []string {
+// prLines is the section of the pull requests of is: a heading, then one line
+// each with the state, the link and the title, in columns. An unmerged pull
+// request whose sub-issues are all closed (state.Issue.PRDone) keeps its state
+// and has "sub-issue closed" before its title, which is why the list counts it
+// as done. nil when there are none.
+func prLines(is state.Issue, w int) []string {
+	prs := is.PRs()
 	if len(prs) == 0 {
 		return nil
 	}
@@ -271,13 +275,25 @@ func prLines(prs []state.PR, w int) []string {
 		link := "\x1b]8;;" + pr.URL + "\x1b\\" + style(tn).Underline(true).Render(ref) + "\x1b]8;;\x1b\\"
 		line := indent + paint(tn, mark) + gap + link
 		room := w - len(indent) - prMarkWidth - len(gap) - refW - len(gap)
-		if title := pr.Title; title != "" && room > 0 {
+		title := pr.Title
+		if pr.State != state.PRMerged && is.PRDone(pr) {
+			if title == "" {
+				title = subClosedNote
+			} else {
+				title = subClosedNote + " · " + title
+			}
+		}
+		if title != "" && room > 0 {
 			line += strings.Repeat(" ", refW-lipgloss.Width(ref)) + gap + paint(toneMuted, truncate(title, room))
 		}
 		out = append(out, line)
 	}
 	return out
 }
+
+// subClosedNote is put before the title of an unmerged pull request whose
+// sub-issues are all closed.
+const subClosedNote = "sub-issue closed"
 
 // prMarkWidth is the width of the widest mark, "✓ merged".
 const prMarkWidth = 8
