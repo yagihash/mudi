@@ -220,10 +220,9 @@ func (m Model) updatePlanInput(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 		view := *p
 		return m.planOperation(func(acts Actions, n int) actedMsg {
-			if err := acts.RevisePlan(context.Background(), n, text); err != nil {
-				return actedMsg{err: err, reopenPlan: &view, failed: fmt.Sprintf("Could not send the revision request for #%d: ", n)}
-			}
-			return actedMsg{text: fmt.Sprintf("Sent the revision request for #%d.", n)}
+			err := acts.RevisePlan(context.Background(), n, text)
+			return actedMsg{text: fmt.Sprintf("Sent the revision request for #%d.", n), err: err, reopenPlan: &view,
+				failed: fmt.Sprintf("Could not send the revision request for #%d: ", n)}
 		}, "sending…")
 	default:
 		next := *p

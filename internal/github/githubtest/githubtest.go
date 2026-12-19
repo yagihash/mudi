@@ -3,8 +3,9 @@
 // mudi sends, by operation name, from that state. It runs on the in-memory
 // network of httptest.NewTestServer, so it needs no port.
 //
-// The REST writes (labels, comments, issues, sub-issue links) change the same
-// state, and a test reads the state back to check them. FailNext makes one
+// The REST writes (labels, comments, issues, sub-issue links) and the status
+// mutation change the same state, and a test reads the state back to check
+// them. FailNext makes one
 // request fail, to test that a repeated write settles to the same state.
 package githubtest
 
@@ -24,9 +25,26 @@ import (
 
 // Operation names the fake answers.
 const (
-	OpIssueList   = "MudiIssueList"
-	OpIssueParent = "MudiIssueParent"
+	OpIssueList      = "MudiIssueList"
+	OpIssueParent    = "MudiIssueParent"
+	OpIssueStatus    = "MudiIssueStatus"
+	OpSetIssueStatus = "MudiSetIssueStatus"
 )
+
+// Status is an issue status a repository offers.
+type Status struct{ ID, Name string }
+
+// DefaultStatuses are the statuses a repository offers unless SetStatuses
+// says otherwise: GitHub's own, with ids of the fake.
+var DefaultStatuses = []Status{
+	{"IS_draft", "Draft"}, {"IS_backlog", "Backlog"}, {"IS_todo", "Todo"},
+	{"IS_progress", "In progress"}, {"IS_review", "In review"}, {"IS_done", "Done"},
+	{"IS_notplanned", "Not planned"}, {"IS_duplicate", "Duplicate"},
+}
+
+// closingStatuses close the issue they are set on, as on GitHub; any other
+// reopens a closed one.
+var closingStatuses = []string{"Done", "Not planned", "Duplicate"}
 
 // Pull request states, as GitHub names them.
 const (
@@ -56,6 +74,8 @@ type SubIssue struct {
 	Title    string
 	State    string
 	ClosedBy []PR
+	// Status is the name of its issue status; empty is none.
+	Status string
 }
 
 // Issue is an issue of the management repository.
@@ -65,6 +85,10 @@ type Issue struct {
 	Body      string
 	URL       string
 	SubIssues []SubIssue
+	// State is IssueOpen or IssueClosed; empty is open.
+	State string
+	// Status is the name of its issue status; empty is none.
+	Status string
 }
 
 // Server is the fake GitHub.
@@ -83,9 +107,13 @@ type Server struct {
 	created    []createdIssue
 	links      map[int][]int // parent number -> numbers of created issues
 	fails      []failRule
-	assignable []string // users an issue can be assigned to
-	token      string   // when set, the only token accepted
-	auths      []string // the Authorization of each request, in order
+	assignable []string       // users an issue can be assigned to
+	token      string         // when set, the only token accepted
+	auths      []string       // the Authorization of each request, in order
+	offered    []Status       // the statuses the repository offers
+	status     map[int]string // issue number -> name of its status
+	closed     map[int]bool   // issue number -> closed
+	statusSets []int          // the issue of each status written, in order
 }
 
 // Login is the user the fake's token belongs to, and the author of every
@@ -113,7 +141,8 @@ func issueID(n int) int { return 1_000_000 + n }
 
 // New starts a fake GitHub that holds the issues of repo ("owner/name").
 func New(t testing.TB, repo string) *Server {
-	s := &Server{t: t, repo: repo, raw: map[string]string{}, labels: map[int]map[string]bool{}, comments: map[int][]comment{}, rawREST: map[string]string{}, links: map[int][]int{}, assignable: []string{Login}}
+	s := &Server{t: t, repo: repo, raw: map[string]string{}, labels: map[int]map[string]bool{}, comments: map[int][]comment{}, rawREST: map[string]string{}, links: map[int][]int{}, assignable: []string{Login},
+		offered: slices.Clone(DefaultStatuses), status: map[int]string{}, closed: map[int]bool{}}
 	// REST routes name the host, as the real API does. GraphQL stays on the
 	// catch-all, which does not care about the host.
 	mux := http.NewServeMux()
@@ -173,12 +202,53 @@ func (s *Server) authorized(r *http.Request) bool {
 	return s.token == "" || a == "token "+s.token
 }
 
-// SetIssues replaces the issues of the repository.
+// SetIssues replaces the issues of the repository. The state and status of
+// each, and of each sub-issue, are what Status and Closed report until the
+// status mutation changes them.
 func (s *Server) SetIssues(issues ...Issue) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.issues = append([]Issue(nil), issues...)
+	for _, is := range issues {
+		s.status[is.Number], s.closed[is.Number] = is.Status, is.State == IssueClosed
+		for _, sub := range is.SubIssues {
+			s.status[sub.Number], s.closed[sub.Number] = sub.Status, sub.State == IssueClosed
+		}
+	}
 }
+
+// SetStatuses sets the statuses the repository offers; none means it offers
+// none, as a repository without issue statuses.
+func (s *Server) SetStatuses(statuses ...Status) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.offered = slices.Clone(statuses)
+}
+
+// Status returns the name of the status of issue n; empty when it has none.
+func (s *Server) Status(n int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status[n]
+}
+
+// Closed reports whether issue n is closed.
+func (s *Server) Closed(n int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed[n]
+}
+
+// StatusSets returns the number of the issue of each status mutation the fake
+// received, in order.
+func (s *Server) StatusSets() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.statusSets)
+}
+
+// nodeID is the GraphQL node id of issue n.
+func nodeID(n int) string { return "I_" + strconv.Itoa(n) }
 
 // SetRaw makes the fake answer the operation with body, verbatim, instead of
 // answering from its state. It is how a test sends a broken response.
@@ -205,7 +275,7 @@ func (s *Server) Searches() []string {
 	return append([]string(nil), s.searches...)
 }
 
-var operationName = regexp.MustCompile(`^\s*query\s+(\w+)`)
+var operationName = regexp.MustCompile(`^\s*(?:query|mutation)\s+(\w+)`)
 
 type graphQLRequest struct {
 	Query     string         `json:"query"`
@@ -255,6 +325,20 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case OpIssueParent:
 		n, _ := req.Variables["number"].(float64)
 		s.writeJSON(w, s.issueParent(int(n)))
+	case OpIssueStatus:
+		n, _ := req.Variables["number"].(float64)
+		s.writeJSON(w, s.issueStatus(int(n)))
+	case OpSetIssueStatus:
+		id, _ := req.Variables["issue"].(string)
+		st, _ := req.Variables["status"].(string)
+		data, err := s.setIssueStatus(id, st)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"setIssueStatus": nil},
+				"errors": []map[string]string{{"message": err.Error()}}})
+			return
+		}
+		s.writeJSON(w, data)
 	default:
 		s.fail(w, http.StatusBadRequest, "githubtest: unknown operation %q", m[1])
 	}
@@ -353,6 +437,80 @@ func (s *Server) issueParent(n int) any {
 		}
 	}
 	return map[string]any{"repository": map[string]any{"issue": issue}}
+}
+
+// statusNode is an issue in the answer of MudiIssueStatus.
+func (s *Server) statusNode(n int) map[string]any {
+	state := IssueOpen
+	if s.closed[n] {
+		state = IssueClosed
+	}
+	var status any
+	if name := s.status[n]; name != "" {
+		status = map[string]string{"name": name}
+	}
+	return map[string]any{"id": nodeID(n), "number": n, "state": state, "status": status,
+		"repository": map[string]string{"nameWithOwner": s.repo}}
+}
+
+// issueStatus answers the statuses the repository offers and the status of
+// issue n and of its sub-issues; the issue is null when it is unknown.
+func (s *Server) issueStatus(n int) any {
+	offered := []map[string]string{}
+	for _, st := range s.offered {
+		offered = append(offered, map[string]string{"id": st.ID, "name": st.Name})
+	}
+	var issue any
+	if s.hasIssue(n) {
+		node := s.statusNode(n)
+		subs := []any{}
+		for _, is := range s.issues {
+			if is.Number == n {
+				for _, sub := range is.SubIssues {
+					subs = append(subs, s.statusNode(sub.Number))
+				}
+			}
+		}
+		for _, k := range s.links[n] {
+			subs = append(subs, s.statusNode(k))
+		}
+		node["subIssues"] = map[string]any{"nodes": subs}
+		issue = node
+	}
+	return map[string]any{"repository": map[string]any{
+		"planningStatuses": map[string]any{"nodes": offered},
+		"issue":            issue,
+	}}
+}
+
+// setIssueStatus sets the status of the issue with node id to the status
+// with id statusID. As on GitHub, a closing status closes the issue and any
+// other reopens it.
+func (s *Server) setIssueStatus(id, statusID string) (any, error) {
+	n, err := strconv.Atoi(strings.TrimPrefix(id, "I_"))
+	if err != nil || !strings.HasPrefix(id, "I_") || !s.hasIssue(n) && !s.isSubIssue(n) {
+		return nil, fmt.Errorf("could not resolve to a node with the global id of %q", id)
+	}
+	i := slices.IndexFunc(s.offered, func(st Status) bool { return st.ID == statusID })
+	if i < 0 {
+		return nil, fmt.Errorf("could not resolve to an issue status with the id of %q", statusID)
+	}
+	name := s.offered[i].Name
+	s.status[n] = name
+	s.closed[n] = slices.Contains(closingStatuses, name)
+	s.statusSets = append(s.statusSets, n)
+	return map[string]any{"setIssueStatus": map[string]any{"issue": map[string]any{"status": map[string]string{"name": name}}}}, nil
+}
+
+func (s *Server) isSubIssue(n int) bool {
+	for _, is := range s.issues {
+		for _, sub := range is.SubIssues {
+			if sub.Number == n {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func hasToken(q, tok string) bool {

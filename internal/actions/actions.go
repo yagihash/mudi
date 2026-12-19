@@ -12,14 +12,23 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/textsafe"
+	"github.com/yagihash/mudi/internal/tui"
 	"github.com/yagihash/mudi/internal/workspace"
 )
+
+// StatusSetter sets the status of an issue of the management repository, and
+// of its open sub-issues. *github.Client is one.
+type StatusSetter interface {
+	SetIssueStatus(ctx context.Context, repo config.Repo, n int, s state.IssueStatus) error
+}
 
 // Actions implements the screen's Actions with a launch.Queue.
 type Actions struct {
@@ -35,6 +44,33 @@ type Actions struct {
 	SubIssue config.SubIssue
 	// Opener shows a URL in the browser; nil means the system's opener.
 	Opener func(url string) error
+	// Status sets the status of an issue whose session is queued; nil sets
+	// none. A session that runs gets its status from its runner.
+	Status StatusSetter
+}
+
+// statusTimeout bounds the GitHub calls of one status change.
+const statusTimeout = 30 * time.Second
+
+// moved is the end of every operation that moves a session (it may wait in
+// the queue): a queued session is in progress from now on (state.IssueStatusOf),
+// but its runner, which sets the status of a session that runs, does not run
+// yet, so the status is set here. A failure to set it is a *tui.StatusError:
+// the operation itself was done.
+func (a Actions) moved(ctx context.Context, number int, queued bool, err error) error {
+	if err != nil || !queued || a.Status == nil {
+		return err
+	}
+	st := state.IssueStatusOf(state.Queued())
+	if st == state.StatusUnchanged {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, statusTimeout)
+	defer cancel()
+	if err := a.Status.SetIssueStatus(ctx, a.Queue.Repo, number, st); err != nil {
+		return &tui.StatusError{Err: err}
+	}
+	return nil
 }
 
 func (a Actions) host() string {
@@ -82,29 +118,30 @@ func (a Actions) options(prompt string, mode session.Mode) launch.Options {
 // Start begins a session for issue number; queued is true when the limit made
 // it wait for a free slot. policy is how the user wants the issue handled; it
 // is added to the first instruction unless it is blank.
-func (a Actions) Start(_ context.Context, number int, policy string) (bool, error) {
-	return a.Queue.Begin(number, a.options(a.instructionWith(number, policy), session.ModeFresh))
+func (a Actions) Start(ctx context.Context, number int, policy string) (bool, error) {
+	queued, err := a.Queue.Begin(number, a.options(a.instructionWith(number, policy), session.ModeFresh))
+	return queued, a.moved(ctx, number, queued, err)
 }
 
 // Answer continues the session of number with the user's answer.
-func (a Actions) Answer(_ context.Context, number int, text string) error {
-	_, err := a.Queue.Begin(number, a.options(text, session.ModeAnswer))
-	return err
+func (a Actions) Answer(ctx context.Context, number int, text string) error {
+	queued, err := a.Queue.Begin(number, a.options(text, session.ModeAnswer))
+	return a.moved(ctx, number, queued, err)
 }
 
 // RequestFix asks for the changes text describes. The session is continued
 // with the words like an answer when it can be; one whose worktree was cleaned
 // up starts over with the first instruction and the words (launch.Queue.Fix
 // decides).
-func (a Actions) RequestFix(_ context.Context, number int, text string) error {
-	_, err := a.Queue.Fix(number, a.options(a.Instruction(number), session.ModeFresh), text)
-	return err
+func (a Actions) RequestFix(ctx context.Context, number int, text string) error {
+	queued, err := a.Queue.Fix(number, a.options(a.Instruction(number), session.ModeFresh), text)
+	return a.moved(ctx, number, queued, err)
 }
 
 // Approve resumes the plan of number with the fixed approval sentence.
-func (a Actions) Approve(_ context.Context, number int) error {
-	_, err := a.Queue.Approve(number, a.options("", session.ModeAnswer))
-	return err
+func (a Actions) Approve(ctx context.Context, number int) error {
+	queued, err := a.Queue.Approve(number, a.options("", session.ModeAnswer))
+	return a.moved(ctx, number, queued, err)
 }
 
 // Reject ends the plan of number without running claude.
@@ -113,16 +150,16 @@ func (a Actions) Reject(_ context.Context, number int) error {
 }
 
 // RevisePlan resumes the plan of number, asking for it to change as text says.
-func (a Actions) RevisePlan(_ context.Context, number int, text string) error {
-	_, err := a.Queue.Revise(number, a.options("", session.ModeAnswer), text)
-	return err
+func (a Actions) RevisePlan(ctx context.Context, number int, text string) error {
+	queued, err := a.Queue.Revise(number, a.options("", session.ModeAnswer), text)
+	return a.moved(ctx, number, queued, err)
 }
 
 // Retry runs the failed session of number again. A session that failed while
 // working on a user's answer is run again with that answer; any other starts
 // again from the first instruction (Queue.Retry resumes when it can), with
 // policy added as Start does; a resumed or answer run ignores it.
-func (a Actions) Retry(_ context.Context, number int, policy string) error {
+func (a Actions) Retry(ctx context.Context, number int, policy string) error {
 	wt := workspace.WorktreePath(a.Queue.DataDir, a.Queue.Repo, number)
 	prompt, mode := a.instructionWith(number, policy), session.ModeFresh
 	rec, ok, err := session.Load(wt)
@@ -143,8 +180,8 @@ func (a Actions) Retry(_ context.Context, number int, policy string) error {
 			}
 		}
 	}
-	_, err = a.Queue.Retry(number, a.options(prompt, mode))
-	return err
+	queued, err := a.Queue.Retry(number, a.options(prompt, mode))
+	return a.moved(ctx, number, queued, err)
 }
 
 // Open shows url in the browser. Only web URLs are opened.

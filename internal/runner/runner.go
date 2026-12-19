@@ -28,6 +28,7 @@ import (
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/textsafe"
 )
 
@@ -42,6 +43,8 @@ type Publisher interface {
 	AddLabels(ctx context.Context, repo config.Repo, n int, labels []string) error
 	AddComment(ctx context.Context, repo config.Repo, n int, key, body string) (bool, error)
 	CreateSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string, extra config.SubIssue) (string, error)
+	// SetIssueStatus gives the issue, and its open sub-issues, a status.
+	SetIssueStatus(ctx context.Context, repo config.Repo, n int, s state.IssueStatus) error
 }
 
 // Options describes one run.
@@ -66,6 +69,10 @@ type Options struct {
 	Model string
 	// SubIssue is what each sub-issue the session proposes is created with.
 	SubIssue config.SubIssue
+	// StateOf turns a record of the worktree into a state.Session
+	// (launch.FromRecord), to set the issue's status after the run. When it
+	// is nil the status is set only when claude starts.
+	StateOf func(session.Record) (state.Session, error)
 }
 
 // Args returns the arguments passed to claude. sessionID is only used when
@@ -177,7 +184,7 @@ func (o Options) deliver(ctx context.Context, rec session.Record) (session.Recor
 		}
 		next, err := o.resumeWithSubIssues(ctx, rec, sub, round)
 		if err != nil {
-			return o.writeFailed(rec, err)
+			return o.writeFailed(ctx, rec, err)
 		}
 		if next.State() != session.Finished {
 			return next, nil // claude failed; the record says so
@@ -185,22 +192,98 @@ func (o Options) deliver(ctx context.Context, rec session.Record) (session.Recor
 		rec = next
 	}
 	if err := o.write(ctx, rec); err != nil {
-		return o.writeFailed(rec, err)
+		return o.writeFailed(ctx, rec, err)
 	}
 	written, err := session.NewWritten(rec.SessionID(), rec.OutputFile(), rec.Result())
 	if err != nil {
 		return session.Record{}, err
 	}
+	o.statusAfter(ctx, written)
 	return written, session.Save(o.Worktree, written)
 }
 
 // writeFailed records that the result of rec was not written, and why.
-func (o Options) writeFailed(rec session.Record, cause error) (session.Record, error) {
+func (o Options) writeFailed(ctx context.Context, rec session.Record, cause error) (session.Record, error) {
 	failed, err := session.NewWriteFailed(rec.SessionID(), rec.OutputFile(), rec.Result(), cause.Error())
 	if err != nil {
 		return session.Record{}, err
 	}
+	o.statusAfter(ctx, failed)
 	return failed, session.Save(o.Worktree, failed)
+}
+
+// statusTimeout bounds the GitHub calls of one status change, so a slow
+// GitHub holds a run back only this long.
+const statusTimeout = 30 * time.Second
+
+// setStatus gives the issue the status state.IssueStatusOf decides for s. A
+// failure does not stop the run: it comes back as a line for the session log
+// (empty when there is none). The record that made the change is saved after
+// this, so the next run can not start before it is done.
+func (o Options) setStatus(ctx context.Context, s state.Session) (notice string) {
+	st := state.IssueStatusOf(s)
+	if o.GitHub == nil || st == state.StatusUnchanged {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, statusTimeout)
+	defer cancel()
+	if err := o.GitHub.SetIssueStatus(ctx, o.Repo, o.Issue, st); err != nil {
+		return "mudi could not set the issue status: " + err.Error()
+	}
+	return ""
+}
+
+// statusAfter sets the issue's status for rec, the record a run ends with,
+// and notes a failure in the session log.
+func (o Options) statusAfter(ctx context.Context, rec session.Record) {
+	if o.StateOf == nil || o.GitHub == nil {
+		return
+	}
+	s, err := o.StateOf(rec)
+	notice := ""
+	if err != nil {
+		notice = "mudi could not set the issue status: " + err.Error()
+	} else {
+		notice = o.setStatus(ctx, s)
+	}
+	if notice != "" {
+		appendNotice(o.Worktree, notice)
+	}
+}
+
+// appendNotice adds a notice to the end of the output file of worktree, which
+// the Session log shows. It only helps the log, so a failure is ignored.
+func appendNotice(worktree, text string) {
+	out, err := os.OpenFile(session.OutputPath(worktree), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	if err != nil {
+		return
+	}
+	defer out.Close()
+	times, err := os.OpenFile(session.TimesPath(worktree), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	if err != nil {
+		return
+	}
+	defer times.Close()
+	offset, err := out.Seek(0, io.SeekEnd)
+	if err != nil {
+		return
+	}
+	writeNotice(out, times, &offset, text)
+}
+
+// writeNotice writes a notice line at offset of the output file out, with its
+// time in times, and moves offset past what was written.
+func writeNotice(out, times *os.File, offset *int64, text string) {
+	line, err := json.Marshal(struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}{"mudi_notice", textsafe.Line(text)})
+	if err != nil {
+		return
+	}
+	_ = session.AppendLineTime(times, *offset, time.Now())
+	n, _ := out.Write(append(line, '\n'))
+	*offset += int64(n)
 }
 
 // resumeWithSubIssues creates the sub-issues of the result as sub-issues of
@@ -352,6 +435,11 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 		if err := session.AppendAnswer(o.Worktree, session.Answer{Seq: answer.Seq(), At: time.Now().UTC(), Text: answer.Text()}); err != nil {
 			return fail("record answer: " + err.Error())
 		}
+	}
+	// The issue is in progress from here on. Sub-issues created just before
+	// a resume get the status here as well.
+	if notice := o.setStatus(ctx, state.Running()); notice != "" {
+		writeNotice(out, times, &offset, notice)
 	}
 
 	cmd := exec.CommandContext(ctx, claude, Args(o, prompt, resume, sessionID)...)
