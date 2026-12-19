@@ -18,7 +18,7 @@ const (
 	toneNone       tone = iota // no color
 	toneBusy                   // working: running, PR open, sub-issues partly closed
 	toneQueued                 // waiting for a slot
-	toneAttention              // needs the user: needs input, Needs human, Unclear, Failed
+	toneAttention              // needs the user: needs input, Needs human, Unclear, Failed, Stopped
 	toneNeedsInput             // needs input in a session cell: attention, inverted
 	toneGood                   // merged, all sub-issues closed, PRs opened, commented
 	toneMuted                  // finished, rejected, or nothing to show

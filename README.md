@@ -68,13 +68,16 @@ The list has four sections, in this order: **In review**, **Not started**, **In 
 | Key | Action |
 | --- | ------ |
 | `j` / `k`, arrows | Move the selection |
-| `enter` | Depends on the section: start a session (Not started); answer Claude's question (In progress, waiting for input); open the plan screen (In progress, stopped with a plan); retry (In progress, failed); request changes (In review); start a new session with a request (Done, except a rejected plan) |
+| `enter` | Depends on the section: start a session (Not started); answer Claude's question (In progress, waiting for input); open the plan screen (In progress, stopped with a plan); retry (In progress, failed); give the next instruction (In progress, stopped); request changes (In review); start a new session with a request (Done, except a rejected plan) |
+| `s` | Stop the session of the selected issue when it is running or queued, after asking on the message line (`y` stops, any other key cancels) |
 | `tab` | Switch the right side between the session log and the issue body |
 | `<` / `>` | Move the border between the list and the right side left (a wider right side) or right, by 5% of the terminal (shown when the terminal is wide enough for the right side). The right side starts at half of the terminal; the setting lasts until mudi quits |
 | `o` | Open the issue in the browser |
 | `p` | Open in the browser the pull requests listed in the issue's detail that are still open (merged and closed ones are left out) |
 | `r` | Reload |
 | `q` | Quit |
+
+`s` stops a long session you no longer want, or one you want to steer differently. A running session's claude is stopped with everything it started (its whole process group); a queued one is taken out of the queue. The session is then **Stopped**: it stays In progress, nothing is written to GitHub (no labels, comment or sub-issues), and its worktree is kept with the work done so far. `enter` on it opens a screen to type what Claude should do next; sending it continues the same session (`--resume`) with your words, or starts a new one with them when the session was stopped before Claude named it. If the session ends on its own as you stop it (it had already printed its result), its own end is kept and the message line says so.
 
 When a session stops with a plan, `enter` opens the plan screen, which shows the plan. There: `a` approves it, `x` rejects it, `enter` types changes to request, `j`/`k` and `pgup`/`pgdown` scroll, and `esc` goes back. In any text input, `enter` sends, `shift+enter` (or `ctrl+j`) starts a new line and `esc` cancels; the arrows move the caret (`up`/`down` by a line), `home`/`end` (or `ctrl+a`/`ctrl+e`) go to the start and end of the line, and `backspace`/`delete` delete before and after it.
 
@@ -85,7 +88,7 @@ mudi also sets the status of the issue (GitHub's issue statuses) to follow its s
 | Session | Issue status |
 | ------- | ------------ |
 | Not started | left as it is |
-| Queued, running, waiting for an answer or a plan approval, failed | In progress, set when the session is started, queued, answered, retried, restarted or asked for a fix |
+| Queued, running, waiting for an answer or a plan approval, failed, stopped by you | In progress, set when the session is started, queued, answered, retried, restarted, continued or asked for a fix (stopping it keeps In progress, so it sets nothing) |
 | Ended with pull requests opened (whether or not its sub-issues are closed), or with a comment | In review |
 | Ended as needing a human, or as unclear | Backlog |
 | Plan rejected | left as it is |

@@ -1,6 +1,6 @@
 // Package actions is the real implementation of what the screen can ask for
 // besides reading: starting a session, answering it, approving, rejecting or revising its plan, asking for a fix, running
-// a failed one again, and opening an issue in the browser. It only turns each
+// a failed one again, stopping one and continuing it, and opening an issue in the browser. It only turns each
 // request into a launch.Queue call.
 package actions
 
@@ -147,6 +147,22 @@ func (a Actions) Approve(ctx context.Context, number int) error {
 // Reject ends the plan of number without running claude.
 func (a Actions) Reject(_ context.Context, number int) error {
 	return a.Queue.Reject(number)
+}
+
+// Stop stops the session of number, which runs or waits in the queue. It is
+// left In progress (state.IssueStatusOf), the status it already has, so no
+// status is set; nothing else is written to GitHub either.
+func (a Actions) Stop(_ context.Context, number int) error {
+	return a.Queue.Stop(number)
+}
+
+// Continue gives the session of number, which the user stopped, its next
+// instruction: the same session is resumed with text when it can be;
+// otherwise it starts over from the first instruction with text added as
+// Start adds a policy (launch.Queue.Continue decides).
+func (a Actions) Continue(ctx context.Context, number int, text string) error {
+	queued, err := a.Queue.Continue(number, a.options(a.instructionWith(number, text), session.ModeFresh), text)
+	return a.moved(ctx, number, queued, err)
 }
 
 // RevisePlan resumes the plan of number, asking for it to change as text says.

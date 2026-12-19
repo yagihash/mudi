@@ -155,6 +155,11 @@ func startLocked(o Options, prev session.Record, hasPrev, fromQueue bool) error 
 		return errNothingToResume
 	}
 
+	// A request to stop left from before (the session ended on its own as it
+	// was asked to stop) is not for this run.
+	if err := session.ClearStop(o.Worktree); err != nil {
+		return fmt.Errorf("launch: %w", err)
+	}
 	before := touch(o.Worktree)
 	cmd := exec.Command(exe, Args(o.Options)...)
 	cmd.Dir = o.Worktree

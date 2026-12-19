@@ -114,7 +114,9 @@ func outcomeCell(is state.Issue) cell {
 	if o == state.Rejected {
 		return cell{o.String(), toneMuted} // the user's own decision: nothing is left to do
 	}
-	return cell{o.String(), toneAttention} // Needs human, Unclear, Failed
+	// Needs human, Unclear, Failed, and Stopped: the user stopped it, and it
+	// waits for them to give it its next instruction.
+	return cell{o.String(), toneAttention}
 }
 
 func prCell(is state.Issue) cell {

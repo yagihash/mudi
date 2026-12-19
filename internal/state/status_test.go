@@ -24,6 +24,7 @@ func TestIssueStatusOf(t *testing.T) {
 		{"plan", plan, StatusInProgress},
 		{"failed", endedSession(t, Failed), StatusInProgress},
 		{"rejected", endedSession(t, Rejected), StatusUnchanged},
+		{"stopped", endedSession(t, Stopped), StatusInProgress},
 		{"prs opened", endedSession(t, PRsOpened), StatusInReview},
 		{"commented", endedSession(t, Commented), StatusInReview},
 		{"needs human", endedSession(t, NeedsHuman), StatusBacklog},

@@ -742,3 +742,43 @@ func TestStartOnADoneIssueStartsANewSessionWithThePolicy(t *testing.T) {
 		})
 	}
 }
+
+// Continue of a stopped session resumes it with the user's words as they are;
+// one stopped before it had a session id starts over with them as the policy.
+func TestContinueResumesAStoppedSessionOrStartsOverWithoutAnID(t *testing.T) {
+	for _, c := range []struct {
+		name, id, want string
+		resume         bool
+	}{
+		{"with an id", "sess-1", "--resume sess-1 -- only the docs", true},
+		{"without an id", "", "Handle issue https://github.com/o/r/issues/7.  " + launch.PolicyHeading + " only the docs", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			a := e.actions(3)
+			wt := workspace.WorktreePath(e.data, config.Repo{Owner: "o", Name: "r"}, 7)
+			if err := os.MkdirAll(session.Dir(wt), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			rec, err := session.NewStopped(c.id, session.OutputPath(wt))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := session.Save(wt, rec); err != nil {
+				t.Fatal(err)
+			}
+			if o, _ := state.OutcomeOf(e.read(7)); o != state.Stopped {
+				t.Fatalf("outcome = %v, want Stopped", o)
+			}
+			e.output(question)
+			if err := a.Continue(context.Background(), 7, "only the docs"); err != nil {
+				t.Fatal(err)
+			}
+			e.waitKind(7, state.KindNeedsInput)
+			got := e.calls()
+			if len(got) != 1 || !strings.Contains(got[0], c.want) || strings.Contains(got[0], "--resume") != c.resume {
+				t.Errorf("calls = %q, want one with %q", got, c.want)
+			}
+		})
+	}
+}

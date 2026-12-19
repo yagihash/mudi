@@ -121,6 +121,10 @@ func TestSweep(t *testing.T) {
 		}},
 		{name: "running", rec: func() (session.Record, error) { return session.NewRunning(os.Getpid(), "sid", "out") }},
 		{name: "failed", rec: func() (session.Record, error) { return session.NewFailed("sid", "out", "boom") }},
+		// A session the user stopped is In progress: its worktree keeps the
+		// work done so far for the next instruction.
+		{name: "stopped", rec: func() (session.Record, error) { return session.NewStopped("sid", "out") }},
+		{name: "stopped before it had an id", rec: func() (session.Record, error) { return session.NewStopped("", "out") }},
 	}
 	fake := githubtest.New(t, repo.String())
 	var in []githubtest.Issue

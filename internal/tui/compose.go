@@ -25,7 +25,8 @@ type composeView struct {
 	number int
 	// action is state.ActionStart, state.ActionRestart (a Done issue that
 	// starts a new session), state.ActionRetry (a failed session that
-	// starts over) or state.ActionAnswer. It decides everything that differs between the screens
+	// starts over), state.ActionContinue (a session the user stopped, given
+	// its next instruction) or state.ActionAnswer. It decides everything that differs between the screens
 	// (see composeSpec). A read that says the issue's enter does something
 	// else closes the screen.
 	action state.Action
@@ -51,6 +52,15 @@ func specOf(a state.Action) composeSpec {
 			labelColor: colorYellow,
 			guide:      "Type your answer.",
 			rule:       "Claude asks",
+			enter:      "send",
+		}
+	}
+	if a == state.ActionContinue {
+		return composeSpec{
+			label:      "Continue",
+			labelColor: colorBlue,
+			guide:      "What should Claude do next? The stopped session goes on from where it was.",
+			rule:       "Issue",
 			enter:      "send",
 		}
 	}
@@ -355,6 +365,9 @@ func (m Model) submitCompose() (Model, tea.Cmd) {
 	if v.action == state.ActionAnswer {
 		return m.submitAnswer(v, strings.TrimSpace(string(v.input.text)))
 	}
+	if v.action == state.ActionContinue {
+		return m.submitContinue(v, strings.TrimSpace(string(v.input.text)))
+	}
 	acts, n, policy := m.opts.Actions, v.number, string(v.input.text)
 	working := "starting…"
 	if v.action == state.ActionRetry {
@@ -372,6 +385,26 @@ func (m Model) submitCompose() (Model, tea.Cmd) {
 			text = fmt.Sprintf("Queued a session for #%d.", n)
 		}
 		return actedMsg{text: text, err: err, reopenCompose: v, failed: fmt.Sprintf("Could not start the session for #%d: ", n)}
+	})
+	if cmd != nil {
+		next.screen = nil
+	}
+	return next, cmd
+}
+
+// submitContinue sends text, the next instruction typed on v, to the session
+// the user stopped and goes back to the list. An empty text is not sent and
+// the screen stays open. When the send fails, the screen is opened again with
+// the text and the error.
+func (m Model) submitContinue(v *composeView, text string) (Model, tea.Cmd) {
+	if text == "" {
+		return m, nil
+	}
+	acts, n := m.opts.Actions, v.number
+	next, cmd := m.act("sending…", func() actedMsg {
+		err := acts.Continue(context.Background(), n, text)
+		return actedMsg{text: fmt.Sprintf("Continuing the session for #%d.", n), err: err, reopenCompose: v,
+			failed: fmt.Sprintf("Could not continue the session for #%d: ", n)}
 	})
 	if cmd != nil {
 		next.screen = nil

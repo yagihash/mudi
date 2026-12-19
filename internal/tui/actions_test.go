@@ -59,6 +59,14 @@ func (f *fakeActions) RevisePlan(_ context.Context, n int, text string) error {
 	f.calls = append(f.calls, fmt.Sprintf("RevisePlan(%d,%q)", n, text))
 	return f.err
 }
+func (f *fakeActions) Stop(_ context.Context, n int) error {
+	f.calls = append(f.calls, fmt.Sprintf("Stop(%d)", n))
+	return f.err
+}
+func (f *fakeActions) Continue(_ context.Context, n int, text string) error {
+	f.calls = append(f.calls, fmt.Sprintf("Continue(%d,%q)", n, text))
+	return f.err
+}
 func (f *fakeActions) Open(url string) error {
 	f.calls = append(f.calls, fmt.Sprintf("Open(%s)", url))
 	return f.err

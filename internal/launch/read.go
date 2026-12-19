@@ -42,6 +42,7 @@ func ReadIssue(dataDir string, repo config.Repo, n int) (state.Session, error) {
 //   - Running, or Finished (the result is not written yet) with a live
 //     runner: Running
 //   - Written with a question: NeedsInput; with done: Ended
+//   - Stopped (the user stopped it): Ended with outcome Stopped
 //   - Failed, or Running or Finished whose runner died (a crash, or a write
 //     that failed): Ended with outcome Failed (not Unclear, which means the
 //     issue lacks information). state puts it in progress with a retry
@@ -72,6 +73,8 @@ func FromRecord(worktree string, rec session.Record) (state.Session, error) {
 		return state.Ended(state.Failed)
 	case session.Rejected:
 		return state.Ended(state.Rejected)
+	case session.Stopped:
+		return state.Ended(state.Stopped)
 	case session.Written:
 		switch r := rec.Result().(type) {
 		case result.Question:
