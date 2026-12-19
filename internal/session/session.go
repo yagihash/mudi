@@ -46,6 +46,11 @@ const (
 	// mudi decides this end, not claude, so there is no result, runner or
 	// error.
 	Rejected State = "rejected"
+	// Stopped means the user stopped the session while it ran or waited in
+	// the queue. mudi decides this end, not claude, so there is no result,
+	// runner or error. The session id is kept when there is one, so the
+	// session can be continued.
+	Stopped State = "stopped"
 )
 
 // QueuedRun is what a queued session needs to be started later, and when it
@@ -222,6 +227,12 @@ func NewRejected(sessionID, outputFile string) (Record, error) {
 	return checked(Record{state: Rejected, sessionID: sessionID, outputFile: outputFile})
 }
 
+// NewStopped is a session the user stopped. sessionID is empty when claude
+// had not printed one yet (or the session never left the queue).
+func NewStopped(sessionID, outputFile string) (Record, error) {
+	return checked(Record{state: Stopped, sessionID: sessionID, outputFile: outputFile})
+}
+
 // NewRunningForAnswer is NewRunning for a run started for a, so a retry can
 // tell whether that answer is already recorded.
 func NewRunningForAnswer(pid int, sessionID, outputFile string, a AnswerRun) (Record, error) {
@@ -286,6 +297,39 @@ func (r Record) Answer() AnswerRun {
 // Dir is the directory holding the records of a worktree.
 func Dir(worktree string) string { return filepath.Join(worktree, ".mudi") }
 
+// StopPath is the file whose presence asks the runner of a worktree to stop
+// its session (see RequestStop).
+func StopPath(worktree string) string { return filepath.Join(Dir(worktree), "stop") }
+
+// RequestStop asks the runner of worktree to stop its session: the runner
+// looks for the file while claude runs, stops claude's process group and
+// records the session as Stopped. A file is used, not a signal to the
+// runner's pid, so a pid that was recycled by an unrelated process is never
+// signalled.
+func RequestStop(worktree string) error {
+	if err := os.MkdirAll(Dir(worktree), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(StopPath(worktree), nil, 0o644)
+}
+
+// StopRequested reports whether a stop of the session of worktree is asked
+// for.
+func StopRequested(worktree string) bool {
+	_, err := os.Stat(StopPath(worktree))
+	return err == nil
+}
+
+// ClearStop drops a request to stop: a start does this, so a request left
+// from before (a session that ended on its own just as it was asked to stop)
+// does not stop the new one.
+func ClearStop(worktree string) error {
+	if err := os.Remove(StopPath(worktree)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // Path is the record file of a worktree.
 func Path(worktree string) string { return filepath.Join(Dir(worktree), "session.json") }
 
@@ -347,6 +391,10 @@ func (r Record) validate() error {
 	case Rejected:
 		if r.pid != 0 || r.result != nil || r.err != "" || r.sessionID == "" {
 			return errors.New("session: a rejected record needs a session id and no pid, result or error")
+		}
+	case Stopped:
+		if r.pid != 0 || r.result != nil || r.err != "" {
+			return errors.New("session: a stopped record has no pid, result or error")
 		}
 	default:
 		return fmt.Errorf("session: unknown state %q", r.state)

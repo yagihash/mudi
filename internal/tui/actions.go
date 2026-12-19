@@ -40,6 +40,11 @@ type Actions interface {
 	// RevisePlan resumes the session of an issue stopped with a plan, asking
 	// for the plan to change as text says.
 	RevisePlan(ctx context.Context, number int, text string) error
+	// Stop stops the session of an issue that runs or waits in the queue.
+	Stop(ctx context.Context, number int) error
+	// Continue gives a session the user stopped its next instruction: the
+	// same session is resumed when it can be.
+	Continue(ctx context.Context, number int, text string) error
 	// Open shows url in the browser.
 	Open(url string) error
 }
@@ -54,7 +59,7 @@ func (e *StatusError) Error() string { return "could not set the issue status: "
 func (e *StatusError) Unwrap() error { return e.Err }
 
 // actedMsg is the result of an operation started by act: Start, Answer,
-// RequestFix, Retry, Approve, Reject or RevisePlan. text is the message to
+// RequestFix, Retry, Approve, Reject, RevisePlan, Stop or Continue. text is the message to
 // show when err is nil or a *StatusError (the operation was done). When a send of typed text fails, reopen (the list's
 // input) or reopenPlan (the plan screen with its input) is what to open again
 // with what the user typed, and failed is the start of the error message.
@@ -111,7 +116,7 @@ func (m Model) enter() (Model, tea.Cmd) {
 		return m.openCompose(is, a), nil
 	case state.ActionOpenPlan:
 		m.screen = &planView{number: n}
-	case state.ActionStart, state.ActionRestart:
+	case state.ActionStart, state.ActionRestart, state.ActionContinue:
 		return m.openCompose(is, a), nil
 	case state.ActionRetry:
 		starts, err := acts.RetryStartsOver(n)

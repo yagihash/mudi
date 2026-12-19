@@ -19,9 +19,13 @@ const (
 	// Rejected is a session the user ended by rejecting its plan. It is
 	// decided by mudi, not by claude, and is not written to GitHub.
 	Rejected
+	// Stopped is a session the user stopped while it ran or waited in the
+	// queue. It is decided by mudi, not by claude, and is not written to
+	// GitHub. Its worktree is kept, so it can be continued.
+	Stopped
 )
 
-func (o Outcome) valid() bool { return o >= PRsOpened && o <= Rejected }
+func (o Outcome) valid() bool { return o >= PRsOpened && o <= Stopped }
 
 func (o Outcome) String() string {
 	switch o {
@@ -37,6 +41,8 @@ func (o Outcome) String() string {
 		return "Failed"
 	case Rejected:
 		return "Rejected"
+	case Stopped:
+		return "Stopped"
 	}
 	return fmt.Sprintf("Outcome(%d)", int(o))
 }

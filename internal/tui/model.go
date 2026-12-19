@@ -109,8 +109,9 @@ type Model struct {
 	logOf int
 
 	// screen is what is open over the list: the text field of the message
-	// line (*input), the plan screen or the compose screen. nil when the list is
-	// shown. Only one is open at a time.
+	// line (*input), the stop question on the message line (*confirmStop),
+	// the plan screen or the compose screen. nil when the list is shown. Only
+	// one is open at a time.
 	screen screen
 	busy   bool // an operation runs; enter waits for it
 
@@ -226,6 +227,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updatePlan(msg)
 		case *input:
 			return m.updateInput(msg)
+		case *confirmStop:
+			return m.updateConfirm(msg)
 		}
 		switch msg.String() {
 		case "q", "ctrl+c":
@@ -244,6 +247,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m = m.moveSplit(-splitStepPct)
 		case "enter":
 			return m.enter()
+		case "s":
+			return m.askStop()
 		case "o":
 			return m.open()
 		case "p":
@@ -277,7 +282,7 @@ func (m Model) loaded(msg loadedMsg) (Model, tea.Cmd) {
 			m.cursor = i
 		}
 	}
-	m = m.keepPlan().keepCompose()
+	m = m.keepPlan().keepCompose().keepConfirm()
 	failed := m.readFailed
 	m.readFailed = msg.err != nil
 	switch {
@@ -547,7 +552,8 @@ func (m Model) sectionHeader(sec state.Section, width int) string {
 	return line
 }
 
-// screen is what is open over the list: *input, *planView or *composeView. A
+// screen is what is open over the list: *input, *confirmStop, *planView or
+// *composeView. A
 // model holds one, so two can not be open together; keys and pastes go to it
 // from Update.
 type screen interface {

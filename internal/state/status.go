@@ -38,8 +38,8 @@ func (s IssueStatus) String() string {
 // only place that does.
 //
 //   - NotStarted: unchanged
-//   - Queued, Running, NeedsInput (a question or a plan), Ended Failed: In
-//     progress
+//   - Queued, Running, NeedsInput (a question or a plan), Ended Failed, Ended
+//     Stopped (the user stopped it; it is continued from here): In progress
 //   - Ended Rejected: unchanged
 //   - Ended NeedsHuman or Unclear: Backlog (back to the user before anything
 //     is worked on)
@@ -53,7 +53,7 @@ func IssueStatusOf(s Session) IssueStatus {
 		return StatusInProgress
 	case KindEnded:
 		switch o, _ := OutcomeOf(s); o {
-		case Failed:
+		case Failed, Stopped:
 			return StatusInProgress
 		case Rejected:
 			return StatusUnchanged

@@ -59,6 +59,9 @@ func (m Model) messageLines() ([]string, *caretPos) {
 		lines, at := m.inputBlock(in)
 		return lines, &at
 	}
+	if c := m.confirmScreen(); c != nil {
+		return []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(paint(toneAttention, c.prompt()))}, nil
+	}
 	return []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(m.messageText())}, nil
 }
 
@@ -82,6 +85,8 @@ func (m Model) enterKey() string {
 			label = "retry"
 		case state.ActionOpenPlan:
 			label = "review plan"
+		case state.ActionContinue:
+			label = "continue"
 		}
 	}
 	if label == "" {
@@ -97,8 +102,12 @@ func (m Model) keyLine() string {
 		line := key("enter") + " send  " + key("esc") + " cancel"
 		return lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(line)
 	}
+	if m.confirmScreen() != nil {
+		return m.confirmKeyLine()
+	}
 	keys := []string{
 		m.enterKey(),
+		m.stopKey(),
 		key("o") + " open",
 		key("p") + " PRs",
 		key("tab") + " switch",

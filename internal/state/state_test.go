@@ -45,6 +45,9 @@ func TestSectionAndEnterAction(t *testing.T) {
 	}
 	add("ended Failed", endedSession(t, Failed), InProgress, ActionRetry)
 	add("ended Rejected", endedSession(t, Rejected), Done, ActionNone)
+	// A session the user stopped stays in progress, and enter gives it the
+	// next instruction.
+	add("ended Stopped", endedSession(t, Stopped), InProgress, ActionContinue)
 	pl, err := NeedsPlanApproval("the plan")
 	if err != nil {
 		t.Fatal(err)
@@ -182,6 +185,39 @@ func TestPlanActions(t *testing.T) {
 	}
 	if got := Rejected.String(); got != "Rejected" {
 		t.Errorf("Rejected.String() = %q", got)
+	}
+}
+
+func TestStoppable(t *testing.T) {
+	ni, err := NeedsInput("q?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := NeedsPlanApproval("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]struct {
+		s    Session
+		want bool
+	}{
+		"running":     {Running(), true},
+		"queued":      {Queued(), true},
+		"not started": {NotStarted(), false},
+		"nil":         {nil, false},
+		"needs input": {ni, false},
+		"plan":        {plan, false},
+		"failed":      {endedSession(t, Failed), false},
+		"stopped":     {endedSession(t, Stopped), false},
+		"commented":   {endedSession(t, Commented), false},
+	}
+	for name, c := range cases {
+		if got := Stoppable(Issue{Session: c.s}); got != c.want {
+			t.Errorf("%s: Stoppable = %v, want %v", name, got, c.want)
+		}
+	}
+	if got := Stopped.String(); got != "Stopped" {
+		t.Errorf("Stopped.String() = %q", got)
 	}
 }
 

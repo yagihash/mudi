@@ -121,6 +121,7 @@ func TestCells(t *testing.T) {
 		{"needs human", state.Issue{Session: mustEnded(t, state.NeedsHuman)}, outcomeCell, cell{"Needs human", toneAttention}},
 		{"unclear", state.Issue{Session: mustEnded(t, state.Unclear)}, outcomeCell, cell{"Unclear", toneAttention}},
 		{"failed", state.Issue{Session: mustEnded(t, state.Failed)}, outcomeCell, cell{"Failed", toneAttention}},
+		{"stopped", state.Issue{Session: mustEnded(t, state.Stopped)}, outcomeCell, cell{"Stopped", toneAttention}},
 		{"no outcome", state.Issue{Session: state.Running()}, outcomeCell, cell{empty, toneMuted}},
 		{"pr open", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: open}}}, prCell, cell{"open", toneBusy}},
 		{"pr merged", state.Issue{SubIssues: []state.SubIssue{{ClosedBy: merged}}}, prCell, cell{"1/1 merged", toneGood}},

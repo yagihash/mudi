@@ -39,7 +39,7 @@ func SectionOf(i Issue) Section {
 		return InProgress
 	default: // KindEnded
 		o, _ := OutcomeOf(s)
-		if o == Failed {
+		if o == Failed || o == Stopped {
 			return InProgress
 		}
 		if o == PRsOpened {
@@ -57,6 +57,13 @@ func SectionOf(i Issue) Section {
 func PlanActions(i Issue) bool {
 	n, ok := i.session().(needsInput)
 	return ok && n.plan
+}
+
+// Stoppable reports whether the user can stop the session of an issue: only
+// while it runs or waits in the queue. It is the only place that decides this.
+func Stoppable(i Issue) bool {
+	k := i.session().Kind()
+	return k == KindRunning || k == KindQueued
 }
 
 // Action is what enter does on an issue.
@@ -77,6 +84,10 @@ const (
 	// (Done), with the user's request added like a start. The old session is
 	// not resumed.
 	ActionRestart
+	// ActionContinue gives a session the user stopped its next instruction:
+	// it resumes the same session when it has a session id, otherwise it
+	// starts over with the instruction added like a start.
+	ActionContinue
 )
 
 // EnterAction decides what enter does on an issue.
@@ -93,8 +104,11 @@ func EnterAction(i Issue) Action {
 		if i.session().Kind() == KindNeedsInput {
 			return ActionAnswer
 		}
-		if o, _ := OutcomeOf(i.session()); o == Failed {
+		switch o, _ := OutcomeOf(i.session()); o {
+		case Failed:
 			return ActionRetry
+		case Stopped:
+			return ActionContinue
 		}
 	case Done:
 		// A rejected plan is not started again: launch refuses any start over

@@ -182,6 +182,12 @@ func (o Options) deliver(ctx context.Context, rec session.Record) (session.Recor
 		if !isSub {
 			break
 		}
+		if session.StopRequested(o.Worktree) {
+			// The user stopped the session: its sub-issues are not created
+			// and it is not resumed.
+			appendNotice(o.Worktree, stoppedNotice)
+			return o.recordStopped(rec.SessionID())
+		}
 		next, err := o.resumeWithSubIssues(ctx, rec, sub, round)
 		if err != nil {
 			return o.writeFailed(ctx, rec, err)
@@ -210,6 +216,25 @@ func (o Options) writeFailed(ctx context.Context, rec session.Record, cause erro
 	}
 	o.statusAfter(ctx, failed)
 	return failed, session.Save(o.Worktree, failed)
+}
+
+// stoppedNotice is the line the Session log shows for a session the user
+// stopped.
+const stoppedNotice = "the session was stopped by the user"
+
+// recordStopped records that the user stopped the session, and drops the
+// request to stop, which is answered. Nothing is written to GitHub.
+func (o Options) recordStopped(sessionID string) (session.Record, error) {
+	rec, err := session.NewStopped(sessionID, session.OutputPath(o.Worktree))
+	if err != nil {
+		return session.Record{}, err
+	}
+	if err := session.Save(o.Worktree, rec); err != nil {
+		return session.Record{}, err
+	}
+	// A request left behind does no harm: the next start drops it.
+	_ = session.ClearStop(o.Worktree)
+	return rec, nil
 }
 
 // statusTimeout bounds the GitHub calls of one status change, so a slow
@@ -442,6 +467,12 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 		writeNotice(out, times, &offset, notice)
 	}
 
+	if session.StopRequested(o.Worktree) {
+		// Asked to stop before claude started: it is not started.
+		writeNotice(out, times, &offset, stoppedNotice)
+		return o.recordStopped(rec.SessionID())
+	}
+
 	cmd := exec.CommandContext(ctx, claude, Args(o, prompt, resume, sessionID)...)
 	cmd.Dir = o.Worktree
 	// claude runs in its own process group so that it and everything it
@@ -467,7 +498,12 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	}
 
 	var lastResult []byte
-	var stoppedAfterResult atomic.Bool
+	// stoppedAfterResult: mudi stopped claude because it did not exit after
+	// its result. stoppedByUser: the user asked for the session to stop.
+	// halted: either one made mudi signal claude's group. resultSeen: a result
+	// line was read. stopBeforeResult: the user's stop was seen before any
+	// result line, so a result claude prints as it shuts down does not count.
+	var stoppedAfterResult, stoppedByUser, halted, resultSeen, stopBeforeResult atomic.Bool
 	var stopTimer *time.Timer
 	ended := make(chan struct{}) // closed when runClaude returns
 	defer close(ended)
@@ -476,10 +512,57 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 			stopTimer.Stop()
 		}
 	}()
+	// halt stops claude's whole group, once: SIGTERM, then SIGKILL after
+	// killGrace. It blocks, so it is run on a goroutine of its own.
+	halt := func() {
+		if halted.Swap(true) {
+			return
+		}
+		_ = signalGroup(cmd, syscall.SIGTERM)
+		select {
+		case <-ended:
+		case <-time.After(killGrace):
+			_ = signalGroup(cmd, syscall.SIGKILL)
+			// Stop reading: whatever still holds the pipe open is out of
+			// reach of the group. Lines still in the pipe may be lost, which
+			// does no harm: the result was read already, or the session is
+			// being stopped.
+			_ = stdout.Close()
+		}
+	}
+	// The request to stop is looked for while claude runs.
+	go func() {
+		tick := time.NewTicker(stopPoll)
+		defer tick.Stop()
+		for {
+			if session.StopRequested(o.Worktree) {
+				stopBeforeResult.Store(!resultSeen.Load())
+				stoppedByUser.Store(true)
+				halt()
+				return
+			}
+			select {
+			case <-ended:
+				return
+			case <-tick.C:
+			}
+		}
+	}()
 	r := bufio.NewReader(stdout)
 	for {
 		line, rerr := r.ReadBytes('\n')
 		if len(line) > 0 {
+			trimmed := bytes.TrimSpace(line)
+			var head struct {
+				Type      string `json:"type"`
+				SessionID string `json:"session_id"`
+			}
+			parsed := json.Unmarshal(trimmed, &head) == nil
+			if parsed && head.Type == "result" {
+				// Marked as soon as it is read, before anything else, so a
+				// stop asked for after it is seen as after it.
+				resultSeen.Store(true)
+			}
 			// The time only helps the log; failing to write it does not stop
 			// the session.
 			_ = session.AppendLineTime(times, offset, time.Now())
@@ -489,12 +572,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 				_ = cmd.Wait()
 				return fail("write output file: " + werr.Error())
 			}
-			trimmed := bytes.TrimSpace(line)
-			var head struct {
-				Type      string `json:"type"`
-				SessionID string `json:"session_id"`
-			}
-			if json.Unmarshal(trimmed, &head) == nil {
+			if parsed {
 				if head.SessionID != "" && head.SessionID != rec.SessionID() {
 					if err := checkSessionID(head.SessionID); err != nil {
 						_ = signalGroup(cmd, syscall.SIGKILL)
@@ -517,24 +595,14 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 					if stopTimer == nil {
 						stopTimer = time.AfterFunc(resultGrace, func() {
 							stoppedAfterResult.Store(true)
-							_ = signalGroup(cmd, syscall.SIGTERM)
-							select {
-							case <-ended:
-							case <-time.After(killGrace):
-								_ = signalGroup(cmd, syscall.SIGKILL)
-								// Stop reading: whatever still holds the pipe
-								// open is out of reach of the group. Lines still in
-								// the pipe may be lost, which does no harm: the
-								// result was read already.
-								_ = stdout.Close()
-							}
+							halt()
 						})
 					}
 				}
 			}
 		}
 		if rerr != nil {
-			if stoppedAfterResult.Load() && errors.Is(rerr, os.ErrClosed) {
+			if halted.Load() && errors.Is(rerr, os.ErrClosed) {
 				break // mudi closed the pipe after stopping claude
 			}
 			if rerr != io.EOF {
@@ -552,13 +620,25 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	// Nothing claude started stays behind, whether claude ended by itself or
 	// was stopped.
 	_ = signalGroup(cmd, syscall.SIGKILL)
-	switch judgeEnd(stoppedAfterResult.Load(), lastResult != nil, werr, cmd.ProcessState) {
+	if stoppedByUser.Load() && (stopBeforeResult.Load() || lastResult == nil) {
+		// The user stopped the session before it had a result. Whatever
+		// claude's end was, and whatever it printed as it shut down (a result
+		// of the interrupted turn), it is the stop.
+		writeNotice(out, times, &offset, stoppedNotice)
+		return o.recordStopped(rec.SessionID())
+	}
+	// A stop asked for after claude printed its result comes too late: the
+	// result is what counts, as when mudi stops a claude that does not exit
+	// after it.
+	switch judgeEnd(stoppedAfterResult.Load() || stoppedByUser.Load(), lastResult != nil, werr, cmd.ProcessState) {
 	case endStopped:
-		// claude had printed its result and did not end, so mudi stopped
-		// it; the result is what counts. Say so in the log.
-		note := fmt.Sprintf("{\"type\":\"mudi_notice\",\"text\":\"claude did not exit %s after its result; mudi stopped it\"}\n", resultGrace)
-		_ = session.AppendLineTime(times, offset, time.Now())
-		_, _ = out.WriteString(note)
+		// claude had printed its result and was stopped before it ended; the
+		// result is what counts. Say so in the log.
+		note := fmt.Sprintf("claude did not exit %s after its result; mudi stopped it", resultGrace)
+		if !stoppedAfterResult.Load() {
+			note = "the session was asked to stop after claude printed its result; the result is kept"
+		}
+		writeNotice(out, times, &offset, note)
 		werr = nil
 	case endClean:
 		werr = nil
@@ -612,10 +692,12 @@ func checkSessionID(id string) error {
 
 // resultGrace is how long claude may stay alive after it printed its result
 // line before mudi stops it; killGrace is the time between SIGTERM and SIGKILL.
-// They are variables so tests can shorten them.
+// stopPoll is how often the request to stop (session.RequestStop) is looked
+// for while claude runs. They are variables so tests can shorten them.
 var (
 	resultGrace = 30 * time.Second
 	killGrace   = 5 * time.Second
+	stopPoll    = 200 * time.Millisecond
 )
 
 // claudeEnd is how claude's end, after the result line, is counted.

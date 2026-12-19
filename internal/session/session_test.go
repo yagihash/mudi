@@ -25,6 +25,8 @@ func TestRoundTrip(t *testing.T) {
 		{state: Written, sessionID: "s1", outputFile: out, result: result.Done{Outcome: result.PRsOpened, Labels: []string{"x"}, Comment: "hi", PRURLs: []string{"https://example.com/1"}}},
 		{state: Failed, outputFile: out, err: "boom"},
 		{state: Rejected, sessionID: "s1", outputFile: out},
+		{state: Stopped, sessionID: "s1", outputFile: out},
+		{state: Stopped, outputFile: out},
 		{state: Queued, outputFile: out, queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "go", SystemPrompt: "sp"}},
 		{state: Queued, sessionID: "s1", outputFile: out, queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "the answer", SystemPrompt: "sp", Model: "opus", Mode: ModeResume}},
 		{state: Queued, outputFile: out, queued: &QueuedRun{At: time.Date(2026, 12, 10, 1, 2, 3, 4, time.UTC), Prompt: "go", SystemPrompt: "sp", SubIssueLabels: []string{"a", "b"}, SubIssueAssignees: []string{"@me"}}},
@@ -61,6 +63,9 @@ func TestSaveRejectsImpossibleRecords(t *testing.T) {
 		"rejected with result":        {state: Rejected, sessionID: "s", outputFile: out, result: result.Question{Text: "q", Plan: true}},
 		"rejected with error":         {state: Rejected, sessionID: "s", outputFile: out, err: "e"},
 		"rejected no session id":      {state: Rejected, outputFile: out},
+		"stopped with pid":            {state: Stopped, sessionID: "s", outputFile: out, pid: 1},
+		"stopped with result":         {state: Stopped, sessionID: "s", outputFile: out, result: result.Question{Text: "q"}},
+		"stopped with error":          {state: Stopped, sessionID: "s", outputFile: out, err: "e"},
 		"failed no error":             {state: Failed, outputFile: out},
 		"failed with result":          {state: Failed, outputFile: out, err: "e", result: result.Question{Text: "q"}},
 		"unknown state":               {state: "weird", outputFile: out},
@@ -275,5 +280,30 @@ func TestQueuedRunKeepsTheAnswerItWasRetriedFor(t *testing.T) {
 	run.Mode = ModeResume
 	if _, err := NewQueued("s", OutputPath(wt), run); err == nil {
 		t.Error("a queued run that does not answer was given an answer")
+	}
+}
+
+func TestStopRequest(t *testing.T) {
+	wt := filepath.Join(t.TempDir(), "wt") // no .mudi yet
+	if StopRequested(wt) {
+		t.Fatal("a stop is asked for before anyone asked")
+	}
+	if err := ClearStop(wt); err != nil {
+		t.Fatalf("ClearStop without a request: %v", err)
+	}
+	if err := RequestStop(wt); err != nil {
+		t.Fatal(err)
+	}
+	if !StopRequested(wt) {
+		t.Fatal("the request is not seen")
+	}
+	if err := RequestStop(wt); err != nil {
+		t.Fatalf("asking again: %v", err)
+	}
+	if err := ClearStop(wt); err != nil {
+		t.Fatal(err)
+	}
+	if StopRequested(wt) {
+		t.Fatal("the request is still seen after ClearStop")
 	}
 }
