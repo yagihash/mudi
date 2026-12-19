@@ -20,7 +20,7 @@ const (
 	// Widths of the columns that have a fixed set of texts.
 	sessionWidth = 13 // "◐ needs input"
 	outcomeWidth = 11 // "Needs human"
-	prWidth      = 12 // "12/12 merged"
+	prWidth      = 12 // "12/12 done"
 
 	gap = 1 // spaces between columns
 )
@@ -119,17 +119,20 @@ func outcomeCell(is state.Issue) cell {
 	return cell{o.String(), toneAttention}
 }
 
+// prCell is the progress of the pull requests: how many of them are done
+// (merged, or every sub-issue they close is closed; state.Issue.PRDone) of
+// how many there are.
 func prCell(is state.Issue) cell {
-	merged, total, any := is.PRProgress()
+	done, total, any := is.PRProgress()
 	switch {
 	case !any:
 		return cell{empty, toneMuted} // nothing to show until a pull request exists
-	case merged == total:
-		return cell{fmt.Sprintf("%d/%d merged", merged, total), toneGood}
-	case merged == 0:
+	case done == total:
+		return cell{fmt.Sprintf("%d/%d done", done, total), toneGood}
+	case done == 0:
 		return cell{"open", toneBusy}
 	}
-	return cell{fmt.Sprintf("%d/%d merged", merged, total), toneBusy}
+	return cell{fmt.Sprintf("%d/%d done", done, total), toneBusy}
 }
 
 func subCell(is state.Issue) cell {

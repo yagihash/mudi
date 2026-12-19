@@ -119,7 +119,7 @@ func TestSectionOrderAndCounts(t *testing.T) {
 	if c, n := i.SubCounts(); c != 1 || n != 3 {
 		t.Errorf("SubCounts = %d/%d", c, n)
 	}
-	if m, n, _ := i.PRProgress(); m != 1 || n != 3 {
+	if m, n, _ := i.PRProgress(); m != 1 || n != 3 { // done/total
 		t.Errorf("PRProgress = %d/%d", m, n)
 	}
 }
@@ -128,6 +128,8 @@ func TestPRProgress(t *testing.T) {
 	merged := &PR{URL: "m", State: PRMerged}
 	merged2 := &PR{URL: "m2", State: PRMerged}
 	open := &PR{URL: "o", State: PROpen}
+	open2 := &PR{URL: "o2", State: PROpen}
+	closedPR := &PR{URL: "c", State: PRClosed}
 	for _, c := range []struct {
 		name string
 		subs []SubIssue
@@ -142,10 +144,84 @@ func TestPRProgress(t *testing.T) {
 		{"open PR", []SubIssue{{ClosedBy: open}}, 0, 1, true},
 		{"one merged PR closing two subs", []SubIssue{{Closed: true, ClosedBy: merged}, {Closed: true, ClosedBy: merged}}, 1, 1, true},
 		{"one open PR closing two subs and a sub without a PR", []SubIssue{{ClosedBy: open}, {ClosedBy: open}, {}}, 0, 2, true},
+		// A sub-issue closed without its pull request being merged (by hand,
+		// as not planned or a duplicate) is finished: its pull request stays
+		// in the total and counts as done.
+		{"open PR of a sub closed by hand", []SubIssue{{Closed: true, ClosedBy: open}}, 1, 1, true},
+		{"closed PR of a sub closed by hand", []SubIssue{{Closed: true, ClosedBy: closedPR}}, 1, 1, true},
+		{"merged, and an open PR of a sub closed by hand", []SubIssue{{Closed: true, ClosedBy: merged}, {Closed: true, ClosedBy: open}}, 2, 2, true},
+		{"open PR of a sub closed by hand, and a sub without a PR", []SubIssue{{Closed: true, ClosedBy: open}, {}}, 1, 2, true},
+		{"open PR of a sub closed by hand, and another open PR", []SubIssue{{Closed: true, ClosedBy: open}, {ClosedBy: open2}}, 1, 2, true},
+		{"closed PR of an open sub", []SubIssue{{ClosedBy: closedPR}}, 0, 1, true},
+		{"one open PR closing a closed and an open sub", []SubIssue{{Closed: true, ClosedBy: open}, {ClosedBy: open}}, 0, 1, true},
+		{"one open PR closing two closed subs", []SubIssue{{Closed: true, ClosedBy: open}, {Closed: true, ClosedBy: open}}, 1, 1, true},
 	} {
 		m, n, any := (Issue{SubIssues: c.subs}).PRProgress()
 		if m != c.m || n != c.n || any != c.any {
 			t.Errorf("%s: PRProgress = %d/%d %v, want %d/%d %v", c.name, m, n, any, c.m, c.n, c.any)
+		}
+	}
+}
+
+func TestPRDone(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		subs []SubIssue
+		pr   PR
+		want bool
+	}{
+		{"merged, sub open", []SubIssue{{ClosedBy: &PR{URL: "u", State: PRMerged}}}, PR{URL: "u", State: PRMerged}, true},
+		{"open, sub open", []SubIssue{{ClosedBy: &PR{URL: "u", State: PROpen}}}, PR{URL: "u", State: PROpen}, false},
+		{"open, sub closed", []SubIssue{{Closed: true, ClosedBy: &PR{URL: "u", State: PROpen}}}, PR{URL: "u", State: PROpen}, true},
+		{"closed, sub closed", []SubIssue{{Closed: true, ClosedBy: &PR{URL: "u", State: PRClosed}}}, PR{URL: "u", State: PRClosed}, true},
+		{"closed, sub open", []SubIssue{{ClosedBy: &PR{URL: "u", State: PRClosed}}}, PR{URL: "u", State: PRClosed}, false},
+		{"open, one of two subs open", []SubIssue{
+			{Closed: true, ClosedBy: &PR{URL: "u", State: PROpen}},
+			{ClosedBy: &PR{URL: "u", State: PROpen}},
+		}, PR{URL: "u", State: PROpen}, false},
+		{"open, the open sub is another PR's", []SubIssue{
+			{Closed: true, ClosedBy: &PR{URL: "u", State: PROpen}},
+			{ClosedBy: &PR{URL: "v", State: PROpen}},
+		}, PR{URL: "u", State: PROpen}, true},
+		{"open, closes no sub", []SubIssue{{Closed: true}}, PR{URL: "u", State: PROpen}, false},
+	} {
+		if got := (Issue{SubIssues: c.subs}).PRDone(c.pr); got != c.want {
+			t.Errorf("%s: PRDone = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A sub-issue closed without its pull request being merged is finished: the
+// issue goes from In review to Done when every sub-issue is closed, whatever
+// its pull requests are.
+func TestSubIssuesClosedWithoutMergeAreDone(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		subs []SubIssue
+		want Section
+	}{
+		{"open PR, sub closed", []SubIssue{{Number: 2, Closed: true, ClosedBy: &PR{URL: "o", State: PROpen}}}, Done},
+		{"closed PR, sub closed", []SubIssue{{Number: 2, Closed: true, ClosedBy: &PR{URL: "c", State: PRClosed}}}, Done},
+		{"no PR, sub closed", []SubIssue{{Number: 2, Closed: true}}, Done},
+		{"merged and open PR, subs closed", []SubIssue{
+			{Number: 2, Closed: true, ClosedBy: &PR{URL: "m", State: PRMerged}},
+			{Number: 3, Closed: true, ClosedBy: &PR{URL: "o", State: PROpen}},
+		}, Done},
+		{"open PR, sub closed, another sub open", []SubIssue{
+			{Number: 2, Closed: true, ClosedBy: &PR{URL: "o", State: PROpen}},
+			{Number: 3},
+		}, InReview},
+	} {
+		i := Issue{Number: 1, Session: endedSession(t, PRsOpened), SubIssues: c.subs}
+		sec := SectionOf(i)
+		if sec != c.want {
+			t.Errorf("%s: section = %v, want %v", c.name, sec, c.want)
+		}
+		// The columns agree with the section: all done exactly when Done.
+		done, total, _ := i.PRProgress()
+		closed, subs := i.SubCounts()
+		if (sec == Done) != (done == total && closed == subs) {
+			t.Errorf("%s: section %v but PRs %d/%d, subs %d/%d", c.name, sec, done, total, closed, subs)
 		}
 	}
 }
