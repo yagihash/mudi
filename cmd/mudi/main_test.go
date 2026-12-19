@@ -111,6 +111,10 @@ func TestSessionSubcommandWritesDoneToGitHub(t *testing.T) {
 	if rec, _, _ := session.Load(wt); rec.State() != session.Written {
 		t.Errorf("record = %+v", rec)
 	}
+	// Commented puts the issue in review (through launch.FromRecord).
+	if got := fake.Status(7); got != "In review" {
+		t.Errorf("status = %q, want In review", got)
+	}
 
 	// A write that fails is a failed run, and the record keeps the result.
 	wt2 := t.TempDir()

@@ -502,3 +502,18 @@ func TestStartTallInputKeepsTheCaretLineOnTheScreen(t *testing.T) {
 		t.Errorf("the rule is gone:\n%s", strings.Join(got, "\n"))
 	}
 }
+
+// A start that was done, but whose issue status could not be set, goes back to
+// the list as done, with the reason.
+func TestQueuedStartWithAStatusErrorIsDone(t *testing.T) {
+	f := &fakeActions{queued: true, err: &StatusError{Err: errors.New("boom")}}
+	m := moveTo(newActing(t, f), 2)
+	m, cmd := startFromList(t, m, "x")
+	m = settle(t, m, cmd)
+	if m.composeScreen() != nil {
+		t.Error("the start screen was opened again")
+	}
+	if got, want := lastMessage(m), "Queued a session for #2. But could not set the issue status: boom"; got != want {
+		t.Errorf("message = %q, want %q", got, want)
+	}
+}

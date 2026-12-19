@@ -17,6 +17,7 @@ import (
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/textsafe"
 )
 
@@ -112,6 +113,8 @@ func runSession(args []string, stderr io.Writer, newGitHub func() (runner.Publis
 		fmt.Fprintf(stderr, "mudi: %v\n", err)
 		return 2
 	}
+	wt := o.Worktree
+	o.StateOf = func(r session.Record) (state.Session, error) { return launch.FromRecord(wt, r) }
 	if o.GitHub, err = newGitHub(); err != nil {
 		fmt.Fprintf(stderr, "mudi: %s\n", textsafe.Multiline(err.Error()))
 		return 1

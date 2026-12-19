@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -43,9 +44,18 @@ type Actions interface {
 	Open(url string) error
 }
 
+// StatusError is what an operation returns when it was done but the issue's
+// status on GitHub could not be set along with it. The screen shows the
+// operation as done, with the reason after it; the session goes on.
+type StatusError struct{ Err error }
+
+func (e *StatusError) Error() string { return "could not set the issue status: " + e.Err.Error() }
+
+func (e *StatusError) Unwrap() error { return e.Err }
+
 // actedMsg is the result of an operation started by act: Start, Answer,
 // RequestFix, Retry, Approve, Reject or RevisePlan. text is the message to
-// show when err is nil. When a send of typed text fails, reopen (the list's
+// show when err is nil or a *StatusError (the operation was done). When a send of typed text fails, reopen (the list's
 // input) or reopenPlan (the plan screen with its input) is what to open again
 // with what the user typed, and failed is the start of the error message.
 // Approve and Reject have neither: the user goes back to the list.
@@ -139,7 +149,10 @@ func (m Model) act(working string, op func() actedMsg) (Model, tea.Cmd) {
 // operation until the read says something else.
 func (m Model) acted(msg actedMsg) (Model, tea.Cmd) {
 	m.busy = false
-	if msg.err != nil {
+	var se *StatusError
+	if errors.As(msg.err, &se) {
+		m.msg, m.msgTone = oneLine(msg.text+" But "+se.Error()), toneAttention
+	} else if msg.err != nil {
 		m.msg, m.msgTone = oneLine(msg.failed+msg.err.Error()), toneAttention
 		if msg.reopen != nil {
 			in := *msg.reopen
@@ -496,10 +509,9 @@ func (m Model) send() (Model, tea.Cmd) {
 	}
 	acts, n := m.opts.Actions, in.number
 	next, cmd := m.act("sending…", func() actedMsg {
-		if err := acts.RequestFix(context.Background(), n, text); err != nil {
-			return actedMsg{err: err, reopen: in, failed: fmt.Sprintf("Could not send the fix request for #%d: ", n)}
-		}
-		return actedMsg{text: fmt.Sprintf("Sent the fix request for #%d.", n)}
+		err := acts.RequestFix(context.Background(), n, text)
+		return actedMsg{text: fmt.Sprintf("Sent the fix request for #%d.", n), err: err, reopen: in,
+			failed: fmt.Sprintf("Could not send the fix request for #%d: ", n)}
 	})
 	if cmd != nil {
 		next.screen = nil

@@ -367,13 +367,11 @@ func (m Model) submitCompose() (Model, tea.Cmd) {
 				failed: fmt.Sprintf("Could not retry the session for #%d: ", n)}
 		}
 		queued, err := acts.Start(context.Background(), n, policy)
-		switch {
-		case err != nil:
-			return actedMsg{err: err, reopenCompose: v, failed: fmt.Sprintf("Could not start the session for #%d: ", n)}
-		case queued:
-			return actedMsg{text: fmt.Sprintf("Queued a session for #%d.", n)}
+		text := fmt.Sprintf("Started a session for #%d.", n)
+		if queued {
+			text = fmt.Sprintf("Queued a session for #%d.", n)
 		}
-		return actedMsg{text: fmt.Sprintf("Started a session for #%d.", n)}
+		return actedMsg{text: text, err: err, reopenCompose: v, failed: fmt.Sprintf("Could not start the session for #%d: ", n)}
 	})
 	if cmd != nil {
 		next.screen = nil
@@ -391,10 +389,9 @@ func (m Model) submitAnswer(v *composeView, text string) (Model, tea.Cmd) {
 	}
 	acts, n := m.opts.Actions, v.number
 	next, cmd := m.act("sending…", func() actedMsg {
-		if err := acts.Answer(context.Background(), n, text); err != nil {
-			return actedMsg{err: err, reopenCompose: v, failed: fmt.Sprintf("Could not send the answer for #%d: ", n)}
-		}
-		return actedMsg{text: fmt.Sprintf("Sent the answer for #%d.", n)}
+		err := acts.Answer(context.Background(), n, text)
+		return actedMsg{text: fmt.Sprintf("Sent the answer for #%d.", n), err: err, reopenCompose: v,
+			failed: fmt.Sprintf("Could not send the answer for #%d: ", n)}
 	})
 	if cmd != nil {
 		next.screen = nil

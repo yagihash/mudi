@@ -78,6 +78,20 @@ The list has four sections, in this order: **In review**, **Not started**, **In 
 
 When a session stops with a plan, `enter` opens the plan screen, which shows the plan. There: `a` approves it, `x` rejects it, `enter` types changes to request, `j`/`k` and `pgup`/`pgdown` scroll, and `esc` goes back. In any text input, `enter` sends, `shift+enter` (or `ctrl+j`) starts a new line and `esc` cancels; the arrows move the caret (`up`/`down` by a line), `home`/`end` (or `ctrl+a`/`ctrl+e`) go to the start and end of the line, and `backspace`/`delete` delete before and after it.
 
+## Issue status
+
+mudi also sets the status of the issue (GitHub's issue statuses) to follow its session. It uses only three statuses: **In progress**, **In review** and **Backlog**. It never sets Draft, Todo, Done, Not planned or Duplicate, and never closes an issue: closing is always yours.
+
+| Session | Issue status |
+| ------- | ------------ |
+| Not started | left as it is |
+| Queued, running, waiting for an answer or a plan approval, failed | In progress, set when the session is started, queued, answered, retried, restarted or asked for a fix |
+| Ended with pull requests opened (whether or not its sub-issues are closed), or with a comment | In review |
+| Ended as needing a human, or as unclear | Backlog |
+| Plan rejected | left as it is |
+
+A status you set by hand is overwritten at the next change; an issue that already has the status is not written. The open sub-issues of the issue (those mudi created, and any other linked to it) are given the same status as the issue, including a sub-issue just created; a sub-issue in another repository is left alone, since statuses belong to a repository. A closed issue, the issue itself or a sub-issue, is never given a status, because GitHub reopens a closed issue given In progress, In review or Backlog. The status is looked up by its name in the management repository, so a repository that does not offer one of these names (or issue statuses at all) is left alone. A status that cannot be set does not stop the session or the other writes (labels, comments, sub-issues): the reason is shown in the session log, or on the message line when the session was queued.
+
 ## Data
 
 mudi keeps its data in `~/.local/share/mudi` (or `$XDG_DATA_HOME/mudi`): the management repository's clone under `repos/`, one worktree per issue under `worktrees/<owner>/<name>/issue-<n>`, and the record of finished issues under `done/<owner>/<name>/issue-<n>.json`.
