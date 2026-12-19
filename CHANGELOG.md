@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.9.1](https://github.com/yagihash/mudi/compare/v0.9.0...v0.9.1) - 2026-12-19
+
+### Bug Fixes
+- fix: count sub-issues closed without a merge as done in PR progress by @yagihash in https://github.com/yagihash/mudi/pull/205
+
 ## [v0.9.0](https://github.com/yagihash/mudi/compare/v0.8.1...v0.9.0) - 2026-12-19
 
 ### Features
