@@ -1,12 +1,16 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
+	"iter"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/lexers"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -237,5 +241,33 @@ func TestRenderMarkdownIsReused(t *testing.T) {
 	}
 	if d := renderMarkdown(in, w+1, numbersInk); strings.Join(d, "\n") == strings.Join(a, "\n") {
 		t.Error("a new width should draw again")
+	}
+}
+
+// panicLexer is a lexer whose tokens stop partway with a panic, as chroma's
+// token iterator does when lexing fails (a regular expression timeout).
+type panicLexer struct{ chroma.Lexer }
+
+func (l panicLexer) Tokenise(text string, options ...chroma.TokeniseOption) (iter.Seq[chroma.Token], error) {
+	return func(yield func(chroma.Token) bool) {
+		if !yield(chroma.Token{Type: chroma.Keyword, Value: "x"}) {
+			return
+		}
+		panic(errors.New("lexing failed"))
+	}, nil
+}
+
+func TestSplitTokensLexingFails(t *testing.T) {
+	if got := splitTokens(panicLexer{lexers.Get("go")}, "x := 1", 1); got != nil {
+		t.Errorf("a text the lexer failed on was split: %v", got)
+	}
+	if got := splitTokens(lexers.Get("go"), "x := 1", 1); got == nil {
+		t.Error("a text the lexer can split was not split")
+	}
+}
+
+func TestHighlightMatchTimeout(t *testing.T) {
+	if chroma.MatchTimeout != highlightMatchTimeout {
+		t.Errorf("chroma.MatchTimeout = %v, want %v", chroma.MatchTimeout, highlightMatchTimeout)
 	}
 }

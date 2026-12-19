@@ -2,9 +2,10 @@ package tui
 
 import (
 	"strings"
+	"time"
 
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/lexers"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -52,6 +53,17 @@ const (
 	maxHighlightLines = 400
 )
 
+// highlightMatchTimeout bounds each attempt of a lexer rule to match, as
+// chroma v2 did. chroma v3's default is 2s and its rules have no backtracking
+// stack limit, so a crafted block would hold the screen that long.
+const highlightMatchTimeout = 250 * time.Millisecond
+
+// chroma reads MatchTimeout when a lexer is first compiled, on its first
+// Tokenise, so it is set before any block is colored.
+func init() {
+	chroma.MatchTimeout = highlightMatchTimeout
+}
+
 // highlight splits the lines of a code block into spans, one list for each
 // line. It returns nil when the block is not to be colored: no language, a
 // language chroma does not know, or a text it cannot split, or a block over the size limit. The text of the
@@ -74,23 +86,9 @@ func highlight(lang string, lines []string) [][]span {
 	if lex == nil {
 		return nil
 	}
-	src := strings.Join(lines, "\n")
-	it, err := chroma.Coalesce(lex).Tokenise(&chroma.TokeniseOptions{State: "root", EnsureLF: true}, src)
-	if err != nil {
+	out := splitTokens(lex, strings.Join(lines, "\n"), len(lines))
+	if out == nil {
 		return nil
-	}
-	out := make([][]span, 1, len(lines))
-	for tok := it(); tok != chroma.EOF; tok = it() {
-		ink := inkOf(tok.Type)
-		parts := strings.Split(tok.Value, "\n")
-		for i, p := range parts {
-			if i > 0 {
-				out = append(out, nil)
-			}
-			if p != "" {
-				out[len(out)-1] = append(out[len(out)-1], span{p, ink})
-			}
-		}
 	}
 	// The lexer may add a newline at the end; the lines are the ones given.
 	if len(out) < len(lines) {
@@ -104,6 +102,35 @@ func highlight(lang string, lines []string) [][]span {
 		}
 		if b.String() != l {
 			return nil
+		}
+	}
+	return out
+}
+
+// splitTokens runs lex over src and splits the tokens into spans, one list for
+// each line. It returns nil when the lexer cannot split the text: chroma's
+// token iterator panics when lexing fails partway, and that is caught here.
+func splitTokens(lex chroma.Lexer, src string, lines int) (out [][]span) {
+	defer func() {
+		if recover() != nil {
+			out = nil
+		}
+	}()
+	it, err := chroma.Coalesce(lex).Tokenise(src, chroma.WithState("root"), chroma.WithEnsureLF(true))
+	if err != nil {
+		return nil
+	}
+	out = make([][]span, 1, lines)
+	for tok := range it {
+		ink := inkOf(tok.Type)
+		parts := strings.Split(tok.Value, "\n")
+		for i, p := range parts {
+			if i > 0 {
+				out = append(out, nil)
+			}
+			if p != "" {
+				out[len(out)-1] = append(out[len(out)-1], span{p, ink})
+			}
 		}
 	}
 	return out
