@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.8.1](https://github.com/yagihash/mudi/compare/v0.8.0...v0.8.1) - 2026-12-19
+
+### Dependencies
+- chore(deps): replace actions/attest-build-provenance action with actions/attest v4.2.2 by @renovate[bot] in https://github.com/yagihash/mudi/pull/196
+- fix(deps): update github.com/alecthomas/chroma to v3 and migrate the code by @yagihash in https://github.com/yagihash/mudi/pull/199
+### Other changes
+- ci: replace actions/attest-build-provenance with actions/attest by @yagihash in https://github.com/yagihash/mudi/pull/195
+- ci: follow the rename of jactionlint to arbitre by @yagihash in https://github.com/yagihash/mudi/pull/200
+
 ## [v0.8.0](https://github.com/yagihash/mudi/compare/v0.7.0...v0.8.0) - 2026-12-16
 
 ### Features
