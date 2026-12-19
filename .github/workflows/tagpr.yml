@@ -71,7 +71,7 @@ jobs:
   # them to the draft Release that tagpr created, then publishes it. With immutable releases, no asset can be added or replaced
   # after publishing. If a job fails, the Release stays a draft: fix it and use "Re-run failed jobs".
   # Two things can be verified:
-  #   - build provenance (actions/attest-build-provenance):
+  #   - build provenance (actions/attest):
   #       gh attestation verify mudi_X.Y.Z_linux_amd64.tar.gz --repo yagihash/mudi --signer-workflow yagihash/mudi/.github/workflows/tagpr.yml
   #   - the release attestation (made by immutable releases on publishing):
   #       gh release verify-asset vX.Y.Z mudi_X.Y.Z_linux_amd64.tar.gz --repo yagihash/mudi
@@ -124,7 +124,7 @@ jobs:
           name: release-dist
           path: dist
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             dist/*.tar.gz
