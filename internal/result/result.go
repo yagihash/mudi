@@ -49,12 +49,15 @@ const (
 	Unclear    Outcome = "unclear"
 )
 
-// Done reports that the session finished.
+// Done reports that the session finished. WaitingFor is what the session
+// waits for before the work can go on (another piece of work, an outside
+// event, a date); empty when it waits for nothing.
 type Done struct {
-	Outcome Outcome
-	Labels  []string
-	Comment string
-	PRURLs  []string
+	Outcome    Outcome
+	Labels     []string
+	Comment    string
+	PRURLs     []string
+	WaitingFor string
 }
 
 func (Question) isResult()  {}
@@ -67,14 +70,15 @@ type rawSubIssue struct {
 }
 
 type raw struct {
-	Status    string        `json:"status"`
-	Question  *string       `json:"question"`
-	Plan      *bool         `json:"plan"`
-	SubIssues []rawSubIssue `json:"sub_issues"`
-	Outcome   *string       `json:"outcome"`
-	Labels    []string      `json:"labels"`
-	Comment   *string       `json:"comment"`
-	PRURLs    []string      `json:"pr_urls"`
+	Status     string        `json:"status"`
+	Question   *string       `json:"question"`
+	Plan       *bool         `json:"plan"`
+	SubIssues  []rawSubIssue `json:"sub_issues"`
+	Outcome    *string       `json:"outcome"`
+	Labels     []string      `json:"labels"`
+	Comment    *string       `json:"comment"`
+	PRURLs     []string      `json:"pr_urls"`
+	WaitingFor *string       `json:"waiting_for"`
 }
 
 // Parse validates a structured_output object and converts it to a Result.
@@ -128,10 +132,11 @@ func Parse(structuredOutput []byte) (Result, error) {
 			return nil, fmt.Errorf("result: unknown outcome %q", *r.Outcome)
 		}
 		return Done{
-			Outcome: o,
-			Labels:  cleanAll(r.Labels),
-			Comment: textsafe.Multiline(deref(r.Comment)),
-			PRURLs:  cleanAll(r.PRURLs),
+			Outcome:    o,
+			Labels:     cleanAll(r.Labels),
+			Comment:    textsafe.Multiline(deref(r.Comment)),
+			PRURLs:     cleanAll(r.PRURLs),
+			WaitingFor: strings.TrimSpace(textsafe.Multiline(deref(r.WaitingFor))),
 		}, nil
 	case "":
 		return nil, errors.New("result: missing status")
@@ -155,23 +160,25 @@ func (r raw) rejectForeign() error {
 	own := map[string][]string{
 		"question":   {"question", "plan"},
 		"sub_issues": {"sub_issues"},
-		"done":       {"outcome", "labels", "comment", "pr_urls"},
+		"done":       {"outcome", "labels", "comment", "pr_urls", "waiting_for"},
 	}
 	owned, known := own[r.Status]
 	if !known {
 		return nil
 	}
 	present := map[string]bool{
-		"question":   r.Question != nil,
-		"plan":       r.Plan != nil,
-		"sub_issues": r.SubIssues != nil,
-		"outcome":    r.Outcome != nil,
-		"labels":     r.Labels != nil,
-		"comment":    r.Comment != nil,
-		"pr_urls":    r.PRURLs != nil,
+		"question":    r.Question != nil,
+		"plan":        r.Plan != nil,
+		"sub_issues":  r.SubIssues != nil,
+		"outcome":     r.Outcome != nil,
+		"labels":      r.Labels != nil,
+		"comment":     r.Comment != nil,
+		"pr_urls":     r.PRURLs != nil,
+		"waiting_for": r.WaitingFor != nil && strings.TrimSpace(*r.WaitingFor) != "",
 	}
 	for field, has := range present {
 		// "plan": false only says this is not a plan; it is harmless anywhere.
+		// So is an empty "waiting_for", which present does not count.
 		if field == "plan" && r.Plan != nil && !*r.Plan {
 			continue
 		}

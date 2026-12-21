@@ -23,6 +23,7 @@ func TestRoundTrip(t *testing.T) {
 		{state: Finished, sessionID: "s1", outputFile: out, err: "write failed", result: result.Question{Text: "q"}},
 		{state: Finished, sessionID: "s1", outputFile: out, result: result.SubIssues{Issues: []result.SubIssue{{Title: "a", Body: "b"}}}},
 		{state: Written, sessionID: "s1", outputFile: out, result: result.Done{Outcome: result.PRsOpened, Labels: []string{"x"}, Comment: "hi", PRURLs: []string{"https://example.com/1"}}},
+		{state: Written, sessionID: "s1", outputFile: out, result: result.Done{Outcome: result.PRsOpened, Labels: []string{}, PRURLs: []string{}, WaitingFor: "the release on 2027-01-10"}},
 		{state: Failed, outputFile: out, err: "boom"},
 		{state: Rejected, sessionID: "s1", outputFile: out},
 		{state: Stopped, sessionID: "s1", outputFile: out},

@@ -67,11 +67,14 @@ var (
 // A header is an exception to "one color, one meaning": its color names the
 // section. In progress is blue and Done is green because the user chose them
 // so, and they happen to be the same as the colors of the busy and good
-// tones, as intended. Purple (In review) is used by headers only.
+// tones, as intended. Purple (In review) and tan (On hold) are used by
+// headers only.
 func headerColors(sec state.Section) (strong, faint color.Color) {
 	switch sec {
 	case state.InReview:
 		return lipgloss.Color("141"), lipgloss.Color("97")
+	case state.OnHold:
+		return lipgloss.Color("180"), lipgloss.Color("137")
 	case state.InProgress:
 		return colorBlue, lipgloss.Color("31")
 	case state.Done:

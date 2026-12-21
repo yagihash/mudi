@@ -41,7 +41,8 @@ func ReadIssue(dataDir string, repo config.Repo, n int) (state.Session, error) {
 //   - Queued: Queued (waiting for a free slot)
 //   - Running, or Finished (the result is not written yet) with a live
 //     runner: Running
-//   - Written with a question: NeedsInput; with done: Ended
+//   - Written with a question: NeedsInput; with done: Ended, with what it
+//     said it waits for (state.WaitingFor)
 //   - Stopped (the user stopped it): Ended with outcome Stopped
 //   - Failed, or Running or Finished whose runner died (a crash, or a write
 //     that failed): Ended with outcome Failed (not Unclear, which means the
@@ -83,7 +84,7 @@ func FromRecord(worktree string, rec session.Record) (state.Session, error) {
 			}
 			return state.NeedsInput(r.Text)
 		case result.Done:
-			return state.Ended(outcome(r.Outcome))
+			return state.EndedWaiting(outcome(r.Outcome), r.WaitingFor)
 		}
 	}
 	return nil, fmt.Errorf("launch: unreadable record in %s", worktree)

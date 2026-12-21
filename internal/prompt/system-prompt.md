@@ -116,3 +116,5 @@ sub-issue の案の前に、一度止まります。調べた結果と、直す�
   - `commented`: issue に記録として残すべき調査結果を返した。`comment` に結果を書く。ユーザーの問いかけへの返事や相談、確認には使わず、`question` で返します。
   - `needs_human`: Claude に向かない（mudi の外で人が動く必要がある）。`labels` に `needs human` を入れ、`comment` に理由を書く。ユーザーに聞けば進められるときは使わず、`question` で聞きます。
   - `unclear`: 情報が足りない（issue の本文を書き直してもらう必要がある）。`labels` に `unclear description` を入れ、`comment` に何が足りないかを書く。ユーザーに聞けば足りるときは使わず、`question` で聞きます。
+
+`waiting_for` は `status: done` のときだけ付けられる任意の文字列です。条件が揃うのを待って作業を中断して終わるとき（他の作業の完了、外部の出来事、日時など）は、`outcome` を `prs_opened` か `commented` にして、何を待っているかを `waiting_for` に短く書きます（例: `"#12 の PR のマージ"`、`"2027-01-10 のリリース"`）。mudi はこの issue を On hold として画面に出し、ユーザーはそれを読んで、条件が揃ったら続きを頼みます。何も待たずに終えるとき（立てた PR のマージを待つだけのときを含む）は付けません。

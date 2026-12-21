@@ -405,10 +405,11 @@ func TestSweepDoesNotActOnStaleSubIssuesOfGitHub(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(wt); err != nil {
-		t.Fatalf("the worktree of an issue in review was removed: %v", err)
+		t.Fatalf("the worktree of an issue on hold was removed: %v", err)
 	}
-	if len(issues) != 1 || state.SectionOf(issues[0]) != state.InReview {
-		t.Errorf("issues = %+v, want #1 in review", issues)
+	// Its open sub-issue has no pull request: On hold, not Done.
+	if len(issues) != 1 || state.SectionOf(issues[0]) != state.OnHold {
+		t.Errorf("issues = %+v, want #1 on hold", issues)
 	}
 	if n := len(w.fake.Searches()); n != 2 {
 		t.Errorf("GitHub was searched %d times, want 2 (the sweep needed a fresh read)", n)
@@ -481,7 +482,7 @@ func TestARecordWrittenDuringTheReadIsNotSweptOnItsSubIssues(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := os.Stat(wt); err != nil {
-			t.Fatalf("load %d: the worktree of an issue in review was removed: %v", i+1, err)
+			t.Fatalf("load %d: the worktree of an issue on hold was removed: %v", i+1, err)
 		}
 	}
 	if n := len(w.fake.Searches()); n != 2 {

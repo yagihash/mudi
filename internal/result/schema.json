@@ -45,6 +45,10 @@
       "type": "array",
       "items": {"type": "string"},
       "description": "status=done: URLs of the pull requests opened."
+    },
+    "waiting_for": {
+      "type": "string",
+      "description": "status=done, optional: when the work stops until a condition is met (another piece of work finishing, an outside event, a date), what it waits for, in a short phrase. Omit it, or leave it empty, when it waits for nothing (a pull request waiting for its merge needs nothing here)."
     }
   },
   "required": ["status"],

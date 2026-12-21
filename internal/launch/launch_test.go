@@ -667,6 +667,29 @@ func TestFromRecordReadsPlansAndRejections(t *testing.T) {
 	}
 }
 
+// A done result that says what it waits for reads as an ended session with
+// it; one without (an older record) waits for nothing.
+func TestFromRecordReadsWaitingFor(t *testing.T) {
+	m := mk(t)
+	s, err := FromRecord("wt", m(session.NewWritten("sid", "out", result.Done{Outcome: result.Commented, WaitingFor: "the release"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := state.OutcomeOf(s); o != state.Commented || state.WaitingFor(s) != "the release" {
+		t.Errorf("outcome %v, waiting for %q", o, state.WaitingFor(s))
+	}
+	if got := state.SectionOf(state.Issue{Session: s}); got != state.OnHold {
+		t.Errorf("section = %v, want On hold", got)
+	}
+	old, err := FromRecord("wt", m(session.NewWritten("sid", "out", result.Done{Outcome: result.Commented})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.WaitingFor(old) != "" || state.SectionOf(state.Issue{Session: old}) != state.Done {
+		t.Errorf("a done result without waiting_for: waiting for %q, section %v", state.WaitingFor(old), state.SectionOf(state.Issue{Session: old}))
+	}
+}
+
 func mustAnswer(t *testing.T, seq int, text string) session.AnswerRun {
 	t.Helper()
 	a, err := session.NewAnswerRun(seq, text)

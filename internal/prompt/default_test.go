@@ -61,6 +61,7 @@ func TestDefaultCoversEveryBehavior(t *testing.T) {
 		"one pr per sub-issue":                    "1 つの sub-issue に PR は 1 つ、1 つの PR が閉じる sub-issue は 1 つです",
 		"closes only its own":                     "その PR の sub-issue だけを書きます",
 		"per pr not per repo":                     "リポジトリごとに 1 つ、ではなく、PR ごとに 1 つです",
+		"waiting for":                             "何を待っているかを `waiting_for` に短く書きます",
 	}
 	for name, want := range cases {
 		if !strings.Contains(Default(), want) {
