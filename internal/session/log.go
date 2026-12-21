@@ -62,6 +62,22 @@ type Answer struct {
 	Text string    `json:"text"`
 }
 
+// FollowUpHeading introduces the user's words when mudi continues a session
+// with something the user sent that is not an answer to its question: a
+// request for changes in review, or the next instruction to a stopped
+// session. The system prompt explains it to claude.
+const FollowUpHeading = "The user sends this follow-up (an instruction or a question). If it only needs a reply, answer with status: question."
+
+// FollowUp is what mudi gives claude for the user's follow-up text: text after
+// FollowUpHeading. It is recorded as the answer as it is, so a run started
+// again for it sends the heading again; Words takes the heading off for the
+// Session log.
+func FollowUp(text string) string { return FollowUpHeading + "\n" + text }
+
+// Words is what the user typed: Text without the FollowUpHeading mudi put
+// before it (Text itself for an answer, which has none).
+func (a Answer) Words() string { return strings.TrimPrefix(a.Text, FollowUpHeading+"\n") }
+
 // AppendAnswer records an answer. It appends to the file, so earlier answers
 // stay. An answer with a Seq that is already recorded is not recorded again,
 // so a run that is started again for the same answer leaves one line.

@@ -77,13 +77,14 @@ const PolicyHeading = "## How the user wants it handled"
 
 // Fix carries out the user's request for changes on issue n. It is the one
 // place that decides how: a worktree whose record has a session id continues
-// that session with text (as an answer); otherwise (the worktree was cleaned
+// that session with text after session.FollowUpHeading (as an answer, so the
+// Session log shows the words); otherwise (the worktree was cleaned
 // up after Done) a new session starts from o.Prompt, the first instruction,
 // with text added after FixHeading. It waits in the queue like Begin.
 func (q Queue) Fix(n int, o Options, text string) (queued bool, err error) {
 	return q.act(n, func(prev session.Record, hasPrev bool) (Options, error) {
 		if hasPrev && prev.SessionID() != "" {
-			o.Prompt, o.Mode = text, session.ModeAnswer
+			o.Prompt, o.Mode = session.FollowUp(text), session.ModeAnswer
 		} else {
 			o.Prompt, o.Mode = o.Prompt+"\n\n"+FixHeading+"\n"+text, session.ModeFresh
 		}

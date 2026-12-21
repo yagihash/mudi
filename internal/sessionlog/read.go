@@ -39,7 +39,7 @@ func Load(worktree string) ([]Entry, error) {
 		return nil, err
 	}
 	for _, a := range answers {
-		if t := oneLine(a.Text); t != "" {
+		if t := oneLine(a.Words()); t != "" {
 			out = append(out, Entry{At: a.At, Kind: You, Text: t})
 		}
 	}

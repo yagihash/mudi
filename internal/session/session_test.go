@@ -307,3 +307,21 @@ func TestStopRequest(t *testing.T) {
 		t.Fatal("the request is still seen after ClearStop")
 	}
 }
+
+// A follow-up is recorded with its heading (a retry sends what was sent), and
+// Words gives the user's words alone; an answer has no heading to take off.
+func TestFollowUpWordsTakeOffOnlyTheHeading(t *testing.T) {
+	for _, c := range []struct{ text, want string }{
+		{FollowUp("also rename x"), "also rename x"},
+		{FollowUp("line 1\nline 2"), "line 1\nline 2"},
+		{"use option B", "use option B"},
+		{"say " + FollowUpHeading, "say " + FollowUpHeading},
+	} {
+		if got := (Answer{Text: c.text}).Words(); got != c.want {
+			t.Errorf("Words of %q = %q, want %q", c.text, got, c.want)
+		}
+	}
+	if !strings.HasPrefix(FollowUp("x"), FollowUpHeading+"\n") {
+		t.Errorf("FollowUp = %q, want the heading on its own line first", FollowUp("x"))
+	}
+}

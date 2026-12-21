@@ -390,3 +390,51 @@ func TestAWorktreeLockDoesNotHoldUpTheQueueOfOtherIssues(t *testing.T) {
 	close(release)
 	<-finished
 }
+
+// A request for changes that waits for a slot keeps the follow-up heading in
+// its queued run, and a run queued before mudi added the heading (its prompt
+// is the user's words alone) is still sent as it was recorded.
+func TestQueuedFixKeepsTheFollowUpHeadingAndAnOldQueuedRunIsSentAsItIs(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(1)
+	for _, n := range []int{1, 3} {
+		rec := mk(t)(session.NewWritten("sess-1", session.OutputPath(e.wt(n)), mustResult(t, done)))
+		if err := session.Save(e.wt(n), rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.begin(q, 2, "go", false) // takes the only slot
+	queued, err := q.Fix(1, Options{Options: runner.Options{Prompt: "Handle issue 1.", SystemPrompt: "sp"}}, "also rename x")
+	if err != nil || !queued {
+		t.Fatalf("Fix = %v, %v; want queued", queued, err)
+	}
+	got, _, _ := session.Load(e.wt(1))
+	if run, ok := got.Queued(); !ok || run.Prompt != session.FollowUp("also rename x") || !run.Mode.Answers() {
+		t.Fatalf("queued run = %+v, want the words after the follow-up heading, as an answer", run)
+	}
+	// What an older mudi queued for issue 3: the words alone.
+	old, err := session.NewQueued("sess-1", session.OutputPath(e.wt(3)), session.QueuedRun{At: time.Now(), Prompt: "old words", SystemPrompt: "sp", Mode: session.ModeAnswer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(e.wt(3), old); err != nil {
+		t.Fatal(err)
+	}
+	e.finish(2)
+	if started, err := q.Fill(); err != nil || len(started) != 1 || started[0] != e.wt(1) {
+		t.Fatalf("Fill = %v, %v; want issue 1", started, err)
+	}
+	e.waitCalls(2)
+	e.finish(1)
+	if started, err := q.Fill(); err != nil || len(started) != 1 || started[0] != e.wt(3) {
+		t.Fatalf("Fill = %v, %v; want issue 3", started, err)
+	}
+	e.waitCalls(3)
+	log := e.callLog()
+	if !strings.Contains(log, "arg --resume\narg sess-1\narg --\narg "+session.FollowUp("also rename x")+"\n") {
+		t.Errorf("claude args = %q, want the queued fix after the follow-up heading", log)
+	}
+	if !strings.Contains(log, "arg --resume\narg sess-1\narg --\narg old words\n") {
+		t.Errorf("claude args = %q, want the old queued run's words as they were", log)
+	}
+}
