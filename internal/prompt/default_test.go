@@ -5,49 +5,73 @@ import (
 	"testing"
 
 	"github.com/yagihash/mudi/internal/launch"
+	"github.com/yagihash/mudi/internal/session"
 )
 
 func TestDefaultCoversEveryBehavior(t *testing.T) {
 	cases := map[string]string{
-		"needs_human outcome":         "needs_human",
-		"unclear outcome":             "`unclear`:",
-		"needs human label":           "`labels` に `needs human` を",
-		"unclear label":               "`labels` に `unclear description` を",
-		"sub_issues status":           `"status": "sub_issues"`,
-		"question status":             `"status": "question"`,
-		"done status":                 `"status": "done"`,
-		"plan flag":                   `"plan": true`,
-		"prs_opened":                  "prs_opened",
-		"commented":                   "commented",
-		"clone location":              "repos/<owner>/<name>",
-		"closes the sub-issue":        "Closes <",
-		"pr skill":                    "/pr",
-		"no writes to the issue repo": "管理用リポジトリには書き込まない",
-		"japanese":                    "日本語",
-		"fix heading":                 launch.FixHeading,
-		"policy heading":              launch.PolicyHeading,
-		"no browser":                  "ブラウザは開きません",
-		"no summary comment":          "まとめのコメントは書きません",
-		"plan purpose heading":        "## 目的",
-		"plan steps heading":          "## 手順",
-		"plan numbered list":          "1. **何をするか**",
-		"plan repo format":            "`owner/name`",
-		"ordered work heading":        "### 順番のある仕事",
-		"all stages up front":         "最初に全部の段を入れます",
-		"waiting stage names target":  "どの sub-issue の PR のマージを待つか",
-		"next step on resume":         "「次へ進んで」",
-		"check merged before next":    "マージされたかを",
-		"ci checks":                   "gh pr checks",
-		"ci only for open prs":        "開いている PR への手直し",
-		"no ci check for next step":   "この CI の確かめは要りません",
-		"ci failed log":               "gh run view --log-failed",
-		"no waiting for ci":           "`gh run watch` などで待たない",
-		"plan non-goals heading":      "## この計画に入れないこと",
+		"needs_human outcome":                     "needs_human",
+		"unclear outcome":                         "`unclear`:",
+		"needs human label":                       "`labels` に `needs human` を",
+		"unclear label":                           "`labels` に `unclear description` を",
+		"sub_issues status":                       `"status": "sub_issues"`,
+		"question status":                         `"status": "question"`,
+		"done status":                             `"status": "done"`,
+		"plan flag":                               `"plan": true`,
+		"prs_opened":                              "prs_opened",
+		"commented":                               "commented",
+		"clone location":                          "repos/<owner>/<name>",
+		"closes the sub-issue":                    "Closes <",
+		"pr skill":                                "/pr",
+		"no writes to the issue repo":             "管理用リポジトリには書き込まない",
+		"japanese":                                "日本語",
+		"fix heading":                             launch.FixHeading,
+		"policy heading":                          launch.PolicyHeading,
+		"no browser":                              "ブラウザは開きません",
+		"no summary comment":                      "まとめのコメントは書きません",
+		"plan purpose heading":                    "## 目的",
+		"plan steps heading":                      "## 手順",
+		"plan numbered list":                      "1. **何をするか**",
+		"plan repo format":                        "`owner/name`",
+		"ordered work heading":                    "### 順番のある仕事",
+		"all stages up front":                     "最初に全部の段を入れます",
+		"waiting stage names target":              "どの sub-issue の PR のマージを待つか",
+		"next step on resume":                     "「次へ進んで」",
+		"check merged before next":                "マージされたかを",
+		"ci checks":                               "gh pr checks",
+		"ci only for open prs":                    "開いている PR への手直し",
+		"no ci check for next step":               "この CI の確かめは要りません",
+		"ci failed log":                           "gh run view --log-failed",
+		"no waiting for ci":                       "`gh run watch` などで待たない",
+		"plan non-goals heading":                  "## この計画に入れないこと",
+		"question as an ending":                   "**ユーザーに確かめる**",
+		"question when unsure":                    "迷ったら、まず `status: question` で確かめます",
+		"question at any stage":                   "sub-issue を作ったあとでも、手直しの途中でも、いつでも使えます",
+		"follow-up heading":                       session.FollowUpHeading,
+		"follow-up reply as question":             "答えるだけで足りるなら、`status: question` で答えます",
+		"commented is a record":                   "issue に記録として残すべき調査結果",
+		"commented is not a reply":                "ユーザーの問いかけへの返事や相談、確認には使わず",
+		"needs_human is outside mudi":             "mudi の外で人が動く必要がある",
+		"unclear fix asks":                        "そのとおりには直せないときは",
+		"stuck after sub-issues":                  "`needs_human` で終えず、まず状況と選択肢を `status: question` で返して",
+		"check pr state before push":              "gh pr view <PR> --json state",
+		"no push to merged pr":                    "その PR のブランチには push しません",
+		"ask before sub-issues on a closed issue": "この issue がもう閉じられているときや",
+		"one to one heading":                      "### sub-issue と PR は 1 対 1",
+		"one pr per sub-issue":                    "1 つの sub-issue に PR は 1 つ、1 つの PR が閉じる sub-issue は 1 つです",
+		"closes only its own":                     "その PR の sub-issue だけを書きます",
+		"per pr not per repo":                     "リポジトリごとに 1 つ、ではなく、PR ごとに 1 つです",
 	}
 	for name, want := range cases {
 		if !strings.Contains(Default(), want) {
 			t.Errorf("%s: default prompt lacks %q", name, want)
 		}
+	}
+}
+
+func TestDefaultDoesNotReadOnePRPerRepository(t *testing.T) {
+	if strings.Contains(Default(), "作業するリポジトリごとに 1 つ") {
+		t.Error("default prompt still says one pull request per repository")
 	}
 }
 

@@ -100,8 +100,8 @@ func waitStopped(worktree string) error {
 }
 
 // Continue gives the session of issue n, which the user stopped, its next
-// instruction, text. A session with a session id is continued with text (as
-// an answer, so the Session log shows it); one without (stopped before claude
+// instruction, text. A session with a session id is continued with text after
+// session.FollowUpHeading (as an answer, so the Session log shows the words); one without (stopped before claude
 // named it, or while it waited in the queue to start) starts over from
 // o.Prompt, the first instruction, which the caller made with text in it. It
 // waits in the queue like Begin.
@@ -114,7 +114,7 @@ func (q Queue) Continue(n int, o Options, text string) (queued bool, err error) 
 			return o, ErrNotStopped
 		}
 		if prev.SessionID() != "" {
-			o.Prompt, o.Mode = text, session.ModeAnswer
+			o.Prompt, o.Mode = session.FollowUp(text), session.ModeAnswer
 		} else {
 			o.Mode = session.ModeFresh
 		}

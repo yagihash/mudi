@@ -130,7 +130,7 @@ func (a Actions) Answer(ctx context.Context, number int, text string) error {
 }
 
 // RequestFix asks for the changes text describes. The session is continued
-// with the words like an answer when it can be; one whose worktree was cleaned
+// with the words after session.FollowUpHeading, like an answer, when it can be; one whose worktree was cleaned
 // up starts over with the first instruction and the words (launch.Queue.Fix
 // decides).
 func (a Actions) RequestFix(ctx context.Context, number int, text string) error {
@@ -157,7 +157,8 @@ func (a Actions) Stop(_ context.Context, number int) error {
 }
 
 // Continue gives the session of number, which the user stopped, its next
-// instruction: the same session is resumed with text when it can be;
+// instruction: the same session is resumed with text after
+// session.FollowUpHeading when it can be;
 // otherwise it starts over from the first instruction with text added as
 // Start adds a policy (launch.Queue.Continue decides).
 func (a Actions) Continue(ctx context.Context, number int, text string) error {

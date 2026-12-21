@@ -73,8 +73,8 @@ func TestStopOfARunningSessionAndContinueResumesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.waitCalls(2)
-	if log := e.callLog(); !strings.Contains(log, "arg --resume\narg sess-1\narg --\narg do only the docs\n") {
-		t.Errorf("claude args = %q, want --resume sess-1 and the user's words", log)
+	if log := e.callLog(); !strings.Contains(log, "arg --resume\narg sess-1\narg --\narg "+session.FollowUpHeading+"\ndo only the docs\n") {
+		t.Errorf("claude args = %q, want --resume sess-1 and the user's words after the follow-up heading", log)
 	}
 	e.finish(1)
 	if o := e.outcome(1); o != state.PRsOpened {

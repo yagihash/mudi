@@ -16,6 +16,7 @@ import (
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/sessionlog"
 	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/workspace"
 )
@@ -192,8 +193,8 @@ func TestAnswerAndRequestFixResumeTheSessionWithTheUsersWords(t *testing.T) {
 	}
 	e.waitKind(7, state.KindEnded)
 	c := e.calls()
-	if len(c) != 2 || !strings.Contains(c[1], "--resume sess-1 -- use option B") {
-		t.Fatalf("calls = %q", c)
+	if len(c) != 2 || !strings.Contains(c[1], "--resume sess-1 -- use option B") || strings.Contains(c[1], session.FollowUpHeading) {
+		t.Fatalf("calls = %q; an answer goes as it is, without the follow-up heading", c)
 	}
 	wt := workspace.WorktreePath(e.data, a.Queue.Repo, 7)
 	if answers, _ := session.LoadAnswers(wt); len(answers) != 1 || answers[0].Text != "use option B" {
@@ -204,8 +205,8 @@ func TestAnswerAndRequestFixResumeTheSessionWithTheUsersWords(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitCalls(t, e, 7, 3)
-	if c := e.calls(); !strings.Contains(c[2], "--resume sess-1 -- also rename x") {
-		t.Errorf("calls = %q", c)
+	if c := e.calls(); !strings.Contains(c[2], "--resume sess-1 -- "+session.FollowUpHeading+" also rename x") {
+		t.Errorf("calls = %q, want the request after the follow-up heading", c)
 	}
 }
 
@@ -455,15 +456,32 @@ func TestRequestFixAfterCleanupStartsANewSessionWithTheInstructionAndTheWords(t 
 	if strings.Contains(c[0], "--resume") || !strings.HasSuffix(strings.TrimSpace(c[0]), "-- "+want) {
 		t.Errorf("first call = %q, want a fresh start ending in %q", c[0], want)
 	}
-	if !strings.HasSuffix(strings.TrimSpace(c[1]), "--resume sess-1 -- also rename x") {
+	if strings.Contains(c[0], session.FollowUpHeading) {
+		t.Errorf("first call = %q; a fresh start has FixHeading, not the follow-up heading", c[0])
+	}
+	if !strings.HasSuffix(strings.TrimSpace(c[1]), "--resume sess-1 -- "+session.FollowUpHeading+" also rename x") {
 		t.Errorf("second call = %q", c[1])
 	}
 	wts, err := workspace.IssueWorktrees(e.data, a.Queue.Repo)
 	if err != nil || len(wts) != 1 {
 		t.Errorf("worktrees = %v, %v", wts, err)
 	}
-	if answers, _ := session.LoadAnswers(workspace.WorktreePath(e.data, a.Queue.Repo, 7)); len(answers) != 1 || answers[0].Text != "also rename x" {
-		t.Errorf("answers = %+v; only the user's words belong in the log", answers)
+	wt := workspace.WorktreePath(e.data, a.Queue.Repo, 7)
+	if answers, _ := session.LoadAnswers(wt); len(answers) != 1 || answers[0].Text != session.FollowUp("also rename x") {
+		t.Errorf("answers = %+v; want what was sent, so a retry sends it again", answers)
+	}
+	entries, err := sessionlog.Load(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var yous []string
+	for _, en := range entries {
+		if en.Kind == sessionlog.You {
+			yous = append(yous, en.Text)
+		}
+	}
+	if len(yous) != 1 || yous[0] != "also rename x" {
+		t.Errorf("you lines = %q; only the user's words belong in the log", yous)
 	}
 }
 
@@ -743,14 +761,15 @@ func TestStartOnADoneIssueStartsANewSessionWithThePolicy(t *testing.T) {
 	}
 }
 
-// Continue of a stopped session resumes it with the user's words as they are;
+// Continue of a stopped session resumes it with the user's words after the
+// follow-up heading;
 // one stopped before it had a session id starts over with them as the policy.
 func TestContinueResumesAStoppedSessionOrStartsOverWithoutAnID(t *testing.T) {
 	for _, c := range []struct {
 		name, id, want string
 		resume         bool
 	}{
-		{"with an id", "sess-1", "--resume sess-1 -- only the docs", true},
+		{"with an id", "sess-1", "--resume sess-1 -- " + session.FollowUpHeading + " only the docs", true},
 		{"without an id", "", "Handle issue https://github.com/o/r/issues/7.  " + launch.PolicyHeading + " only the docs", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
