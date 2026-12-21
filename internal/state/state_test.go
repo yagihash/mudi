@@ -56,7 +56,7 @@ func TestSectionAndEnterAction(t *testing.T) {
 	cases = append(cases, c{
 		name:    "ended PRs opened",
 		session: endedSession(t, PRsOpened),
-		section: map[string]Section{"none": Done, "someOpen": InReview, "allClosed": Done},
+		section: map[string]Section{"none": Done, "someOpen": OnHold, "allClosed": Done},
 		action:  map[string]Action{"none": ActionRestart, "someOpen": ActionRequestFix, "allClosed": ActionRestart},
 	})
 
@@ -105,7 +105,10 @@ func TestAccessors(t *testing.T) {
 }
 
 func TestSectionOrderAndCounts(t *testing.T) {
-	want := []string{"In review", "Not started", "In progress", "Done"}
+	want := []string{"In review", "On hold", "Not started", "In progress", "Done"}
+	if got := len(Sections()); got != len(want) {
+		t.Fatalf("len(Sections) = %d, want %d", got, len(want))
+	}
 	for n, s := range Sections() {
 		if s.String() != want[n] {
 			t.Errorf("Sections[%d] = %v", n, s)
@@ -207,9 +210,12 @@ func TestSubIssuesClosedWithoutMergeAreDone(t *testing.T) {
 			{Number: 2, Closed: true, ClosedBy: &PR{URL: "m", State: PRMerged}},
 			{Number: 3, Closed: true, ClosedBy: &PR{URL: "o", State: PROpen}},
 		}, Done},
-		{"open PR, sub closed, another sub open", []SubIssue{
+		{"open PR, sub closed, another sub open (no PR)", []SubIssue{
 			{Number: 2, Closed: true, ClosedBy: &PR{URL: "o", State: PROpen}},
 			{Number: 3},
+		}, OnHold},
+		{"merged PR, its sub still open", []SubIssue{
+			{Number: 2, ClosedBy: &PR{URL: "m", State: PRMerged}},
 		}, InReview},
 	} {
 		i := Issue{Number: 1, Session: endedSession(t, PRsOpened), SubIssues: c.subs}
@@ -298,14 +304,14 @@ func TestStoppable(t *testing.T) {
 }
 
 // An ordered job whose first stage is merged and whose second has no PR yet
-// stays In review, and enter sends a rework ("go on to the next step").
-func TestMergedFirstStageWithWaitingSecondStageIsInReviewAndReworkable(t *testing.T) {
+// is On hold, and enter sends a rework ("go on to the next step").
+func TestMergedFirstStageWithWaitingSecondStageIsOnHoldAndReworkable(t *testing.T) {
 	i := Issue{Number: 1, Session: endedSession(t, PRsOpened), SubIssues: []SubIssue{
 		{Number: 2, Closed: true, ClosedBy: &PR{State: PRMerged}},
 		{Number: 3},
 	}}
-	if got := SectionOf(i); got != InReview {
-		t.Errorf("section = %v, want In review", got)
+	if got := SectionOf(i); got != OnHold {
+		t.Errorf("section = %v, want On hold", got)
 	}
 	if got := EnterAction(i); got != ActionRequestFix {
 		t.Errorf("action = %v, want request fix", got)
@@ -372,5 +378,80 @@ func TestOutcomeStringsAreCapitalized(t *testing.T) {
 		if s == "" || s[0] < 'A' || s[0] > 'Z' {
 			t.Errorf("%d: %q does not start with a capital letter", int(o), s)
 		}
+	}
+}
+
+func waitingSession(t *testing.T, o Outcome, what string) Session {
+	t.Helper()
+	s, err := EndedWaiting(o, what)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// An ended session is On hold when it has no unfinished pull request and it
+// waits for something: what it said (WaitingFor), or an open sub-issue that
+// has no pull request. An unfinished pull request keeps it In review, and
+// Failed, Stopped and Rejected keep their sections. Enter requests a fix.
+func TestOnHold(t *testing.T) {
+	openPR := []SubIssue{{Number: 2, ClosedBy: &PR{URL: "o", State: PROpen}}}
+	merged := []SubIssue{{Number: 2, Closed: true, ClosedBy: &PR{URL: "m", State: PRMerged}}}
+	waitingSub := []SubIssue{
+		{Number: 2, Closed: true, ClosedBy: &PR{URL: "m", State: PRMerged}},
+		{Number: 3},
+	}
+	openPRAndWaitingSub := []SubIssue{
+		{Number: 2, ClosedBy: &PR{URL: "o", State: PROpen}},
+		{Number: 3},
+	}
+	for _, c := range []struct {
+		name string
+		s    Session
+		subs []SubIssue
+		sec  Section
+		act  Action
+	}{
+		{"waiting, no subs", waitingSession(t, Commented, "the release"), nil, OnHold, ActionRequestFix},
+		{"waiting, merged PR", waitingSession(t, PRsOpened, "#12"), merged, OnHold, ActionRequestFix},
+		// NeedsHuman and Unclear go back to the user, whatever they wait for.
+		{"waiting needs human", waitingSession(t, NeedsHuman, "a deploy"), nil, Done, ActionRestart},
+		{"waiting unclear", waitingSession(t, Unclear, "a deploy"), nil, Done, ActionRestart},
+		{"needs human, sub without PR", endedSession(t, NeedsHuman), waitingSub, Done, ActionRestart},
+		// Only a session that opened pull requests is held by a sub-issue.
+		{"commented, sub without PR", endedSession(t, Commented), waitingSub, Done, ActionRestart},
+		{"waiting, open PR", waitingSession(t, PRsOpened, "#12"), openPR, InReview, ActionRequestFix},
+		{"sub without PR", endedSession(t, PRsOpened), waitingSub, OnHold, ActionRequestFix},
+		{"sub without PR, open PR", endedSession(t, PRsOpened), openPRAndWaitingSub, InReview, ActionRequestFix},
+		{"empty waiting is not waiting", waitingSession(t, Commented, ""), nil, Done, ActionRestart},
+		{"waiting failed", waitingSession(t, Failed, "x"), nil, InProgress, ActionRetry},
+		{"waiting stopped", waitingSession(t, Stopped, "x"), waitingSub, InProgress, ActionContinue},
+		{"waiting rejected", waitingSession(t, Rejected, "x"), waitingSub, Done, ActionNone},
+	} {
+		i := Issue{Number: 1, Session: c.s, SubIssues: c.subs}
+		if got := SectionOf(i); got != c.sec {
+			t.Errorf("%s: section = %v, want %v", c.name, got, c.sec)
+		}
+		if got := EnterAction(i); got != c.act {
+			t.Errorf("%s: action = %v, want %v", c.name, got, c.act)
+		}
+	}
+}
+
+func TestWaitingFor(t *testing.T) {
+	if got := WaitingFor(waitingSession(t, PRsOpened, "#12")); got != "#12" {
+		t.Errorf("WaitingFor = %q", got)
+	}
+	for name, s := range map[string]Session{
+		"ended":   endedSession(t, PRsOpened),
+		"running": Running(),
+		"nil":     nil,
+	} {
+		if got := WaitingFor(s); got != "" {
+			t.Errorf("%s: WaitingFor = %q, want empty", name, got)
+		}
+	}
+	if _, err := EndedWaiting(0, "x"); err == nil {
+		t.Error("EndedWaiting accepted an unknown outcome")
 	}
 }

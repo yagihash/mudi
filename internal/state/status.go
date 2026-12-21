@@ -43,7 +43,9 @@ func (s IssueStatus) String() string {
 //   - Ended Rejected: unchanged
 //   - Ended NeedsHuman or Unclear: Backlog (back to the user before anything
 //     is worked on)
-//   - Ended PRsOpened (whatever its sub-issues are) or Commented: In review
+//   - Ended PRsOpened (whatever its sub-issues are) or Commented: In review,
+//     also when the issue is On hold (state.SectionOf): it waits as much as
+//     one waiting for a merge
 func IssueStatusOf(s Session) IssueStatus {
 	if s == nil {
 		return StatusUnchanged

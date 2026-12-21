@@ -37,10 +37,11 @@ func Sweep(ctx context.Context, dataDir string, repo config.Repo, issues []state
 }
 
 // SweepRead is Sweep for issues read from GitHub from readAt on. What puts an
-// issue in Done instead of In review (its sub-issues) comes from GitHub, which
-// a run changes just before its record ends, so an issue whose record was
-// written after readAt may still have the sub-issues of before the run: it is
-// left for a later sweep, which Pending.Newer tells to read GitHub again for.
+// issue in Done instead of In review or On hold (its sub-issues) comes from
+// GitHub, which a run changes just before its record ends, so an issue whose
+// record was written after readAt may still have the sub-issues of before the
+// run: it is left for a later sweep, which Pending.Newer tells to read GitHub
+// again for.
 // A zero readAt puts no bound.
 func SweepRead(ctx context.Context, dataDir string, repo config.Repo, issues []state.Issue, readAt time.Time) error {
 	p, err := PendingSweeps(dataDir, repo, issues)

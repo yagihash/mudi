@@ -29,6 +29,10 @@ func TestIssueStatusOf(t *testing.T) {
 		{"commented", endedSession(t, Commented), StatusInReview},
 		{"needs human", endedSession(t, NeedsHuman), StatusBacklog},
 		{"unclear", endedSession(t, Unclear), StatusBacklog},
+		// On hold keeps the status of its outcome: an issue waiting for
+		// something is In review on GitHub, like one waiting for a merge.
+		{"prs opened, waiting", waitingSession(t, PRsOpened, "#12"), StatusInReview},
+		{"commented, waiting", waitingSession(t, Commented, "the release"), StatusInReview},
 	}
 	for _, c := range cases {
 		if got := IssueStatusOf(c.s); got != c.want {

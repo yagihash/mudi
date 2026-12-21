@@ -8,18 +8,24 @@ const (
 	NotStartedSection
 	InProgress
 	Done
+	// OnHold is an ended session that waits for something other than a pull
+	// request to be merged: what it said it waits for (WaitingFor), or a
+	// sub-issue that has no pull request yet.
+	OnHold
 )
 
 // Sections is the order the sections are shown in. It returns a new slice
 // each time, so a caller can not change the order for everyone else.
 func Sections() []Section {
-	return []Section{InReview, NotStartedSection, InProgress, Done}
+	return []Section{InReview, OnHold, NotStartedSection, InProgress, Done}
 }
 
 func (s Section) String() string {
 	switch s {
 	case InReview:
 		return "In review"
+	case OnHold:
+		return "On hold"
 	case NotStartedSection:
 		return "Not started"
 	case InProgress:
@@ -33,8 +39,10 @@ func (s Section) String() string {
 // SectionOf decides the section of an issue. It is the only place that does.
 //
 // An ended session is In review when a pull request of the issue is not done
-// yet (Issue.PRDone), whatever it ended with, or when it opened pull requests
-// and a sub-issue is still open. Failed and Stopped stay In progress, and a
+// yet (Issue.PRDone), whatever it ended with: it waits for a merge. Without
+// such a pull request it is On hold when it waits for something else (onHold).
+// Otherwise it is In review when it opened pull requests and a sub-issue is
+// still open, and Done when not. Failed and Stopped stay In progress, and a
 // rejected plan is Done.
 func SectionOf(i Issue) Section {
 	switch s := i.session(); s.Kind() {
@@ -56,6 +64,9 @@ func SectionOf(i Issue) Section {
 		if i.openPR() {
 			return InReview
 		}
+		if onHold(i, o) {
+			return OnHold
+		}
 		if o == PRsOpened {
 			if closed, total := i.SubCounts(); closed < total {
 				return InReview
@@ -63,6 +74,26 @@ func SectionOf(i Issue) Section {
 		}
 		return Done
 	}
+}
+
+// onHold reports whether an ended session with outcome o, and no pull request
+// that is not done, waits for something: it opened pull requests or commented
+// and said what it waits for (WaitingFor), or it opened pull requests and an
+// open sub-issue has no pull request yet (a later stage of ordered work).
+//
+// NeedsHuman and Unclear are left out: they go back to the user (Backlog on
+// GitHub), and enter starts them over rather than resuming. So an On hold
+// issue is always In review on GitHub (IssueStatusOf). A session that only
+// commented is not held by a sub-issue, so an issue whose worktree was swept
+// as Done is not brought back by a sub-issue linked to it later.
+func onHold(i Issue, o Outcome) bool {
+	switch o {
+	case PRsOpened:
+		return WaitingFor(i.session()) != "" || i.subWithoutPR()
+	case Commented:
+		return WaitingFor(i.session()) != ""
+	}
+	return false
 }
 
 // PlanActions reports whether the plan keys (approve, reject) work on an
@@ -109,7 +140,7 @@ func EnterAction(i Issue) Action {
 	switch SectionOf(i) {
 	case NotStartedSection:
 		return ActionStart
-	case InReview:
+	case InReview, OnHold:
 		return ActionRequestFix
 	case InProgress:
 		if PlanActions(i) {

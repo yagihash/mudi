@@ -529,12 +529,13 @@ func encodeResult(res result.Result) (json.RawMessage, error) {
 		}{"sub_issues", subs}
 	case result.Done:
 		v = struct {
-			Status  string   `json:"status"`
-			Outcome string   `json:"outcome"`
-			Labels  []string `json:"labels"`
-			Comment string   `json:"comment"`
-			PRURLs  []string `json:"pr_urls"`
-		}{"done", string(x.Outcome), nonNil(x.Labels), x.Comment, nonNil(x.PRURLs)}
+			Status     string   `json:"status"`
+			Outcome    string   `json:"outcome"`
+			Labels     []string `json:"labels"`
+			Comment    string   `json:"comment"`
+			PRURLs     []string `json:"pr_urls"`
+			WaitingFor string   `json:"waiting_for,omitempty"`
+		}{"done", string(x.Outcome), nonNil(x.Labels), x.Comment, nonNil(x.PRURLs), x.WaitingFor}
 	default:
 		return nil, fmt.Errorf("session: unknown result type %T", res)
 	}

@@ -75,7 +75,10 @@ type (
 		question string
 		plan     bool
 	}
-	ended struct{ outcome Outcome }
+	ended struct {
+		outcome    Outcome
+		waitingFor string
+	}
 )
 
 func (notStarted) Kind() Kind { return KindNotStarted }
@@ -123,6 +126,26 @@ func Ended(outcome Outcome) (Session, error) {
 		return nil, fmt.Errorf("state: unknown outcome %d", int(outcome))
 	}
 	return ended{outcome: outcome}, nil
+}
+
+// EndedWaiting is a session that finished with outcome and said what it
+// waits for before the work can go on (another piece of work, an outside
+// event, a date). An empty waitingFor is the same as Ended.
+func EndedWaiting(outcome Outcome, waitingFor string) (Session, error) {
+	s, err := Ended(outcome)
+	if err != nil {
+		return nil, err
+	}
+	e := s.(ended)
+	e.waitingFor = waitingFor
+	return e, nil
+}
+
+// WaitingFor returns what an ended session said it waits for; empty when it
+// is not ended or said nothing.
+func WaitingFor(s Session) string {
+	e, _ := s.(ended)
+	return e.waitingFor
 }
 
 // Question returns the question of a needs-input session; for a plan it is
@@ -220,6 +243,17 @@ func (i Issue) PRDone(pr PR) bool {
 func (i Issue) openPR() bool {
 	for _, p := range i.PRs() {
 		if !i.PRDone(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// subWithoutPR reports whether an open sub-issue of the issue has no pull
+// request yet.
+func (i Issue) subWithoutPR() bool {
+	for _, s := range i.SubIssues {
+		if !s.Closed && s.ClosedBy == nil {
 			return true
 		}
 	}

@@ -76,7 +76,7 @@ func (r *Reloader) Load(ctx context.Context) ([]state.Issue, error) {
 	}
 	issues, listErr := board.List(ctx, fixed(remote), r.Queue.DataDir, r.Queue.Repo, r.Query)
 	// Sweep removes a worktree for good, and what puts an issue in Done
-	// instead of In review (its sub-issues) comes from GitHub, which a run
+	// instead of In review or On hold (its sub-issues) comes from GitHub, which a run
 	// changes just before its record ends. So Sweep only gets issues GitHub
 	// was read for in this Load, and only the ones whose record is older than
 	// that read. When the issues are older than a record that would be swept,

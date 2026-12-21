@@ -84,10 +84,11 @@ func TestList(t *testing.T) {
 			section: state.InProgress, action: state.ActionAnswer,
 		},
 		{
+			// The open sub-issue has no pull request yet: it waits.
 			name:    "prs opened, sub-issues partly closed",
 			subs:    []githubtest.SubIssue{closedSub(100), openSub(101)},
 			record:  func() (session.Record, error) { return session.NewWritten("sid", "out", prs) },
-			section: state.InReview, action: state.ActionRequestFix,
+			section: state.OnHold, action: state.ActionRequestFix,
 		},
 		{
 			name:    "prs opened, all sub-issues closed",
@@ -247,7 +248,7 @@ func TestDoneRecordWithoutWorktree(t *testing.T) {
 	}
 	want := map[int]state.Section{
 		1: state.Done, 2: state.Done, 3: state.Done, 4: state.Done,
-		5: state.InReview, 6: state.InProgress, 7: state.NotStartedSection,
+		5: state.OnHold, 6: state.InProgress, 7: state.NotStartedSection,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d issues, want %d", len(got), len(want))

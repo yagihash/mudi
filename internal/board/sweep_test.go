@@ -112,7 +112,7 @@ func TestSweep(t *testing.T) {
 		{name: "prs closed", remove: true, subs: []githubtest.SubIssue{closedSub(100)}, rec: func() (session.Record, error) {
 			return session.NewWritten("sid", "out", prs)
 		}},
-		{name: "in review", subs: []githubtest.SubIssue{closedSub(100), openSub(101)}, rec: func() (session.Record, error) {
+		{name: "on hold", subs: []githubtest.SubIssue{closedSub(100), openSub(101)}, rec: func() (session.Record, error) {
 			return session.NewWritten("sid", "out", prs)
 		}},
 		{name: "rejected", remove: true, rec: func() (session.Record, error) { return session.NewRejected("sid", "out") }},
@@ -172,8 +172,8 @@ func TestSweep(t *testing.T) {
 	if s := state.SectionOf(after[1]); s != state.Done {
 		t.Errorf("prs closed: section %v, want Done", s)
 	}
-	if s := state.SectionOf(after[2]); s != state.InReview {
-		t.Errorf("in review: section %v", s)
+	if s := state.SectionOf(after[2]); s != state.OnHold {
+		t.Errorf("on hold: section %v", s)
 	}
 	// The rejected issue (the 4th) stays Done, as Rejected, from its Done record.
 	if s := state.SectionOf(after[3]); s != state.Done {

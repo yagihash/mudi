@@ -368,3 +368,58 @@ func TestAPeriodicReadKeepsTheUsersMessageButClearsAFailedReads(t *testing.T) {
 		t.Errorf("msg after a good read = %q, want it cleared", got)
 	}
 }
+
+func mustWaiting(t *testing.T, o state.Outcome, what string) state.Session {
+	t.Helper()
+	s, err := state.EndedWaiting(o, what)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// On hold is shown right under In review, and enter requests a fix there.
+func TestOnHoldIsUnderInReviewAndEnterRequestsAFix(t *testing.T) {
+	is := []state.Issue{
+		{Number: 1, Title: "fresh"},
+		{Number: 2, Title: "waits", Session: mustWaiting(t, state.Commented, "the release")},
+		{Number: 3, Title: "in review", Session: mustEnded(t, state.PRsOpened),
+			SubIssues: []state.SubIssue{{Number: 9, ClosedBy: &state.PR{State: state.PROpen}}}},
+	}
+	m := load(t, newTest(listOf(is, nil)))
+	got := strip(m.render())
+	last := -1
+	for _, w := range []string{"In review 1", "in review", "On hold 1", "waits", "Not started 1", "fresh"} {
+		i := strings.Index(got, w)
+		if i <= last {
+			t.Fatalf("%q not after the previous one in:\n%s", w, got)
+		}
+		last = i
+	}
+	m, _ = press(m, "j") // #3 in review → #2 on hold
+	if k := strip(m.keyLine()); !strings.HasPrefix(k, "enter request fix") {
+		t.Errorf("%q", k)
+	}
+}
+
+// The right side shows what the session waits for, under the title; nothing
+// when it said nothing.
+func TestRightSideShowsWaitingFor(t *testing.T) {
+	is := []state.Issue{
+		{Number: 2, Title: "waits", Session: mustWaiting(t, state.Commented, "the release of\nv2 \x1b[31m")},
+		{Number: 3, Title: "says nothing", Session: mustEnded(t, state.Commented),
+			SubIssues: []state.SubIssue{{Number: 9}}},
+	}
+	m := load(t, newTest(listOf(is, nil)))
+	r := strip(strings.Join(m.rightLines(60, 0, false), "\n"))
+	if !strings.Contains(r, "Waiting for\n  the release of v2 [31m") {
+		t.Errorf("lacks what it waits for:\n%q", r)
+	}
+	if strings.Index(r, "Waiting for") > strings.Index(r, "Session log") {
+		t.Errorf("waiting for is not above the tabs:\n%s", r)
+	}
+	m, _ = press(m, "j")
+	if r := strip(strings.Join(m.rightLines(60, 0, false), "\n")); strings.Contains(r, "Waiting for") {
+		t.Errorf("shows waiting for without one:\n%s", r)
+	}
+}

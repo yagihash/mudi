@@ -167,6 +167,10 @@ func (m Model) rightLines(w, h int, limited bool) []string {
 	for _, l := range wrap(fmt.Sprintf("#%d %s", is.Number, textsafe.Line(is.Title)), w) {
 		head = append(head, lipgloss.NewStyle().Bold(true).Render(l))
 	}
+	if wf := waitingForLines(is, w); wf != nil {
+		head = append(head, "")
+		head = append(head, wf...)
+	}
 	if prs := prLines(is, w); prs != nil {
 		head = append(head, "")
 		head = append(head, prs...)
@@ -209,6 +213,25 @@ func waitingText(is state.Issue) string {
 		return "Claude is waiting on its plan. Press enter to review it."
 	}
 	return "Claude is waiting for your answer. Press enter to answer."
+}
+
+// waitingForLines is what the ended session of is said it waits for
+// (state.WaitingFor): a heading, then the text wrapped to w columns and
+// indented like the pull requests. nil when it said nothing.
+func waitingForLines(is state.Issue, w int) []string {
+	if is.Session == nil {
+		return nil
+	}
+	text := textsafe.Line(state.WaitingFor(is.Session))
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	const indent = "  "
+	out := []string{paint(toneMuted, "Waiting for")}
+	for _, l := range wrap(text, max(w-len(indent), 1)) {
+		out = append(out, indent+l)
+	}
+	return out
 }
 
 // tabLines is the tabs and the rule under them, w columns wide. The rule is
