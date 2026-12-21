@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.10.0](https://github.com/yagihash/mudi/compare/v0.9.1...v0.10.0) - 2026-12-21
+
+### Features
+- feat: keep issues with unfinished pull requests in review by @yagihash in https://github.com/yagihash/mudi/pull/210
+### Other changes
+- Remove cicd-sensor/cicd-sensor-action by @yagihash in https://github.com/yagihash/mudi/pull/208
+
 ## [v0.9.1](https://github.com/yagihash/mudi/compare/v0.9.0...v0.9.1) - 2026-12-19
 
 ### Bug Fixes
