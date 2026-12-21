@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.11.0](https://github.com/yagihash/mudi/compare/v0.10.2...v0.11.0) - 2026-12-21
+
+### Features
+- feat: add an On hold section for issues waiting on something other than a merge by @yagihash in https://github.com/yagihash/mudi/pull/214
+
 ## [v0.10.2](https://github.com/yagihash/mudi/compare/v0.10.1...v0.10.2) - 2026-12-21
 
 ### Bug Fixes
