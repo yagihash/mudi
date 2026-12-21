@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.10.2](https://github.com/yagihash/mudi/compare/v0.10.1...v0.10.2) - 2026-12-21
+
+### Bug Fixes
+- fix: ask in mudi instead of commenting, keep PRs one per sub-issue by @yagihash in https://github.com/yagihash/mudi/pull/212
+
 ## [v0.10.1](https://github.com/yagihash/mudi/compare/v0.10.0...v0.10.1) - 2026-12-21
 
 ### Dependencies
