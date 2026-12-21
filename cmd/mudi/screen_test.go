@@ -302,7 +302,7 @@ func TestScreenApprovesAPlanEndToEnd(t *testing.T) {
 			p.send(tea.KeyPressMsg{Code: 'a', Text: "a"})
 			t.Logf("approved:\n%s", p.until("Approved the plan for #1."))
 			p.send(tea.KeyPressMsg{Code: 'r', Text: "r"})
-			t.Logf("reloaded:\n%s", p.until("Done 1", "commented"))
+			t.Logf("reloaded:\n%s", p.until("Done 1", "Commented"))
 		})
 	if !strings.Contains(calls, "--resume s1 -- "+launch.ApprovalPrompt) {
 		t.Errorf("claude calls:\n%s", calls)

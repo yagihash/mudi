@@ -32,7 +32,7 @@ func (o Outcome) String() string {
 	case PRsOpened:
 		return "PRs opened"
 	case Commented:
-		return "commented"
+		return "Commented"
 	case NeedsHuman:
 		return "Needs human"
 	case Unclear:
@@ -212,6 +212,18 @@ func (i Issue) PRDone(pr PR) bool {
 		closes = true
 	}
 	return closes
+}
+
+// openPR reports whether a pull request of the issue is not done yet
+// (PRDone): open, or closed without merging while a sub-issue it closes is
+// still open.
+func (i Issue) openPR() bool {
+	for _, p := range i.PRs() {
+		if !i.PRDone(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // PRProgress returns what the pull request column shows: how many pull

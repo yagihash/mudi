@@ -31,6 +31,11 @@ func (s Section) String() string {
 }
 
 // SectionOf decides the section of an issue. It is the only place that does.
+//
+// An ended session is In review when a pull request of the issue is not done
+// yet (Issue.PRDone), whatever it ended with, or when it opened pull requests
+// and a sub-issue is still open. Failed and Stopped stay In progress, and a
+// rejected plan is Done.
 func SectionOf(i Issue) Section {
 	switch s := i.session(); s.Kind() {
 	case KindNotStarted:
@@ -41,6 +46,15 @@ func SectionOf(i Issue) Section {
 		o, _ := OutcomeOf(s)
 		if o == Failed || o == Stopped {
 			return InProgress
+		}
+		// A rejected plan stays Done even with an open pull request from an
+		// earlier session: launch refuses any start over its record
+		// (launch.ErrRejected), so a fix could not be requested.
+		if o == Rejected {
+			return Done
+		}
+		if i.openPR() {
+			return InReview
 		}
 		if o == PRsOpened {
 			if closed, total := i.SubCounts(); closed < total {

@@ -65,6 +65,10 @@ To replace the built-in system prompt given to Claude, put your own in `system-p
 
 The list has four sections, in this order: **In review**, **Not started**, **In progress**, **Done**. The right side shows the session log of the selected issue, or its body.
 
+An issue whose session ended is **In review** while any of its pull requests is not done yet (it is open, or closed without merging while a sub-issue it closes is still open), whatever the session ended with, or when the session opened pull requests and a sub-issue is still open; otherwise it is **Done**. A pull request is done when it is merged or every sub-issue it closes is closed. A failed or stopped session stays **In progress**, and a rejected plan stays **Done** even with an open pull request, because nothing can be started over it.
+
+Each row shows the issue number, the title, the session (running, queued, needs input, ended), the result, the pull requests and the sub-issues. The result is what the last session did other than opening pull requests: **Commented**, **Needs human**, **Unclear**, **Failed**, **Stopped** or **Rejected**; it is empty for a session that opened pull requests. Whether there are pull requests and how far they are is the pull request column's alone: `open` while none is done, `x/y done` once some are (y counts the pull requests and the open sub-issues that have none yet). The session log on the right still says when a session ended with **PRs opened**.
+
 | Key | Action |
 | --- | ------ |
 | `j` / `k`, arrows | Move the selection |

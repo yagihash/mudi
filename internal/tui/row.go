@@ -102,13 +102,15 @@ func sessionCell(is state.Issue) cell {
 	return cell{empty, toneMuted}
 }
 
+// outcomeCell is what the last session did other than opening pull requests.
+// PRs opened is left out: whether pull requests exist and how far they are is
+// the pull request column's (prCell).
 func outcomeCell(is state.Issue) cell {
 	o, ok := state.OutcomeOf(is.Session)
-	if !ok {
+	if !ok || o == state.PRsOpened {
 		return cell{empty, toneMuted}
 	}
-	switch o {
-	case state.PRsOpened, state.Commented:
+	if o == state.Commented {
 		return cell{o.String(), toneGood}
 	}
 	if o == state.Rejected {
