@@ -311,3 +311,66 @@ func TestMergedFirstStageWithWaitingSecondStageIsInReviewAndReworkable(t *testin
 		t.Errorf("action = %v, want request fix", got)
 	}
 }
+
+// An ended session is In review while a pull request of the issue is not done
+// (PRDone), whatever it ended with, and enter requests a fix. Failed and
+// Stopped stay In progress, and a rejected plan stays Done, since a fix could
+// not be started over its record.
+func TestOpenPRIsInReviewWhateverTheOutcome(t *testing.T) {
+	prs := map[string][]SubIssue{
+		"open PR":             {{Number: 2, ClosedBy: &PR{URL: "o", State: PROpen}}},
+		"closed PR, sub open": {{Number: 2, ClosedBy: &PR{URL: "c", State: PRClosed}}},
+		"merged and open PR, subs closed but one": {
+			{Number: 2, Closed: true, ClosedBy: &PR{URL: "m", State: PRMerged}},
+			{Number: 3, ClosedBy: &PR{URL: "o", State: PROpen}},
+		},
+	}
+	done := map[string][]SubIssue{
+		"merged PR":           {{Number: 2, Closed: true, ClosedBy: &PR{URL: "m", State: PRMerged}}},
+		"open PR, sub closed": {{Number: 2, Closed: true, ClosedBy: &PR{URL: "o", State: PROpen}}},
+		"no PR":               nil,
+	}
+	for _, c := range []struct {
+		o          Outcome
+		sec        Section
+		act        Action
+		doneSec    Section
+		doneAction Action
+	}{
+		{PRsOpened, InReview, ActionRequestFix, Done, ActionRestart},
+		{Commented, InReview, ActionRequestFix, Done, ActionRestart},
+		{NeedsHuman, InReview, ActionRequestFix, Done, ActionRestart},
+		{Unclear, InReview, ActionRequestFix, Done, ActionRestart},
+		{Failed, InProgress, ActionRetry, InProgress, ActionRetry},
+		{Stopped, InProgress, ActionContinue, InProgress, ActionContinue},
+		{Rejected, Done, ActionNone, Done, ActionNone},
+	} {
+		for name, subs := range prs {
+			i := Issue{Number: 1, Session: endedSession(t, c.o), SubIssues: subs}
+			if got := SectionOf(i); got != c.sec {
+				t.Errorf("%v/%s: section = %v, want %v", c.o, name, got, c.sec)
+			}
+			if got := EnterAction(i); got != c.act {
+				t.Errorf("%v/%s: action = %v, want %v", c.o, name, got, c.act)
+			}
+		}
+		for name, subs := range done {
+			i := Issue{Number: 1, Session: endedSession(t, c.o), SubIssues: subs}
+			if got := SectionOf(i); got != c.doneSec {
+				t.Errorf("%v/%s: section = %v, want %v", c.o, name, got, c.doneSec)
+			}
+			if got := EnterAction(i); got != c.doneAction {
+				t.Errorf("%v/%s: action = %v, want %v", c.o, name, got, c.doneAction)
+			}
+		}
+	}
+}
+
+func TestOutcomeStringsAreCapitalized(t *testing.T) {
+	for o := PRsOpened; o <= Stopped; o++ {
+		s := o.String()
+		if s == "" || s[0] < 'A' || s[0] > 'Z' {
+			t.Errorf("%d: %q does not start with a capital letter", int(o), s)
+		}
+	}
+}
