@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.10.1](https://github.com/yagihash/mudi/compare/v0.10.0...v0.10.1) - 2026-12-21
+
+### Dependencies
+- fix(deps): update module github.com/alecthomas/chroma/v3 to v3.1.1 by @renovate[bot] in https://github.com/yagihash/mudi/pull/207
+
 ## [v0.10.0](https://github.com/yagihash/mudi/compare/v0.9.1...v0.10.0) - 2026-12-21
 
 ### Features
