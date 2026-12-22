@@ -22,6 +22,9 @@ type Actions interface {
 	// Start begins a session for the issue. queued is true when the limit of
 	// running sessions made it wait for a free slot.
 	Start(ctx context.Context, number int, policy string) (queued bool, err error)
+	// Restart begins a new session for an issue whose session ended (Done)
+	// with the user's new request. queued is as in Start.
+	Restart(ctx context.Context, number int, request string) (queued bool, err error)
 	// Answer sends the user's answer to a session that needs input.
 	Answer(ctx context.Context, number int, text string) error
 	// RequestFix asks the session of an issue that is in review to change
@@ -58,7 +61,7 @@ func (e *StatusError) Error() string { return "could not set the issue status: "
 
 func (e *StatusError) Unwrap() error { return e.Err }
 
-// actedMsg is the result of an operation started by act: Start, Answer,
+// actedMsg is the result of an operation started by act: Start, Restart, Answer,
 // RequestFix, Retry, Approve, Reject, RevisePlan, Stop or Continue. text is the message to
 // show when err is nil or a *StatusError (the operation was done). When a send of typed text fails, reopen (the list's
 // input) or reopenPlan (the plan screen with its input) is what to open again

@@ -75,6 +75,11 @@ const FixHeading = "The user asks for these changes to the existing pull request
 // in the first instruction of a new session.
 const PolicyHeading = "## How the user wants it handled"
 
+// RestartHeading introduces the user's new request in the first instruction of
+// a new session for an issue an earlier session already finished (Done). Unlike
+// a policy, the request may go beyond what the issue's body says.
+const RestartHeading = "The user sends this new request for an issue that an earlier session already finished:"
+
 // Fix carries out the user's request for changes on issue n. It is the one
 // place that decides how: a worktree whose record has a session id continues
 // that session with text after session.FollowUpHeading (as an answer, so the

@@ -126,8 +126,8 @@ const (
 	// plan; the plan is answered there, not on the list.
 	ActionOpenPlan
 	// ActionRestart starts a new session for an issue whose session ended
-	// (Done), with the user's request added like a start. The old session is
-	// not resumed.
+	// (Done), with the user's new request under its own heading. The old
+	// session is not resumed.
 	ActionRestart
 	// ActionContinue gives a session the user stopped its next instruction:
 	// it resumes the same session when it has a session id, otherwise it

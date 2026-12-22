@@ -323,7 +323,7 @@ func TestEnterOnDoneOpensTheRestartScreenAndStartsANewSessionWithTheRequest(t *t
 		t.Error("the restart screen stayed")
 	}
 	m = settle(t, m, cmd)
-	if got := strings.Join(f.calls, ","); got != "Start(1)" || f.policies[0] != "reply to the new comment" {
+	if got := strings.Join(f.calls, ","); got != "Restart(1)" || f.policies[0] != "reply to the new comment" {
 		t.Errorf("calls = %s, policies = %q", got, f.policies)
 	}
 	if got := lastMessage(m); got != "Started a session for #1." {

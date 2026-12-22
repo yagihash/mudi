@@ -608,20 +608,43 @@ func TestStartAddsThePolicyUnderItsHeadingKeepingLineBreaks(t *testing.T) {
 	}
 }
 
-func TestStartWithABlankPolicyGivesTheInstructionAlone(t *testing.T) {
-	e := newEnv(t)
-	e.output(question)
-	a := e.actions(3)
-	if _, err := a.Start(context.Background(), 7, " \n\t"); err != nil {
-		t.Fatal(err)
-	}
-	e.waitKind(7, state.KindNeedsInput)
-	if c := e.calls(); len(c) != 1 || strings.Contains(c[0], launch.PolicyHeading) || !strings.HasSuffix(strings.TrimSpace(c[0]), "Handle issue https://github.com/o/r/issues/7.") {
-		t.Errorf("calls = %q", c)
+// begins are the two ways of starting a new session with the user's words,
+// each with the heading it puts before them.
+var begins = map[string]struct {
+	do      func(a Actions, n int, words string) (bool, error)
+	heading string
+}{
+	"start": {func(a Actions, n int, words string) (bool, error) {
+		return a.Start(context.Background(), n, words)
+	}, launch.PolicyHeading},
+	"restart": {func(a Actions, n int, words string) (bool, error) {
+		return a.Restart(context.Background(), n, words)
+	}, launch.RestartHeading},
+}
+
+func TestStartOrRestartWithBlankWordsGivesTheInstructionAlone(t *testing.T) {
+	for name, begin := range begins {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.output(question)
+			if _, err := begin.do(e.actions(3), 7, " \n\t"); err != nil {
+				t.Fatal(err)
+			}
+			e.waitKind(7, state.KindNeedsInput)
+			if c := e.calls(); len(c) != 1 || strings.Contains(c[0], begin.heading) || !strings.HasSuffix(strings.TrimSpace(c[0]), "Handle issue https://github.com/o/r/issues/7.") {
+				t.Errorf("calls = %q", c)
+			}
+		})
 	}
 }
 
-func TestQueuedStartWithAPolicyStartsWithItWhenASlotFrees(t *testing.T) {
+func TestQueuedStartOrRestartKeepsItsWordsUntilASlotFrees(t *testing.T) {
+	for name, begin := range begins {
+		t.Run(name, func(t *testing.T) { queuedKeepsItsWords(t, begin.do, begin.heading) })
+	}
+}
+
+func queuedKeepsItsWords(t *testing.T, begin func(a Actions, n int, words string) (bool, error), heading string) {
 	e := newEnv(t)
 	e.output(question)
 	a := e.actions(1)
@@ -638,8 +661,8 @@ func TestQueuedStartWithAPolicyStartsWithItWhenASlotFrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ { // twice changes nothing
-		if q, err := a.Start(context.Background(), 2, "be brief\nplease"); err != nil || !q {
-			t.Fatalf("Start #%d = %v, %v; want queued", i, q, err)
+		if q, err := begin(a, 2, "be brief\nplease"); err != nil || !q {
+			t.Fatalf("begin #%d = %v, %v; want queued", i, q, err)
 		}
 	}
 	if err := os.Remove(session.Path(wt1)); err != nil {
@@ -651,7 +674,7 @@ func TestQueuedStartWithAPolicyStartsWithItWhenASlotFrees(t *testing.T) {
 	}
 	waitCalls(t, e, 2, 2)
 	c := e.calls()
-	if !strings.Contains(c[1], launch.PolicyHeading+" be brief please") {
+	if !strings.Contains(c[1], heading+" be brief please") {
 		t.Errorf("calls = %q", c)
 	}
 }
@@ -713,10 +736,10 @@ func TestRetryStartsOverIsFalseWithoutARecord(t *testing.T) {
 	}
 }
 
-// A Done issue is started again (state.ActionRestart) with Start: what the
+// A Done issue is started again (state.ActionRestart) with Restart: what the
 // ended session left, its worktree with the record or only the Done record
 // after a sweep, does not stop a new session, which does not resume the old one.
-func TestStartOnADoneIssueStartsANewSessionWithThePolicy(t *testing.T) {
+func TestRestartOnADoneIssueStartsANewSessionWithTheRequest(t *testing.T) {
 	for _, swept := range []bool{false, true} {
 		name := "worktree left"
 		if swept {
@@ -748,14 +771,17 @@ func TestStartOnADoneIssueStartsANewSessionWithThePolicy(t *testing.T) {
 				}
 			}
 			e.output(question)
-			if _, err := a.Start(context.Background(), 7, "reply to the new comment"); err != nil {
+			if _, err := a.Restart(context.Background(), 7, "reply to the new comment"); err != nil {
 				t.Fatal(err)
 			}
 			e.waitKind(7, state.KindNeedsInput)
 			c := e.calls()
-			want := "Handle issue https://github.com/o/r/issues/7.  " + launch.PolicyHeading + " reply to the new comment"
+			want := "Handle issue https://github.com/o/r/issues/7.  " + launch.RestartHeading + " reply to the new comment"
 			if len(c) != 2 || strings.Contains(c[1], "--resume") || !strings.Contains(c[1], want) {
 				t.Errorf("calls = %q, want a fresh second start containing %q", c, want)
+			}
+			if strings.Contains(c[len(c)-1], launch.PolicyHeading) {
+				t.Errorf("a restart has the policy heading: %q", c)
 			}
 		})
 	}
