@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.12.1](https://github.com/yagihash/mudi/compare/v0.12.0...v0.12.1) - 2026-12-22
+
+### Bug Fixes
+- fix: read sub-issues in a second query to save GitHub rate limit by @yagihash in https://github.com/yagihash/mudi/pull/220
+
 ## [v0.12.0](https://github.com/yagihash/mudi/compare/v0.11.0...v0.12.0) - 2026-12-22
 
 ### Features
