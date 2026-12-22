@@ -26,6 +26,7 @@ import (
 // Operation names the fake answers.
 const (
 	OpIssueList      = "MudiIssueList"
+	OpSubIssues      = "MudiSubIssues"
 	OpIssueParent    = "MudiIssueParent"
 	OpIssueStatus    = "MudiIssueStatus"
 	OpSetIssueStatus = "MudiSetIssueStatus"
@@ -100,6 +101,8 @@ type Server struct {
 	mu         sync.Mutex
 	issues     []Issue
 	searches   []string
+	subReads   [][]int // the issues of each read of sub-issues, in order
+	afterList  func()  // called once, after the next issue list is answered
 	raw        map[string]string
 	labels     map[int]map[string]bool
 	comments   map[int][]comment
@@ -275,6 +278,23 @@ func (s *Server) Searches() []string {
 	return append([]string(nil), s.searches...)
 }
 
+// SubIssueReads returns the numbers of the issues each MudiSubIssues query
+// asked about, in order.
+func (s *Server) SubIssueReads() [][]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.subReads)
+}
+
+// AfterIssueList makes the fake call f once, after it made its next answer to
+// MudiIssueList and before it sends it. A test uses it to change the state
+// between the issue list and the read of the sub-issues.
+func (s *Server) AfterIssueList(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.afterList = f
+}
+
 var operationName = regexp.MustCompile(`^\s*(?:query|mutation)\s+(\w+)`)
 
 type graphQLRequest struct {
@@ -301,8 +321,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, http.StatusBadRequest, "githubtest: the query has no operation name: %q", req.Query)
 		return
 	}
+	if m[1] == OpIssueList {
+		// Deferred before the lock is taken, so it runs once it is released.
+		defer s.runAfterList()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if m[1] == OpSubIssues {
+		// Recorded even when the answer is a raw one.
+		s.subReads = append(s.subReads, issueNumbers(req.Variables["ids"]))
+	}
 	if m[1] == OpIssueList {
 		// no:parent-issue is silently ignored by the other search types.
 		if !strings.Contains(req.Query, "search(type: ISSUE_ADVANCED,") {
@@ -322,6 +350,14 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case OpIssueList:
 		q, _ := req.Variables["q"].(string)
 		s.writeJSON(w, s.issueList(q))
+	case OpSubIssues:
+		data, errs := s.subIssues(issueNumbers(req.Variables["ids"]))
+		w.Header().Set("Content-Type", "application/json")
+		out := map[string]any{"data": data}
+		if len(errs) > 0 {
+			out["errors"] = errs
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	case OpIssueParent:
 		n, _ := req.Variables["number"].(float64)
 		s.writeJSON(w, s.issueParent(int(n)))
@@ -344,6 +380,29 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) runAfterList() {
+	s.mu.Lock()
+	f := s.afterList
+	s.afterList = nil
+	s.mu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+// issueNumbers turns the node ids of a query's variable into issue numbers;
+// an id that is not one of the fake's becomes 0.
+func issueNumbers(ids any) []int {
+	list, _ := ids.([]any)
+	out := []int{}
+	for _, v := range list {
+		id, _ := v.(string)
+		n, _ := strconv.Atoi(strings.TrimPrefix(id, "I_"))
+		out = append(out, n)
+	}
+	return out
+}
+
 func (s *Server) fail(w http.ResponseWriter, code int, format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	s.t.Errorf("%s", msg)
@@ -358,7 +417,7 @@ func (s *Server) writeJSON(w http.ResponseWriter, data any) {
 }
 
 // The response shapes below are what GitHub's GraphQL API sends for the
-// MudiIssueList query.
+// MudiIssueList and MudiSubIssues queries.
 type (
 	prNode struct {
 		URL    string `json:"url"`
@@ -375,17 +434,25 @@ type (
 			Nodes      []prNode `json:"nodes"`
 		} `json:"closedByPullRequestsReferences"`
 	}
+	subIssuesSummary struct {
+		Total int `json:"total"`
+	}
 	issueNode struct {
-		Typename         string `json:"__typename"`
-		Number           int    `json:"number"`
-		Title            string `json:"title"`
-		Body             string `json:"body"`
-		URL              string `json:"url"`
-		SubIssuesSummary struct {
-			Total     int `json:"total"`
-			Completed int `json:"completed"`
-		} `json:"subIssuesSummary"`
-		SubIssues struct {
+		Typename         string           `json:"__typename"`
+		ID               string           `json:"id"`
+		Number           int              `json:"number"`
+		Title            string           `json:"title"`
+		Body             string           `json:"body"`
+		URL              string           `json:"url"`
+		SubIssuesSummary subIssuesSummary `json:"subIssuesSummary"`
+		SubIssues        struct {
+			TotalCount int `json:"totalCount"`
+		} `json:"subIssues"`
+	}
+	subIssuesNode struct {
+		ID               string           `json:"id"`
+		SubIssuesSummary subIssuesSummary `json:"subIssuesSummary"`
+		SubIssues        struct {
 			Nodes []subNode `json:"nodes"`
 		} `json:"subIssues"`
 	}
@@ -398,33 +465,56 @@ func (s *Server) issueList(q string) any {
 	nodes := []issueNode{}
 	if hasToken(q, "repo:"+s.repo) {
 		for _, is := range s.issues {
-			n := issueNode{Typename: "Issue", Number: is.Number, Title: is.Title, Body: is.Body, URL: is.URL}
-			n.SubIssues.Nodes = []subNode{}
-			for _, sub := range is.SubIssues {
-				sn := subNode{Number: sub.Number, Title: sub.Title, State: sub.State}
-				sn.ClosedByPullRequestsReferences.Nodes = []prNode{}
-				sn.ClosedByPullRequestsReferences.TotalCount = len(sub.ClosedBy)
-				for _, pr := range sub.ClosedBy {
-					sn.ClosedByPullRequestsReferences.Nodes = append(sn.ClosedByPullRequestsReferences.Nodes,
-						prNode{URL: pr.URL, Title: pr.Title, State: pr.State, Merged: pr.Merged})
-				}
-				n.SubIssues.Nodes = append(n.SubIssues.Nodes, sn)
-				n.SubIssuesSummary.Total++
-				if sub.State == IssueClosed {
-					n.SubIssuesSummary.Completed++
-				}
-			}
-			for _, k := range s.links[is.Number] {
-				c := s.createdIssue(k)
-				sn := subNode{Number: c.Number, Title: c.Title, State: IssueOpen}
-				sn.ClosedByPullRequestsReferences.Nodes = []prNode{}
-				n.SubIssues.Nodes = append(n.SubIssues.Nodes, sn)
-				n.SubIssuesSummary.Total++
-			}
+			n := issueNode{Typename: "Issue", ID: nodeID(is.Number), Number: is.Number, Title: is.Title, Body: is.Body, URL: is.URL}
+			n.SubIssues.TotalCount = len(s.subNodes(is))
+			n.SubIssuesSummary.Total = n.SubIssues.TotalCount
 			nodes = append(nodes, n)
 		}
 	}
 	return map[string]any{"search": map[string]any{"issueCount": len(nodes), "nodes": nodes}}
+}
+
+// subIssues answers the sub-issues of the issues with the given numbers, in
+// that order. As on GitHub, an unknown issue is null and comes with an error.
+func (s *Server) subIssues(numbers []int) (data any, errs []map[string]string) {
+	nodes := []*subIssuesNode{}
+	for _, num := range numbers {
+		i := slices.IndexFunc(s.issues, func(is Issue) bool { return is.Number == num })
+		if i < 0 {
+			nodes = append(nodes, nil)
+			errs = append(errs, map[string]string{"type": "NOT_FOUND",
+				"message": fmt.Sprintf("Could not resolve to a node with the global id of '%s'", nodeID(num))})
+			continue
+		}
+		n := &subIssuesNode{ID: nodeID(num)}
+		n.SubIssues.Nodes = s.subNodes(s.issues[i])
+		n.SubIssuesSummary.Total = len(n.SubIssues.Nodes)
+		nodes = append(nodes, n)
+	}
+	return map[string]any{"nodes": nodes}, errs
+}
+
+// subNodes are the sub-issues of is: the ones it was set with, then the ones
+// linked through the REST API.
+func (s *Server) subNodes(is Issue) []subNode {
+	out := []subNode{}
+	for _, sub := range is.SubIssues {
+		sn := subNode{Number: sub.Number, Title: sub.Title, State: sub.State}
+		sn.ClosedByPullRequestsReferences.Nodes = []prNode{}
+		sn.ClosedByPullRequestsReferences.TotalCount = len(sub.ClosedBy)
+		for _, pr := range sub.ClosedBy {
+			sn.ClosedByPullRequestsReferences.Nodes = append(sn.ClosedByPullRequestsReferences.Nodes,
+				prNode{URL: pr.URL, Title: pr.Title, State: pr.State, Merged: pr.Merged})
+		}
+		out = append(out, sn)
+	}
+	for _, k := range s.links[is.Number] {
+		c := s.createdIssue(k)
+		sn := subNode{Number: c.Number, Title: c.Title, State: IssueOpen}
+		sn.ClosedByPullRequestsReferences.Nodes = []prNode{}
+		out = append(out, sn)
+	}
+	return out
 }
 
 // issueParent answers the parent of issue n: null when it has none. The REST
