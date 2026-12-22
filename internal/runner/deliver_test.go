@@ -369,3 +369,101 @@ func mk(t *testing.T) func(session.Record, error) session.Record {
 		return r
 	}
 }
+
+// Sub-issues are not only proposed at the start: a session resumed later (a
+// follow-up after its pull requests were opened, or "go on to the next step")
+// may propose more. They are created as new sub-issues of the same issue,
+// next to the ones made before, and the same session goes on with their URLs.
+func TestSubIssuesProposedAfterAResumeAreAddedAndTheSessionGoesOn(t *testing.T) {
+	wt := worktree(t)
+	dir := fakeClaudeSeq(t,
+		initLine+"\n"+subsLine("sess-1", "first"),
+		doneLine("", ""),
+		subsLine("sess-1", "second"),
+		doneLine("", ""))
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 7})
+	o := Options{Worktree: wt, Prompt: "p", SystemPrompt: "s", Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake)}
+	if rec, err := Run(context.Background(), o); err != nil || rec.State() != session.Written {
+		t.Fatalf("first run: %+v, %v", rec, err)
+	}
+
+	o.Prompt, o.Mode = session.FollowUp("sub-issue を切って PR を足して"), session.ModeAnswer
+	rec, err := Run(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State() != session.Written || rec.Error() != "" || rec.SessionID() != "sess-1" {
+		t.Fatalf("record = %+v, want written in sess-1", rec)
+	}
+	if got := claudeCalls(dir); got != 4 {
+		t.Fatalf("claude ran %d times, want 4", got)
+	}
+	created := fake.Created()
+	if len(created) != 2 || created[0].Title != "first" || created[1].Title != "second" {
+		t.Fatalf("created = %+v", created)
+	}
+	for _, c := range created {
+		if fake.Parent(c.Number) != 7 {
+			t.Errorf("issue #%d is a sub-issue of #%d, want #7", c.Number, fake.Parent(c.Number))
+		}
+	}
+	args := readArgs(t, filepath.Join(dir, "args-4.txt"))
+	i := indexOf(args, "--resume")
+	if i < 0 || args[i+1] != "sess-1" {
+		t.Fatalf("fourth call args = %q, want --resume sess-1", args)
+	}
+	prompt := strings.Join(args[i+2:], "\n")
+	if !strings.Contains(prompt, "/issues/"+strconv.Itoa(created[1].Number)) {
+		t.Errorf("prompt %q lacks the url of the new sub-issue #%d", prompt, created[1].Number)
+	}
+	if strings.Contains(prompt, "/issues/"+strconv.Itoa(created[0].Number)+"\n") {
+		t.Errorf("prompt %q names the earlier sub-issue #%d as created again", prompt, created[0].Number)
+	}
+}
+
+// A follow-up that proposes a sub-issue with the same text as one made in an
+// earlier run of the session (redoing a pull request that was closed) gets a
+// new sub-issue, not the old one. A retry of that run, whose linking failed,
+// still finds the one it made.
+func TestSameSubIssueTextInALaterFollowUpIsANewSubIssue(t *testing.T) {
+	wt := worktree(t)
+	dir := fakeClaudeSeq(t,
+		initLine+"\n"+subsLine("sess-1", "redo"),
+		doneLine("", ""),
+		subsLine("sess-1", "redo"),
+		doneLine("", ""))
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 7})
+	o := Options{Worktree: wt, Prompt: "p", SystemPrompt: "s", Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake)}
+	if rec, err := Run(context.Background(), o); err != nil || rec.State() != session.Written {
+		t.Fatalf("first run: %+v, %v", rec, err)
+	}
+
+	o.Prompt, o.Mode = session.FollowUp("閉じた PR を作り直して"), session.ModeAnswer
+	fake.FailNext("POST", "/issues/7/sub_issues", 500)
+	rec, err := Run(context.Background(), o)
+	if err != nil || rec.State() != session.Finished || rec.Error() == "" {
+		t.Fatalf("follow-up: %+v, %v, want finished with an error", rec, err)
+	}
+	o.Mode = session.ModeResume
+	if rec, err = Run(context.Background(), o); err != nil || rec.State() != session.Written {
+		t.Fatalf("retry: %+v, %v", rec, err)
+	}
+	if got := claudeCalls(dir); got != 4 {
+		t.Errorf("claude ran %d times, want 4", got)
+	}
+	created := fake.Created()
+	if len(created) != 2 {
+		t.Fatalf("%d issues created, want 2: %+v", len(created), created)
+	}
+	for _, c := range created {
+		if fake.Parent(c.Number) != 7 {
+			t.Errorf("issue #%d is not linked to #7", c.Number)
+		}
+	}
+	prompt := strings.Join(readArgs(t, filepath.Join(dir, "args-4.txt")), "\n")
+	if !strings.Contains(prompt, "/issues/"+strconv.Itoa(created[1].Number)) {
+		t.Errorf("prompt %q lacks the url of the new sub-issue #%d", prompt, created[1].Number)
+	}
+}

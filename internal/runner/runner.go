@@ -313,8 +313,8 @@ func writeNotice(out, times *os.File, offset *int64, text string) {
 
 // resumeWithSubIssues creates the sub-issues of the result as sub-issues of
 // the issue, and resumes the session with their URLs. The key of each is made
-// from the session id, its place and its text, so a repeat finds the one made
-// before.
+// from the session id, the user's answers so far (subIssueRun), its place and
+// its text, so a repeat finds the one made before.
 func (o Options) resumeWithSubIssues(ctx context.Context, rec session.Record, sub result.SubIssues, round int) (session.Record, error) {
 	if round >= maxSubIssueRounds {
 		return session.Record{}, fmt.Errorf("claude proposed sub-issues %d times in a row", maxSubIssueRounds+1)
@@ -322,9 +322,13 @@ func (o Options) resumeWithSubIssues(ctx context.Context, rec session.Record, su
 	if o.GitHub == nil {
 		return session.Record{}, errors.New("no GitHub client")
 	}
+	parts, err := o.subIssueRun(rec.SessionID())
+	if err != nil {
+		return session.Record{}, err
+	}
 	urls := make([]string, 0, len(sub.Issues))
 	for i, s := range sub.Issues {
-		key := markKey("sub", rec.SessionID(), strconv.Itoa(i), s.Title, s.Body)
+		key := markKey("sub", append(append([]string{}, parts...), strconv.Itoa(i), s.Title, s.Body)...)
 		u, err := o.GitHub.CreateSubIssue(ctx, o.Repo, o.Issue, key, s.Title, s.Body, o.SubIssue)
 		if err != nil {
 			return session.Record{}, err
@@ -336,6 +340,30 @@ func (o Options) resumeWithSubIssues(ctx context.Context, rec session.Record, su
 		return session.Record{}, err
 	}
 	return next, nil
+}
+
+// subIssueRun gives the first parts of the key of a sub-issue: the session id
+// and, once the user has answered the session, the highest number of their
+// answers. Sub-issues may be proposed again after a follow-up (an answer), so
+// one proposed later with the same text as an earlier one (redoing a pull
+// request that was closed) is a new sub-issue, not the old one, which may be
+// closed. Within one run the number stays the same, and so it does when the
+// run is retried, which adds no answer: a repeat finds the sub-issue made
+// before. Before any answer the key is the session id alone, as it was
+// before answers counted.
+func (o Options) subIssueRun(sessionID string) ([]string, error) {
+	answers, err := session.LoadAnswers(o.Worktree)
+	if err != nil {
+		return nil, fmt.Errorf("read answers: %w", err)
+	}
+	last := 0
+	for _, a := range answers {
+		last = max(last, a.Seq)
+	}
+	if last == 0 {
+		return []string{sessionID}, nil
+	}
+	return []string{sessionID, "answer:" + strconv.Itoa(last)}, nil
 }
 
 // subIssuesPrompt tells claude where its sub-issues are. The URLs come from
