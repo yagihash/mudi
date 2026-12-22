@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.12.0](https://github.com/yagihash/mudi/compare/v0.11.0...v0.12.0) - 2026-12-22
+
+### Features
+- feat: let Claude add sub-issues at any stage of a session by @yagihash in https://github.com/yagihash/mudi/pull/216
+### Bug Fixes
+- fix: ask less often and take new requests on Done issues in the prompt by @yagihash in https://github.com/yagihash/mudi/pull/217
+
 ## [v0.11.0](https://github.com/yagihash/mudi/compare/v0.10.2...v0.11.0) - 2026-12-21
 
 ### Features
