@@ -318,6 +318,32 @@ func TestMergedFirstStageWithWaitingSecondStageIsOnHoldAndReworkable(t *testing.
 	}
 }
 
+// A sub-issue added after the first pull request was merged (by a later
+// follow-up) counts like the others: with its own open pull request the issue
+// is In review again, at 1/2, and without one yet it is On hold.
+func TestSubIssueAddedAfterAMergeIsCounted(t *testing.T) {
+	merged := SubIssue{Number: 2, Closed: true, ClosedBy: &PR{URL: "m", State: PRMerged}}
+	withPR := Issue{Number: 1, Session: endedSession(t, PRsOpened), SubIssues: []SubIssue{
+		merged, {Number: 3, ClosedBy: &PR{URL: "o", State: PROpen}},
+	}}
+	if got := SectionOf(withPR); got != InReview {
+		t.Errorf("with its PR: section = %v, want In review", got)
+	}
+	if m, n, _ := withPR.PRProgress(); m != 1 || n != 2 {
+		t.Errorf("with its PR: PRProgress = %d/%d, want 1/2", m, n)
+	}
+	if got := IssueStatusOf(withPR.Session); got != StatusInReview {
+		t.Errorf("with its PR: status = %v, want In review", got)
+	}
+	noPR := Issue{Number: 1, Session: endedSession(t, PRsOpened), SubIssues: []SubIssue{merged, {Number: 3}}}
+	if got := SectionOf(noPR); got != OnHold {
+		t.Errorf("without a PR: section = %v, want On hold", got)
+	}
+	if m, n, _ := noPR.PRProgress(); m != 1 || n != 2 {
+		t.Errorf("without a PR: PRProgress = %d/%d, want 1/2", m, n)
+	}
+}
+
 // An ended session is In review while a pull request of the issue is not done
 // (PRDone), whatever it ended with, and enter requests a fix. Failed and
 // Stopped stay In progress, and a rejected plan stays Done, since a fix could

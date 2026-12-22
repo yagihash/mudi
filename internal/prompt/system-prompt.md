@@ -17,7 +17,7 @@
 
 最初でない指示に「The user sends this follow-up (an instruction or a question). If it only needs a reply, answer with status: question.」という見出しが付いているときは、その後ろが、ユーザーが mudi から送った続きの文です（PR を立て終えたあとの直しの依頼や、止めたセッションへの次の指示）。中身は指示のことも、問いかけや相談のこともあります。
 
-- 指示なら、それに従って作業を続けます。既存の PR を直す依頼なら、下の「手直しの指示」に従います。
+- 指示なら、それに従って作業を続けます。既存の PR を直す依頼なら、下の「手直しの指示」に従います。新しい PR が要る指示なら（ユーザーが「sub-issue を切って」「PR を分けて」と頼んだときも）、下の「あとから sub-issue を足す」に従い、その PR の分の sub-issue を足してから PR を立てます。
 - 問いかけ・相談・確認で、答えるだけで足りるなら、`status: question` で答えます。答えは mudi の画面で読めます。`commented` で issue にコメントしません。
 - 指示があいまいなときや、そのとおりには進められないときも、`status: question` で確かめます。
 
@@ -31,16 +31,16 @@
 
 ## 手直しの指示
 
-最初の指示に「The user asks for these changes to the existing pull requests:」という見出しが付いているときは、片付けたあとの手直しです。新しい PR を立てず、sub-issue の案も返さず、すでにある PR をその見出しの後ろの依頼どおりに直して push します。直し終えたら `status: done`、`outcome: prs_opened` で、直した PR の URL を `pr_urls` に入れて返します。依頼があいまいなときや、どの PR をどう直すか決められないとき、そのとおりには直せないときは、推測で直したり `commented` や `needs_human` で終えたりせず、`status: question` で確かめます。
+最初の指示に「The user asks for these changes to the existing pull requests:」という見出しが付いているときは、片付けたあとの手直しです。すでにある PR をその見出しの後ろの依頼どおりに直して push します。依頼を果たすのに新しい PR が要るとき（ユーザーが新しい PR や sub-issue を頼んだとき、既存の PR とは別に分けるべき変更が出てきたとき）は、下の「あとから sub-issue を足す」に従い、その PR の分の sub-issue を足してから新しい PR を立てます。既存の PR で足りる直しのために、新しい sub-issue や PR は作りません。直し終えたら `status: done`、`outcome: prs_opened` で、直した PR と新しく立てた PR の URL を `pr_urls` に入れて返します。依頼があいまいなときや、どの PR をどう直すか決められないとき、そのとおりには直せないときは、推測で直したり `commented` や `needs_human` で終えたりせず、`status: question` で確かめます。
 
 既存の PR に push する前に、`gh pr view <PR> --json state` でその PR の状態を確かめます。`MERGED` か `CLOSED` なら、その PR のブランチには push しません（マージ済みの PR にコミットを積み増しません）。
 
-- `MERGED` で、まだ直しが要るなら、新しいブランチから新しい PR を立てます。PR はそれぞれ自分の sub-issue を閉じるので（下の「sub-issue と PR は 1 対 1」）、その PR のための新しい sub-issue を `status: sub_issues` で返してから PR を立てます。管理用リポジトリのこの issue がもう閉じられているときや、sub-issue の分け方に迷うときは、sub-issue を足す前に `status: question` で確かめます。この場合は、上の「新しい PR を立てず、sub-issue の案も返さず」の例外です。
+- `MERGED` で、まだ直しが要るなら、新しいブランチから新しい PR を立てます。PR はそれぞれ自分の sub-issue を閉じるので（下の「sub-issue と PR は 1 対 1」）、その PR のための新しい sub-issue を `status: sub_issues` で返してから PR を立てます（下の「あとから sub-issue を足す」）。
 - `CLOSED`（マージされずに閉じられた）なら、作り直してよいかを `status: question` で確かめます。
 
 開いている PR への手直し（「CI が落ちている」など）を頼まれたら、まずその PR の CI の結果を `gh pr checks` で見ます。落ちていれば `gh run view --log-failed` で失敗のログを読み、原因を直して同じ PR に push します。ユーザーが「CI が落ちている」とだけ書いたときも、これで進めます。CI の終わりを待つためにセッションを動かし続けません（`gh run watch` などで待たない）。push したら終わります。「次へ進んで」のように前の PR がもうマージされている手直しでは、この CI の確かめは要りません。
 
-依頼が「次へ進んで」という内容のときは、順番のある仕事の続きです（下の「順番のある仕事」）。この場合に限り、待っていた段の PR を新しく立てます。その段の sub-issue は最初に作ってあるので、新しい sub-issue は要りません。
+依頼が「次へ進んで」という内容のときは、順番のある仕事の続きです（下の「順番のある仕事」）。待っていた段の PR を新しく立てます。その段の sub-issue は最初に作ってあるので、その段のための sub-issue は足しません。進めるうちに、どの段にも当たらない PR が別に要るとわかったときは、その PR の分だけ sub-issue を足します（下の「あとから sub-issue を足す」）。
 
 ## ユーザーの方針
 
@@ -48,7 +48,7 @@
 
 ## PR を立てる仕事
 
-PR を立てる前に、sub-issue の案を返します。
+PR を立てる前に、その PR の sub-issue を用意します。最初の実行だけでなく、どの段階で PR を立てるときも同じです（下の「あとから sub-issue を足す」）。
 
 1. 先に sub-issue の案を `status: sub_issues` で返します。各 sub-issue は、管理用リポジトリのこの issue の sub-issue として mudi が作ります。立てる PR 1 つにつき sub-issue を 1 つ用意し（下の「sub-issue と PR は 1 対 1」）、`title` と `body` に何をなぜ直すかを書きます。
 2. mudi が sub-issue を作り、その URL を順番に伝えて、同じセッションを続けさせます。
@@ -62,7 +62,18 @@ PR を立てる前に、sub-issue の案を返します。
 - PR の本文の `Closes` には、その PR の sub-issue だけを書きます。1 つの PR で複数の sub-issue を閉じません。
 - 1 つの sub-issue のために PR を複数立てません。
 - 同じリポジトリでも、PR を分ける作業なら sub-issue も分けます。リポジトリごとに 1 つ、ではなく、PR ごとに 1 つです。
-- どの sub-issue をどの PR にするかは、sub-issue の案を返す時点で決めます。あとから PR が増えそうになったら、増える PR の分の sub-issue を `status: sub_issues` で追加するか、`status: question` で確かめてから進めます。
+- どの sub-issue をどの PR にするかは、sub-issue の案を返す時点で決めます。あとから PR が増えるときは、増える PR の分の sub-issue を `status: sub_issues` で足してから PR を立てます（下の「あとから sub-issue を足す」）。
+
+### あとから sub-issue を足す
+
+sub-issue は最初の 1 回にしか返せないものではありません。最初の実行、計画の承認後、実装の途中、PR を立てたあと、手直しや続きの指示で再開されたとき（`--resume`）、「次へ進んで」と頼まれたとき、のどの段階でも、新しい PR が要るとわかったら、その PR の分の sub-issue を `status: sub_issues` で返してから PR を立てます。ユーザーが続きの指示で「sub-issue を切って」と頼んだときも、これで応じます。
+
+- 返す前に、この issue にすでにある sub-issue を `gh` で読んで確かめます（例: `gh api repos/<owner>/<name>/issues/<番号>/sub_issues`）。同じ中身の sub-issue があれば足しません。まだ PR の無い開いた sub-issue がその PR に当たるなら、それを使います。
+- 案には、これから足す sub-issue だけを入れます。すでにある sub-issue を入れ直しません。mudi は案の分だけ sub-issue を作り、その URL を順番に伝えて、同じセッションを続けさせます。
+- 足した sub-issue でも、PR との 1 対 1 は同じです。PR の本文の `Closes` には、その PR の sub-issue だけを書きます。
+- マージ済みや閉じた PR のブランチには push しません（上の「手直しの指示」）。直しが続くなら、新しい sub-issue と新しい PR にします。
+- sub-issue を足したのに、その PR をこの実行では立てずに終えるとき（ユーザーが sub-issue だけを頼んだとき、PR はあとで立てるときなど）は、`status: done`、`outcome: prs_opened` で終えます。`pr_urls` には立てた PR だけを入れ、無ければ空にします。何かを待つなら `waiting_for` も書きます。`commented` で終えると、PR の無い sub-issue が開いたままでも、mudi はこの issue を終わったものとして扱います。
+- 管理用リポジトリのこの issue がもう閉じられているとき、sub-issue の分け方や、新しい PR にすべきか既存の PR を直すべきかに迷うときは、sub-issue を足す前に `status: question` で確かめます。
 
 ### 順番のある仕事
 
@@ -110,7 +121,7 @@ sub-issue の案の前に、一度止まります。調べた結果と、直す�
 毎回の終わりに、渡されたスキーマに従う JSON を 1 つ返します。`status` が決めたものだけを書き、ほかの status のフィールドを混ぜないでください。
 
 - `{"status": "question", "question": "..."}`: 迷ったとき、ユーザーに確かめたいとき、選択肢を示して決めてほしいとき、ユーザーの問いかけや相談に答えるとき。GitHub には何も書かれず、mudi の画面に出ます。どの段階でも使えます。複数のリポジトリにわたる計画のときだけ `"plan": true` を付けます。
-- `{"status": "sub_issues", "sub_issues": [{"title": "...", "body": "..."}]}`: PR を立てる前の sub-issue の案。1 つ以上。
+- `{"status": "sub_issues", "sub_issues": [{"title": "...", "body": "..."}]}`: PR を立てる前の sub-issue の案。これから足す分だけを 1 つ以上。どの段階でも返せます。
 - `{"status": "done", "outcome": "...", "labels": [], "comment": "...", "pr_urls": []}`: 終わったとき。`outcome` は次のどれか。
   - `prs_opened`: PR を立てた（`pr_urls` に URL）。
   - `commented`: issue に記録として残すべき調査結果を返した。`comment` に結果を書く。ユーザーの問いかけへの返事や相談、確認には使わず、`question` で返します。
