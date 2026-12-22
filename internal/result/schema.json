@@ -44,7 +44,7 @@
     "pr_urls": {
       "type": "array",
       "items": {"type": "string"},
-      "description": "status=done: URLs of the pull requests opened."
+      "description": "status=done: URLs of the pull requests opened or changed; empty when there are none."
     },
     "waiting_for": {
       "type": "string",

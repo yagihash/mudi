@@ -20,8 +20,8 @@ type fakeActions struct {
 	calls  []string
 	queued bool
 	err    error
-	// startsOver is what RetryStartsOver says; policies are the policies Start
-	// and Retry were given.
+	// startsOver is what RetryStartsOver says; policies are the texts Start,
+	// Restart and Retry were given.
 	startsOver bool
 	// startsOverErr is the error RetryStartsOver returns.
 	startsOverErr error
@@ -31,6 +31,11 @@ type fakeActions struct {
 func (f *fakeActions) Start(_ context.Context, n int, policy string) (bool, error) {
 	f.calls = append(f.calls, fmt.Sprintf("Start(%d)", n))
 	f.policies = append(f.policies, policy)
+	return f.queued, f.err
+}
+func (f *fakeActions) Restart(_ context.Context, n int, request string) (bool, error) {
+	f.calls = append(f.calls, fmt.Sprintf("Restart(%d)", n))
+	f.policies = append(f.policies, request)
 	return f.queued, f.err
 }
 func (f *fakeActions) Answer(_ context.Context, n int, text string) error {

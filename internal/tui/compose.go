@@ -355,8 +355,8 @@ func (m Model) updateCompose(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 
 // submitCompose is what enter does on the compose screen. For a start or a
 // restart it starts a new session (or runs the failed one again from the
-// start) with the typed
-// policy, an empty one going by the issue alone; for an answer it sends the
+// start) with the typed policy, or for a restart the typed request, an empty
+// one going by the issue alone; for an answer it sends the
 // text, and an empty or blank one is not sent. Either way it goes back to the
 // list. When it fails, the screen is opened again with the typed text and the
 // error.
@@ -379,7 +379,11 @@ func (m Model) submitCompose() (Model, tea.Cmd) {
 			return actedMsg{text: fmt.Sprintf("Retrying the session for #%d.", n), err: err, reopenCompose: v,
 				failed: fmt.Sprintf("Could not retry the session for #%d: ", n)}
 		}
-		queued, err := acts.Start(context.Background(), n, policy)
+		start := acts.Start
+		if v.action == state.ActionRestart {
+			start = acts.Restart
+		}
+		queued, err := start(context.Background(), n, policy)
 		text := fmt.Sprintf("Started a session for #%d.", n)
 		if queued {
 			text = fmt.Sprintf("Queued a session for #%d.", n)
