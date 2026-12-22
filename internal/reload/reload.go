@@ -23,9 +23,10 @@ const (
 	// so the screen follows them closely.
 	Interval = 3 * time.Second
 	// GitHubEvery is how long the issues read from GitHub are reused. Labels,
-	// sub-issues and pull request states change slowly and the search is the
-	// costly call (it shares GitHub's rate limit with everything else the user
-	// does), so it is read this often; r reads it at once.
+	// sub-issues and pull request states change slowly, and a read costs rate
+	// limit that is shared with everything else the user does: 1 point for the
+	// search and about half a point for each issue with sub-issues, of 5,000
+	// an hour. So it is read this often; r reads it at once.
 	GitHubEvery = 30 * time.Second
 )
 

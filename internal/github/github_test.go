@@ -2,6 +2,7 @@ package github_test
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -181,43 +182,169 @@ func TestListIssuesSearchRecordedForRawResponse(t *testing.T) {
 	}
 }
 
-func TestListIssuesBrokenResponse(t *testing.T) {
-	const sub = `"subIssuesSummary":{"total":1,"completed":0},"subIssues":{"nodes":[%s]}`
-	issue := func(fields, subs string) string {
-		return `{"data":{"search":{"nodes":[{"__typename":"Issue",` + fields + `,` +
-			strings.Replace(sub, "%s", subs, 1) + `}]}}}`
+func TestListIssuesReadsSubIssuesOnlyWhereThereAreSome(t *testing.T) {
+	is := func(n int, subs ...githubtest.SubIssue) githubtest.Issue {
+		return githubtest.Issue{Number: n, Title: "t", URL: "https://github.com/o/r/issues/1", SubIssues: subs}
 	}
-	ok := `"number":7,"title":"t","body":"b","url":"https://github.com/o/r/issues/7"`
-	subOK := `"number":8,"title":"s","state":"OPEN","closedByPullRequestsReferences":{"totalCount":1,"nodes":[%s]}`
-	withPR := func(p string) string { return strings.Replace(subOK, "%s", p, 1) }
+	sub := func(n int) githubtest.SubIssue {
+		return githubtest.SubIssue{Number: n, Title: "s", State: githubtest.IssueOpen}
+	}
 	tests := []struct {
-		name, body, want string
+		name  string
+		in    []githubtest.Issue
+		reads [][]int
+		want  map[int][]int // issue -> its sub-issues
+		order []int
 	}{
-		{"unknown pr state", issue(ok, "{"+withPR(`{"url":"https://github.com/o/r/pull/9","state":"DRAFT","merged":false}`)+"}"), `pull request https://github.com/o/r/pull/9: unknown state "DRAFT"`},
-		{"pr without state and a control character in the url", issue(ok, "{"+withPR(`{"url":"https://github.com/o/r/pull/9\u000b"}`)+"}"), "has control or direction-changing characters"},
-		{"pr without state", issue(ok, "{"+withPR(`{"url":"https://github.com/o/r/pull/9"}`)+"}"), "pull request https://github.com/o/r/pull/9: no state"},
-		{"unknown sub-issue state", issue(ok, `{"number":8,"title":"s","state":"X","closedByPullRequestsReferences":{"totalCount":0,"nodes":[]}}`), `sub-issue #8: unknown state "X"`},
-		{"issue without title", issue(`"number":7,"body":"b","url":"https://github.com/o/r/issues/7"`, ""), "issue #7: no title"},
-		{"issue without url", issue(`"number":7,"title":"t","body":"b"`, ""), "issue #7: no url"},
-		{"issue without number", issue(`"title":"t","body":"b","url":"https://github.com/o/r/issues/7"`, ""), "an issue has no number"},
-		{"sub-issue without number", issue(ok, `{"title":"s"}`), "a sub-issue has no number"},
-		{"too many sub-issues", `{"data":{"search":{"nodes":[{"__typename":"Issue",` + ok + `,"subIssuesSummary":{"total":51,"completed":0},"subIssues":{"nodes":[]}}]}}}`, "issue #7: 51 sub-issues"},
-		{"issue url not on github.com", issue(`"number":7,"title":"t","body":"b","url":"https://evil.example/x"`, ""), "is not under https://github.com/"},
-		{"issue url with a control character", issue(`"number":7,"title":"t","body":"b","url":"https://github.com/o/r/issues/7\u000b"`, ""), "has control or direction-changing characters"},
-		{"pr url not on github.com", issue(ok, "{"+withPR(`{"url":"javascript:1","state":"OPEN","merged":false}`)+"}"), "is not under https://github.com/"},
-		{"hidden sub-issue", issue(ok, "null"), "read 0 of 1 sub-issues"},
-		{"more sub-issues than read", `{"data":{"search":{"nodes":[{"__typename":"Issue",` + ok + `,"subIssuesSummary":{"total":2,"completed":0},"subIssues":{"nodes":[{` + strings.Replace(withPR(""), `"totalCount":1`, `"totalCount":0`, 1) + `}]}}]}}}`, "read 1 of 2 sub-issues"},
-		{"more closing PRs than read", issue(ok, "{"+strings.Replace(withPR(`{"url":"https://github.com/o/r/pull/9","state":"OPEN","merged":false}`), `"totalCount":1`, `"totalCount":11`, 1)+"}"), "11 closing pull requests, more than the 10"},
-		{"hidden closing PR", issue(ok, "{"+withPR("null")+"}"), "read 0 of 1 closing pull requests"},
-		{"unknown node type", `{"data":{"search":{"nodes":[{"__typename":"Discussion"}]}}}`, `unexpected type "Discussion"`},
+		{"no issues", nil, [][]int{}, map[int][]int{}, nil},
+		{"none has sub-issues", []githubtest.Issue{is(1), is(2)}, [][]int{}, map[int][]int{}, []int{1, 2}},
+		{"some have", []githubtest.Issue{is(5), is(4, sub(40), sub(41)), is(3), is(2, sub(20)), is(1)},
+			[][]int{{4, 2}}, map[int][]int{4: {40, 41}, 2: {20}}, []int{5, 4, 3, 2, 1}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := githubtest.New(t, "o/r")
-			fake.SetRaw(githubtest.OpIssueList, tt.body)
-			_, err := client(t, fake).ListIssues(context.Background(), repo, "")
+			fake.SetIssues(tt.in...)
+			got, err := client(t, fake).ListIssues(context.Background(), repo, "is:open")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r := fake.SubIssueReads(); len(r) != len(tt.reads) || len(r) > 0 && !reflect.DeepEqual(r, tt.reads) {
+				t.Errorf("sub-issue reads = %v, want %v", r, tt.reads)
+			}
+			var order []int
+			subs := map[int][]int{}
+			for _, g := range got {
+				order = append(order, g.Number)
+				for _, s := range g.SubIssues {
+					subs[g.Number] = append(subs[g.Number], s.Number)
+				}
+			}
+			if !reflect.DeepEqual(order, tt.order) || !reflect.DeepEqual(subs, tt.want) {
+				t.Errorf("got %v with sub-issues %v, want %v with %v", order, subs, tt.order, tt.want)
+			}
+		})
+	}
+}
+
+// The state changes between the two queries: the sub-issues are the ones of
+// the second, checked against the total of the second.
+func TestListIssuesSubIssuesChangeBetweenQueries(t *testing.T) {
+	with := func(subs ...int) githubtest.Issue {
+		is := githubtest.Issue{Number: 1, Title: "t", URL: "https://github.com/o/r/issues/1"}
+		for _, n := range subs {
+			is.SubIssues = append(is.SubIssues, githubtest.SubIssue{Number: n, Title: "s", State: githubtest.IssueOpen})
+		}
+		return is
+	}
+	tests := []struct {
+		name          string
+		before, after []githubtest.Issue
+		want          int
+		err           string
+	}{
+		{"one is added", []githubtest.Issue{with(2)}, []githubtest.Issue{with(2, 3)}, 2, ""},
+		{"one is removed", []githubtest.Issue{with(2, 3)}, []githubtest.Issue{with(2)}, 1, ""},
+		{"the last is removed", []githubtest.Issue{with(2)}, []githubtest.Issue{with()}, 0, ""},
+		{"the issue is gone", []githubtest.Issue{with(2)}, nil, 0, "Could not resolve to a node"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := githubtest.New(t, "o/r")
+			fake.SetIssues(tt.before...)
+			fake.AfterIssueList(func() { fake.SetIssues(tt.after...) })
+			got, err := client(t, fake).ListIssues(context.Background(), repo, "is:open")
+			if tt.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.err) || got != nil {
+					t.Errorf("got %v, %v, want an error with %q", got, err, tt.err)
+				}
+				return
+			}
+			if err != nil || len(got) != 1 || len(got[0].SubIssues) != tt.want {
+				t.Errorf("got %+v, %v, want %d sub-issues", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestListIssuesFailsWhenSubIssuesCanNotBeRead(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1, Title: "t", URL: "https://github.com/o/r/issues/1",
+		SubIssues: []githubtest.SubIssue{{Number: 2, Title: "s", State: githubtest.IssueOpen}}})
+	fake.AfterIssueList(func() { fake.FailNext("POST", "/graphql", 502) })
+	got, err := client(t, fake).ListIssues(context.Background(), repo, "is:open")
+	if err == nil || !strings.Contains(err.Error(), "list sub-issues of o/r") || got != nil {
+		t.Errorf("got %v, %v, want an error", got, err)
+	}
+}
+
+func TestListIssuesBrokenResponse(t *testing.T) {
+	list := func(fields, counts string) string {
+		return `{"data":{"search":{"nodes":[{"__typename":"Issue",` + fields + `,` + counts + `}]}}}`
+	}
+	const (
+		ok    = `"id":"I_7","number":7,"title":"t","body":"b","url":"https://github.com/o/r/issues/7"`
+		some  = `"subIssuesSummary":{"total":1},"subIssues":{"totalCount":1}`
+		noPRs = `{"number":8,"title":"s","state":"OPEN","closedByPullRequestsReferences":{"totalCount":0,"nodes":[]}}`
+	)
+	issue := func(fields string) string { return list(fields, some) }
+	// subs is the answer to the second query.
+	subs := func(total int, nodes string) string {
+		return fmt.Sprintf(`{"data":{"nodes":[{"id":"I_7","subIssuesSummary":{"total":%d},"subIssues":{"nodes":[%s]}}]}}`, total, nodes)
+	}
+	withPR := func(count int, p string) string {
+		return subs(1, fmt.Sprintf(`{"number":8,"title":"s","state":"OPEN","closedByPullRequestsReferences":{"totalCount":%d,"nodes":[%s]}}`, count, p))
+	}
+	tests := []struct {
+		name, list, subs, want string
+	}{
+		{"unknown pr state", issue(ok), withPR(1, `{"url":"https://github.com/o/r/pull/9","state":"DRAFT","merged":false}`), `pull request https://github.com/o/r/pull/9: unknown state "DRAFT"`},
+		{"pr without state and a control character in the url", issue(ok), withPR(1, `{"url":"https://github.com/o/r/pull/9\u000b"}`), "has control or direction-changing characters"},
+		{"pr without state", issue(ok), withPR(1, `{"url":"https://github.com/o/r/pull/9"}`), "pull request https://github.com/o/r/pull/9: no state"},
+		{"unknown sub-issue state", issue(ok), subs(1, `{"number":8,"title":"s","state":"X","closedByPullRequestsReferences":{"totalCount":0,"nodes":[]}}`), `issue #7: sub-issue #8: unknown state "X"`},
+		{"issue without title", issue(`"id":"I_7","number":7,"body":"b","url":"https://github.com/o/r/issues/7"`), "", "issue #7: no title"},
+		{"issue without url", issue(`"id":"I_7","number":7,"title":"t","body":"b"`), "", "issue #7: no url"},
+		{"issue without number", issue(`"id":"I_7","title":"t","body":"b","url":"https://github.com/o/r/issues/7"`), "", "an issue has no number"},
+		{"issue without id", issue(`"number":7,"title":"t","body":"b","url":"https://github.com/o/r/issues/7"`), "", "issue #7: no id"},
+		{"issue without a summary", list(ok, `"subIssues":{"totalCount":0}`), "", "issue #7: no number of sub-issues"},
+		{"issue without a total", list(ok, `"subIssuesSummary":{},"subIssues":{"totalCount":0}`), "", "issue #7: no number of sub-issues"},
+		{"issue without a count", list(ok, `"subIssuesSummary":{"total":0},"subIssues":{}`), "", "issue #7: no number of sub-issues"},
+		{"sub-issue without number", issue(ok), subs(1, `{"title":"s"}`), "a sub-issue has no number"},
+		{"too many sub-issues", issue(ok), subs(51, ""), "issue #7: 51 sub-issues"},
+		{"issue url not on github.com", issue(`"id":"I_7","number":7,"title":"t","body":"b","url":"https://evil.example/x"`), "", "is not under https://github.com/"},
+		{"issue url with a control character", issue(`"id":"I_7","number":7,"title":"t","body":"b","url":"https://github.com/o/r/issues/7\u000b"`), "", "has control or direction-changing characters"},
+		{"pr url not on github.com", issue(ok), withPR(1, `{"url":"javascript:1","state":"OPEN","merged":false}`), "is not under https://github.com/"},
+		{"hidden sub-issue", issue(ok), subs(1, "null"), "read 0 of 1 sub-issues"},
+		{"more sub-issues than read", issue(ok), subs(2, noPRs), "read 1 of 2 sub-issues"},
+		{"summary of 0 but a sub-issue is there", list(ok, `"subIssuesSummary":{"total":0},"subIssues":{"totalCount":1}`), subs(0, noPRs), "read 1 of 0 sub-issues"},
+		{"summary of 1 but no sub-issue is there", list(ok, `"subIssuesSummary":{"total":1},"subIssues":{"totalCount":0}`), subs(1, ""), "read 0 of 1 sub-issues"},
+		{"more closing PRs than read", issue(ok), withPR(11, `{"url":"https://github.com/o/r/pull/9","state":"OPEN","merged":false}`), "11 closing pull requests, more than the 10"},
+		{"hidden closing PR", issue(ok), withPR(1, "null"), "read 0 of 1 closing pull requests"},
+		{"unknown node type", `{"data":{"search":{"nodes":[{"__typename":"Discussion"}]}}}`, "", `unexpected type "Discussion"`},
+		{"null in the second answer", issue(ok), `{"data":{"nodes":[null]}}`, "issue #7: not in the response"},
+		{"not an issue in the second answer", issue(ok), `{"data":{"nodes":[{}]}}`, "issue #7: not in the response"},
+		{"another issue in the second answer", issue(ok), `{"data":{"nodes":[{"id":"I_9","subIssuesSummary":{"total":0},"subIssues":{"nodes":[]}}]}}`, "issue #7: not in the response"},
+		{"too few in the second answer", issue(ok), `{"data":{"nodes":[]}}`, "asked for 1 issues, got 0"},
+		{"no nodes in the second answer", issue(ok), `{"data":{}}`, "asked for 1 issues, got 0"},
+		{"no sub-issues in the second answer", issue(ok), `{"data":{"nodes":[{"id":"I_7","subIssuesSummary":{"total":0}}]}}`, "issue #7: no sub-issues"},
+		{"no total in the second answer", issue(ok), `{"data":{"nodes":[{"id":"I_7","subIssuesSummary":{},"subIssues":{"nodes":[]}}]}}`, "issue #7: no sub-issues"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := githubtest.New(t, "o/r")
+			fake.SetRaw(githubtest.OpIssueList, tt.list)
+			if tt.subs != "" {
+				fake.SetRaw(githubtest.OpSubIssues, tt.subs)
+			}
+			got, err := client(t, fake).ListIssues(context.Background(), repo, "")
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %q, want it to contain %q", err, tt.want)
+			}
+			if got != nil {
+				t.Errorf("got %v with the error", got)
+			}
+			if n := len(fake.SubIssueReads()); (n > 0) != (tt.subs != "") {
+				t.Errorf("%d reads of sub-issues", n)
 			}
 		})
 	}

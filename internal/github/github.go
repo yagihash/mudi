@@ -19,7 +19,7 @@ import (
 	"github.com/yagihash/mudi/internal/textsafe"
 )
 
-// The list is read in one query and is not paged, so each level is capped.
+// The list is read without paging, so each level is capped.
 // A search that matches more than maxIssues issues shows the first
 // maxIssues. Below that, a list is never cut silently: an issue whose
 // subIssuesSummary.total is not the number of sub-issues read (more than
@@ -33,33 +33,60 @@ const (
 	maxClosingPRs = 10
 )
 
-// OpIssueList is the name of the query. The fake GitHub tells queries apart
-// by it.
+// OpIssueList is the name of the query that lists the issues. The fake GitHub
+// tells queries apart by it.
 const OpIssueList = "MudiIssueList"
+
+// OpSubIssues is the name of the query that reads the sub-issues of the
+// listed issues that have some.
+const OpSubIssues = "MudiSubIssues"
 
 // OpIssueParent is the name of the query that reads an issue's parent.
 const OpIssueParent = "MudiIssueParent"
 
+// The list is read in two queries because GitHub charges a query for the sizes
+// it asks for (first:), not for what comes back. Sub-issues and their closing
+// pull requests nested in the search cost 1 + 100 + 100*50 requests, 51 points
+// of the 5,000 an hour that the user's every tool shares. Apart, the search
+// costs 1 point, and the sub-issues about half a point for each issue that has
+// some.
+//
+// The search reads how many sub-issues an issue has in two ways, only to tell
+// which issues to ask about: see mayHaveSubIssues.
 var issueListQuery = fmt.Sprintf(`query %s($q: String!) {
   search(type: ISSUE_ADVANCED, query: $q, first: %d) {
     nodes {
       __typename
       ... on Issue {
-        number title body url
-        subIssuesSummary { total completed }
-        subIssues(first: %d) {
-          nodes {
-            number title state
-            closedByPullRequestsReferences(first: %d, includeClosedPrs: true) {
-              totalCount
-              nodes { url title state merged }
-            }
+        id number title body url
+        subIssuesSummary { total }
+        subIssues { totalCount }
+      }
+    }
+  }
+}`, OpIssueList, maxIssues)
+
+// subIssuesQuery reads subIssuesSummary again, so that the number of
+// sub-issues read is checked against a total of the same response: sub-issues
+// can come and go between the two queries. nodes takes up to 100 ids, which
+// maxIssues does not exceed.
+var subIssuesQuery = fmt.Sprintf(`query %s($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on Issue {
+      id
+      subIssuesSummary { total }
+      subIssues(first: %d) {
+        nodes {
+          number title state
+          closedByPullRequestsReferences(first: %d, includeClosedPrs: true) {
+            totalCount
+            nodes { url title state merged }
           }
         }
       }
     }
   }
-}`, OpIssueList, maxIssues, maxSubIssues, maxClosingPRs)
+}`, OpSubIssues, maxSubIssues, maxClosingPRs)
 
 // Options configures a Client. The zero value takes the host from gh's
 // configuration and reads the token from gh (auth.TokenForHost), again every
@@ -135,17 +162,28 @@ type response struct {
 
 type issueNode struct {
 	Typename  string  `json:"__typename"`
+	ID        *string `json:"id"`
 	Number    *int    `json:"number"`
 	Title     *string `json:"title"`
 	Body      *string `json:"body"`
 	URL       *string `json:"url"`
 	SubIssues *struct {
+		TotalCount *int `json:"totalCount"`
+	} `json:"subIssues"`
+	SubIssuesSummary *subIssuesSummary `json:"subIssuesSummary"`
+}
+
+type subIssuesSummary struct {
+	Total *int `json:"total"`
+}
+
+// subIssuesNode is an issue in the answer of subIssuesQuery.
+type subIssuesNode struct {
+	ID        *string `json:"id"`
+	SubIssues *struct {
 		Nodes []*subNode
 	} `json:"subIssues"`
-	SubIssuesSummary *struct {
-		Total     int
-		Completed int
-	} `json:"subIssuesSummary"`
+	SubIssuesSummary *subIssuesSummary `json:"subIssuesSummary"`
 }
 
 type subNode struct {
@@ -177,6 +215,8 @@ func (c *Client) ListIssues(ctx context.Context, repo config.Repo, query string)
 		return nil, fmt.Errorf("list issues of %s: %w", repo, err)
 	}
 	issues := make([]state.Issue, 0, len(resp.Search.Nodes))
+	var ids []string // of the issues to read the sub-issues of
+	var at []int     // the index in issues of each of ids
 	for i, n := range resp.Search.Nodes {
 		// A search for issues can also return pull requests, and a node can
 		// be null when it is not visible.
@@ -187,10 +227,40 @@ func (c *Client) ListIssues(ctx context.Context, repo config.Repo, query string)
 		if err != nil {
 			return nil, fmt.Errorf("list issues of %s: result %d: %w", repo, i, err)
 		}
+		if n.mayHaveSubIssues() {
+			ids, at = append(ids, *n.ID), append(at, len(issues))
+		}
 		issues = append(issues, is)
+	}
+	if len(ids) == 0 {
+		return issues, nil
+	}
+	// An issue whose sub-issues can not be read is an error, never an issue
+	// without sub-issues: that would put it in another section of the screen,
+	// and could get its worktree swept.
+	var subs struct{ Nodes []*subIssuesNode }
+	if err := c.gql.DoWithContext(ctx, subIssuesQuery, map[string]any{"ids": ids}, &subs); err != nil {
+		return nil, fmt.Errorf("list sub-issues of %s: %w", repo, err)
+	}
+	if len(subs.Nodes) != len(ids) {
+		return nil, fmt.Errorf("list sub-issues of %s: asked for %d issues, got %d", repo, len(ids), len(subs.Nodes))
+	}
+	// The answer is in the order of ids.
+	for i, n := range subs.Nodes {
+		is := &issues[at[i]]
+		if n == nil || n.ID == nil || *n.ID != ids[i] {
+			return nil, fmt.Errorf("list sub-issues of %s: issue #%d: not in the response", repo, is.Number)
+		}
+		var err error
+		if is.SubIssues, err = n.subIssues(); err != nil {
+			return nil, fmt.Errorf("list sub-issues of %s: issue #%d: %w", repo, is.Number, err)
+		}
 	}
 	return issues, nil
 }
+
+// issue checks the fields of a search result. Its sub-issues are not read
+// yet.
 
 func (n *issueNode) issue() (state.Issue, error) {
 	if n.Typename != "Issue" {
@@ -207,35 +277,52 @@ func (n *issueNode) issue() (state.Issue, error) {
 		return state.Issue{}, fmt.Errorf("issue #%d: no body", num)
 	case n.URL == nil:
 		return state.Issue{}, fmt.Errorf("issue #%d: no url", num)
-	case n.SubIssues == nil || n.SubIssuesSummary == nil:
-		return state.Issue{}, fmt.Errorf("issue #%d: no sub-issues", num)
+	case n.ID == nil:
+		return state.Issue{}, fmt.Errorf("issue #%d: no id", num)
+	case n.SubIssues == nil || n.SubIssues.TotalCount == nil || n.SubIssuesSummary == nil || n.SubIssuesSummary.Total == nil:
+		return state.Issue{}, fmt.Errorf("issue #%d: no number of sub-issues", num)
 	}
 	if err := checkURL(*n.URL); err != nil {
 		return state.Issue{}, fmt.Errorf("issue #%d: %w", num, err)
 	}
-	if n.SubIssuesSummary.Total > maxSubIssues {
-		return state.Issue{}, fmt.Errorf("issue #%d: %d sub-issues, more than the %d mudi reads", num, n.SubIssuesSummary.Total, maxSubIssues)
-	}
-	is := state.Issue{
+	return state.Issue{
 		Number: num,
 		Title:  textsafe.Line(*n.Title),
 		Body:   textsafe.Multiline(*n.Body),
 		URL:    *n.URL,
+	}, nil
+}
+
+// mayHaveSubIssues reports whether to read the sub-issues of a node that
+// issue accepted. Either count is enough: when GitHub's two counts disagree,
+// the issue is not taken for one without sub-issues on the word of one.
+func (n *issueNode) mayHaveSubIssues() bool {
+	return *n.SubIssuesSummary.Total != 0 || *n.SubIssues.TotalCount != 0
+}
+
+func (n *subIssuesNode) subIssues() ([]state.SubIssue, error) {
+	if n.SubIssues == nil || n.SubIssuesSummary == nil || n.SubIssuesSummary.Total == nil {
+		return nil, fmt.Errorf("no sub-issues")
 	}
+	total := *n.SubIssuesSummary.Total
+	if total > maxSubIssues {
+		return nil, fmt.Errorf("%d sub-issues, more than the %d mudi reads", total, maxSubIssues)
+	}
+	var subs []state.SubIssue
 	for _, sn := range n.SubIssues.Nodes {
 		if sn == nil {
 			continue // not visible; caught by the count check below
 		}
 		sub, err := sn.subIssue()
 		if err != nil {
-			return state.Issue{}, fmt.Errorf("issue #%d: %w", num, err)
+			return nil, err
 		}
-		is.SubIssues = append(is.SubIssues, sub)
+		subs = append(subs, sub)
 	}
-	if len(is.SubIssues) != n.SubIssuesSummary.Total {
-		return state.Issue{}, fmt.Errorf("issue #%d: read %d of %d sub-issues (some are not visible)", num, len(is.SubIssues), n.SubIssuesSummary.Total)
+	if len(subs) != total {
+		return nil, fmt.Errorf("read %d of %d sub-issues (some are not visible)", len(subs), total)
 	}
-	return is, nil
+	return subs, nil
 }
 
 func (n *subNode) subIssue() (state.SubIssue, error) {
