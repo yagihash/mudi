@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.13.0](https://github.com/yagihash/mudi/compare/v0.12.1...v0.13.0) - 2026-12-23
+
+### Features
+- feat: draft new issues with Claude from the screen by @yagihash in https://github.com/yagihash/mudi/pull/224
+### Dependencies
+- fix(deps): update module github.com/charmbracelet/x/ansi to v0.12.1 by @renovate[bot] in https://github.com/yagihash/mudi/pull/222
+
 ## [v0.12.1](https://github.com/yagihash/mudi/compare/v0.12.0...v0.12.1) - 2026-12-22
 
 ### Bug Fixes
