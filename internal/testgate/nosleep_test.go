@@ -25,6 +25,7 @@ var allowed = map[string]struct {
 }{
 	"cmd/mudi/screen_test.go":          {1, "pump.until polls the screen's View under a deadline while no command is pending"},
 	"internal/actions/actions_test.go": {3, "waitKind, waitCalls and waitEnded poll a session's state under a deadline"},
+	"internal/launch/draft_test.go":    {1, "wait polls the state of the draft under a deadline"},
 	"internal/launch/launch_test.go":   {3, "waitKind-style polls of a session record under a deadline"},
 	"internal/launch/main_test.go":     {2, "reaping polls whether the runner groups are gone, under a deadline"},
 	"internal/launch/queue_test.go":    {1, "waitCalls polls the fake claude's call log under a deadline"},

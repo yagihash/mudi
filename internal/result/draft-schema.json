@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["question", "draft"]
+    },
+    "question": {
+      "type": "string",
+      "description": "status=question: what to ask the user, in Markdown."
+    },
+    "title": {
+      "type": "string",
+      "description": "status=draft: the title of the issue, one line."
+    },
+    "body": {
+      "type": "string",
+      "description": "status=draft: the body of the issue, in Markdown."
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "status=draft: what you decided although the user did not say it, one short sentence each; empty when there is nothing."
+    }
+  },
+  "required": ["status"],
+  "additionalProperties": false
+}

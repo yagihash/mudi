@@ -71,44 +71,83 @@ func (m Model) planLines() []string {
 	return planMarkdown(text, m.rowWidth())
 }
 
-// maxScroll is the largest scroll that still shows the end of the plan.
-func (m Model) maxScroll() int {
+// reading is a full-screen screen for reading a text and deciding on it with a
+// key: the plan and the draft are drawn with it. in is the input on the
+// message line, nil when it is closed.
+type reading struct {
+	top    string // the top line
+	about  string // what the screen asks
+	msg    string // the message line while in is closed
+	keys   string // the key line
+	in     *input
+	body   []string
+	scroll int
+}
+
+// planReading is the plan screen as a reading.
+func (m Model) planReading() reading {
+	p := m.planScreen()
+	return reading{top: m.planTopLine(), about: planAbout, msg: m.messageText(), keys: m.planKeyLine(),
+		in: p.input, body: m.planLines(), scroll: p.scroll}
+}
+
+// readingMaxScroll is the largest scroll that still shows the end of the text.
+func (m Model) readingMaxScroll(r reading) int {
 	h := m.planBodyHeight()
 	if h == 0 {
 		return 0
 	}
-	return max(len(m.planLines())-h, 0)
+	return max(len(r.body)-h, 0)
 }
 
-// renderPlan draws the plan screen and says where the caret of the input of
-// the changes is on it; nil when the input is closed.
-func (m Model) renderPlan() (string, *caretPos) {
-	p := m.planScreen()
-	all := m.planLines()
+// readingScroll is where the text of r is scrolled to after the key k; ok is
+// false for a key that does not scroll.
+func (m Model) readingScroll(r reading, k string) (to int, ok bool) {
+	page, last := max(m.planBodyHeight()-1, 1), m.readingMaxScroll(r)
+	from := min(r.scroll, last)
+	switch k {
+	case "j", "down":
+		from++
+	case "k", "up":
+		from--
+	case "pgdown":
+		from += page
+	case "pgup":
+		from -= page
+	default:
+		return r.scroll, false
+	}
+	return min(max(from, 0), last), true
+}
+
+// renderReading draws the screen and says where the caret of its input is on
+// it; nil when the input is closed.
+func (m Model) renderReading(r reading) (string, *caretPos) {
+	all := r.body
 	lines, start := all, 0
 	if h := m.planBodyHeight(); h > 0 {
-		start = min(p.scroll, m.maxScroll())
+		start = min(r.scroll, m.readingMaxScroll(r))
 		lines = all[start:min(start+h, len(all))]
 		for len(lines) < h {
 			lines = append(lines, "")
 		}
 	}
 	shown := min(len(all)-start, len(lines))
-	msg := []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(m.messageText())}
+	msg := []string{lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(r.msg)}
 	var at *caretPos
-	if p.input != nil {
+	if r.in != nil {
 		var c caretPos
-		msg, c = m.inputBlock(p.input)
+		msg, c = m.inputBlock(r.in)
 		at = &c
 	}
-	out := []string{m.planTopLine(), lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(paint(toneMuted, planAbout)), ""}
+	out := []string{r.top, lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(paint(toneMuted, r.about)), ""}
 	out = append(out, lines...)
 	out = append(out, m.rangeLine(start+1, start+shown, len(all)))
 	if at != nil {
 		at.row += len(out)
 	}
 	out = append(out, msg...)
-	out = append(out, m.planKeyLine())
+	out = append(out, r.keys)
 	out, at = m.lastLines(out, at)
 	return strings.Join(out, "\n"), at
 }
@@ -150,25 +189,17 @@ func (m Model) updatePlan(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	if p.input != nil {
 		return m.updatePlanInput(msg)
 	}
-	page := max(m.planBodyHeight()-1, 1)
-	scroll := func(to int) {
+	if to, ok := m.readingScroll(m.planReading(), msg.String()); ok {
 		next := *p
-		next.scroll = min(max(to, 0), m.maxScroll())
+		next.scroll = to
 		m.screen = &next
+		return m, nil
 	}
 	switch msg.String() {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "esc":
 		m.screen = nil
-	case "j", "down":
-		scroll(p.scroll + 1)
-	case "k", "up":
-		scroll(p.scroll - 1)
-	case "pgdown":
-		scroll(p.scroll + page)
-	case "pgup":
-		scroll(p.scroll - page)
 	case "a":
 		return m.planOperation(func(acts Actions, n int) actedMsg {
 			err := acts.Approve(context.Background(), n)

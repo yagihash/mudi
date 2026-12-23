@@ -107,6 +107,8 @@ type Options struct {
 type Client struct {
 	gql  *api.GraphQLClient
 	rest *api.RESTClient
+	// raw and match are rest with another Accept header, for Read.
+	raw, match *api.RESTClient
 }
 
 // NewClient makes a Client. It fails when there is no token.
@@ -151,7 +153,18 @@ func NewClient(opts Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{gql: gql, rest: rest}, nil
+	c := &Client{gql: gql, rest: rest}
+	for accept, to := range map[string]**api.RESTClient{
+		"application/vnd.github.raw+json":        &c.raw,
+		"application/vnd.github.text-match+json": &c.match,
+	} {
+		ro := co
+		ro.Headers = map[string]string{"Accept": accept}
+		if *to, err = api.NewRESTClient(ro); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
 }
 
 type response struct {

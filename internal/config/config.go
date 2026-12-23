@@ -22,7 +22,8 @@ import (
 const (
 	DefaultQuery       = "is:open assignee:@me no:parent-issue"
 	DefaultMaxSessions = 3
-	// Me stands for the user the token belongs to in sub_issue_assignees.
+	// Me stands for the user the token belongs to in issue_assignees and
+	// sub_issue_assignees.
 	Me = "@me"
 )
 
@@ -68,13 +69,16 @@ type Config struct {
 	Query       string
 	MaxSessions int
 	Model       Model
-	SubIssue    SubIssue
+	// Issue is what an issue made from a draft is given, SubIssue what a
+	// sub-issue a session proposes is given.
+	Issue    IssueFields
+	SubIssue IssueFields
 }
 
-// SubIssue is what a sub-issue mudi creates is given when it is created.
+// IssueFields is what an issue mudi creates is given when it is created.
 // Labels and Assignees are names as GitHub knows them; an assignee of Me is
 // the user the token belongs to. Empty lists give none.
-type SubIssue struct {
+type IssueFields struct {
 	Labels    []string
 	Assignees []string
 }
@@ -84,14 +88,17 @@ type raw struct {
 	Query             *string   `toml:"query"`
 	MaxSessions       *int      `toml:"max_sessions"`
 	Model             *string   `toml:"model"`
+	IssueLabels       *[]string `toml:"issue_labels"`
+	IssueAssignees    *[]string `toml:"issue_assignees"`
 	SubIssueLabels    *[]string `toml:"sub_issue_labels"`
 	SubIssueAssignees *[]string `toml:"sub_issue_assignees"`
 }
 
-// Defaults returns the configuration used when there is no file. A sub-issue
-// is assigned to the user running mudi and has no labels.
+// Defaults returns the configuration used when there is no file. An issue
+// mudi creates is assigned to the user running mudi and has no labels.
 func Defaults() Config {
-	return Config{Query: DefaultQuery, MaxSessions: DefaultMaxSessions, SubIssue: SubIssue{Assignees: []string{Me}}}
+	return Config{Query: DefaultQuery, MaxSessions: DefaultMaxSessions,
+		Issue: IssueFields{Assignees: []string{Me}}, SubIssue: IssueFields{Assignees: []string{Me}}}
 }
 
 // Path returns the config file path: $XDG_CONFIG_HOME/mudi/config.toml, or
@@ -165,18 +172,24 @@ func Parse(data []byte) (Config, error) {
 	if r.Model != nil && *r.Model != "" {
 		c.Model = Model{name: *r.Model, set: true}
 	}
-	if r.SubIssueLabels != nil {
-		if err := checkNames(*r.SubIssueLabels); err != nil {
-			return Config{}, fmt.Errorf("sub_issue_labels: %w", err)
+	for _, l := range []struct {
+		key  string
+		from *[]string
+		to   *[]string
+	}{
+		{"issue_labels", r.IssueLabels, &c.Issue.Labels},
+		{"issue_assignees", r.IssueAssignees, &c.Issue.Assignees},
+		{"sub_issue_labels", r.SubIssueLabels, &c.SubIssue.Labels},
+		{"sub_issue_assignees", r.SubIssueAssignees, &c.SubIssue.Assignees},
+	} {
+		if l.from == nil {
+			continue
 		}
-		c.SubIssue.Labels = *r.SubIssueLabels
-	}
-	if r.SubIssueAssignees != nil {
-		if err := checkNames(*r.SubIssueAssignees); err != nil {
-			return Config{}, fmt.Errorf("sub_issue_assignees: %w", err)
+		if err := checkNames(*l.from); err != nil {
+			return Config{}, fmt.Errorf("%s: %w", l.key, err)
 		}
-		// An empty list, written out, means no assignee.
-		c.SubIssue.Assignees = *r.SubIssueAssignees
+		// An empty list, written out, replaces the default: no assignee.
+		*l.to = *l.from
 	}
 	return c, nil
 }

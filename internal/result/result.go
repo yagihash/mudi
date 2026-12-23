@@ -49,6 +49,15 @@ const (
 	Unclear    Outcome = "unclear"
 )
 
+// Draft is an issue Claude wrote from the user's request, for the user to read
+// before mudi creates it. Assumptions is what Claude decided without the user
+// having said so.
+type Draft struct {
+	Title       string
+	Body        string
+	Assumptions []string
+}
+
 // Done reports that the session finished. WaitingFor is what the session
 // waits for before the work can go on (another piece of work, an outside
 // event, a date); empty when it waits for nothing.
@@ -63,6 +72,7 @@ type Done struct {
 func (Question) isResult()  {}
 func (SubIssues) isResult() {}
 func (Done) isResult()      {}
+func (Draft) isResult()     {}
 
 type rawSubIssue struct {
 	Title *string `json:"title"`
@@ -190,8 +200,18 @@ func (r raw) rejectForeign() error {
 }
 
 // ParseStreamLine parses the final `{"type":"result",...}` line of
-// `--output-format stream-json`.
+// `--output-format stream-json` of a session that handles an issue.
 func ParseStreamLine(line []byte) (Result, error) {
+	out, err := structuredOutput(line)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(out)
+}
+
+// structuredOutput is the structured_output of a final result line, or why
+// there is none.
+func structuredOutput(line []byte) ([]byte, error) {
 	var l struct {
 		Type             string          `json:"type"`
 		Subtype          string          `json:"subtype"`
@@ -216,7 +236,7 @@ func ParseStreamLine(line []byte) (Result, error) {
 	if len(l.StructuredOutput) == 0 || string(l.StructuredOutput) == "null" {
 		return nil, errors.New("result: result line has no structured_output")
 	}
-	return Parse(l.StructuredOutput)
+	return l.StructuredOutput, nil
 }
 
 // maxDetail bounds how much of claude's own failure text goes in an error.

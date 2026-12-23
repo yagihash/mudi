@@ -132,15 +132,9 @@ func (o Options) check() error {
 // live runner is not started over, a queued session only by the queue, a
 // rejected plan not at all, and a run that resumes needs a session id.
 func startLocked(o Options, prev session.Record, hasPrev, fromQueue bool) error {
-	exe := o.Exe
-	if exe == "" {
-		var err error
-		if exe, err = os.Executable(); err != nil {
-			return fmt.Errorf("launch: %w", err)
-		}
-	}
-	if _, err := exec.LookPath("claude"); err != nil {
-		return fmt.Errorf("launch: %w", err)
+	exe, err := runnerExe(o.Exe)
+	if err != nil {
+		return err
 	}
 	if hasPrev && prev.Busy() {
 		return runner.ErrAlreadyRunning
@@ -155,14 +149,37 @@ func startLocked(o Options, prev session.Record, hasPrev, fromQueue bool) error 
 		return errNothingToResume
 	}
 
+	return spawn(exe, Args(o.Options), o.Worktree)
+}
+
+// runnerExe is the program to run as the runner: exe, or mudi's own executable
+// when it is empty. It fails when there is no claude to run.
+func runnerExe(exe string) (string, error) {
+	if _, err := exec.LookPath("claude"); err != nil {
+		return "", fmt.Errorf("launch: %w", err)
+	}
+	if exe != "" {
+		return exe, nil
+	}
+	own, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("launch: %w", err)
+	}
+	return own, nil
+}
+
+// spawn runs exe with args as the detached runner of worktree, and returns
+// once it has recorded itself (or already ended). The caller holds the
+// worktree's lock.
+func spawn(exe string, args []string, worktree string) error {
 	// A request to stop left from before (the session ended on its own as it
 	// was asked to stop) is not for this run.
-	if err := session.ClearStop(o.Worktree); err != nil {
+	if err := session.ClearStop(worktree); err != nil {
 		return fmt.Errorf("launch: %w", err)
 	}
-	before := touch(o.Worktree)
-	cmd := exec.Command(exe, Args(o.Options)...)
-	cmd.Dir = o.Worktree
+	before := touch(worktree)
+	cmd := exec.Command(exe, args...)
+	cmd.Dir = worktree
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("launch: %w", err)
@@ -184,12 +201,12 @@ func startLocked(o Options, prev session.Record, hasPrev, fromQueue bool) error 
 			// is recorded as such; that is not a failure to start. The record
 			// must be one this runner wrote: an error left by an earlier run
 			// says nothing about this one.
-			if rec, ok, _ := session.Load(o.Worktree); ok && rec.Error() != "" && touch(o.Worktree) != before {
+			if rec, ok, _ := session.Load(worktree); ok && rec.Error() != "" && touch(worktree) != before {
 				return nil
 			}
 			return fmt.Errorf("launch: runner exited before recording itself: %w", werr)
 		case <-tick.C:
-			if rec, ok, _ := session.Load(o.Worktree); ok && rec.PID() == pid {
+			if rec, ok, _ := session.Load(worktree); ok && rec.PID() == pid {
 				return nil
 			}
 		case <-deadline:

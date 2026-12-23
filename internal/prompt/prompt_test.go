@@ -58,3 +58,22 @@ func TestLoadRejectsNULAndInvalidUTF8(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadDraftHasItsOwnFileAndTheSameRules(t *testing.T) {
+	cfg := configIn(t, nil)
+	if got, err := LoadDraft(cfg); err != nil || got != DefaultDraft() || got == Default() {
+		t.Errorf("without a file: %v", err)
+	}
+	path := filepath.Join(filepath.Dir(cfg), DraftFileName)
+	for text, ok := range map[string]bool{"mine": true, " \n": false, "a\x00b": false, "\xff": false} {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := LoadDraft(cfg); (err == nil) != ok || (ok && got != text) {
+			t.Errorf("LoadDraft of %q = %q, %v", text, got, err)
+		}
+		if got, err := Load(cfg); err != nil || got != Default() {
+			t.Errorf("draft-prompt.md changed the prompt of sessions: %v", err)
+		}
+	}
+}

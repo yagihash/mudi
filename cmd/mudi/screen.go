@@ -82,6 +82,10 @@ func runScreen(stderr io.Writer, d screenDeps) int {
 	if err != nil {
 		return fail("%v", err)
 	}
+	draftSystem, err := prompt.LoadDraft(path)
+	if err != nil {
+		return fail("%v", err)
+	}
 	repo, err := config.ResolveRepo(d.Dir, cfg)
 	if err != nil {
 		return fail("%v", err)
@@ -102,6 +106,8 @@ func runScreen(stderr io.Writer, d screenDeps) int {
 			return sessionlog.Load(workspace.WorktreePath(d.DataDir, repo, is.Number))
 		},
 		Actions: actions.Actions{Queue: queue, Host: d.Host, SystemPrompt: system, Model: model, SubIssue: cfg.SubIssue, Status: client},
+		Drafts: launch.Drafts{DataDir: d.DataDir, Repo: repo, Host: d.Host, Exe: d.Exe,
+			SystemPrompt: draftSystem, Model: model, GitHub: client, Fields: cfg.Issue},
 	})
 	if err := d.Show(screen); err != nil {
 		return fail("%v", err)

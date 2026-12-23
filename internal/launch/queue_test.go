@@ -231,7 +231,7 @@ func TestQueuedRunKeepsTheSubIssueSettings(t *testing.T) {
 	e := newQueueEnv(t, done)
 	q := e.queue(1)
 	e.begin(q, 1, "go", false) // takes the only slot
-	sub := config.SubIssue{Labels: []string{"from-mudi"}, Assignees: []string{config.Me, "octocat"}}
+	sub := config.IssueFields{Labels: []string{"from-mudi"}, Assignees: []string{config.Me, "octocat"}}
 	queued, err := q.Begin(2, Options{Options: runner.Options{Prompt: "go", SystemPrompt: "sp", SubIssue: sub}})
 	if err != nil || !queued {
 		t.Fatalf("Begin = %v, %v", queued, err)

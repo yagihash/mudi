@@ -28,13 +28,14 @@ const (
 	loadManual                      // the user asked for it with r
 	loadAfterAction                 // an operation finished; its message stays
 	loadPeriodic                    // the timer asked for it (Options.Interval)
+	loadAfterCreate                 // like loadAfterAction, but GitHub is read again: an issue was created
 )
 
-// refreshKey marks the context of a read the user asked for with r.
+// refreshKey marks the context of a read that must not use kept issues.
 type refreshKey struct{}
 
 // Refresh says whether the read that ctx belongs to was asked for by the user
-// with r: a Lister that keeps something it read earlier (the issues of
+// with r, or follows the creation of an issue: a Lister that keeps something it read earlier (the issues of
 // GitHub) reads it again then, and may use what it has otherwise.
 func Refresh(ctx context.Context) bool {
 	v, _ := ctx.Value(refreshKey{}).(bool)
@@ -65,6 +66,7 @@ type loadedMsg struct {
 	issues []state.Issue
 	err    error
 	kind   loadKind
+	draft  state.Draft
 }
 
 // Options is what the screen shows besides the issues.
@@ -79,6 +81,8 @@ type Options struct {
 	Log func(state.Issue) ([]sessionlog.Entry, error)
 	// Actions does what enter and o ask for; nil means they do nothing.
 	Actions Actions
+	// Drafts is the draft of a new issue; nil means n does nothing.
+	Drafts Drafts
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 	// Interval is the time between the end of a read and the start of the
@@ -110,10 +114,12 @@ type Model struct {
 
 	// screen is what is open over the list: the text field of the message
 	// line (*input), the stop question on the message line (*confirmStop),
-	// the plan screen or the compose screen. nil when the list is shown. Only
+	// the plan screen, the compose screen or the draft screen. nil when the list is shown. Only
 	// one is open at a time.
 	screen screen
-	busy   bool // an operation runs; enter waits for it
+	// draft is the draft of a new issue as it was last read.
+	draft state.Draft
+	busy  bool // an operation runs; enter waits for it
 
 	// Reads never overlap: loading says one is running, and a read asked for
 	// meanwhile is kept in wanted (the strongest one) and started when the
@@ -149,15 +155,19 @@ func (m Model) Init() tea.Cmd { return m.read(loadAuto) }
 
 // read is the command of a read of the issues.
 func (m Model) read(kind loadKind) tea.Cmd {
-	list := m.list
+	list, drafts := m.list, m.opts.Drafts
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 		defer cancel()
-		if kind == loadManual {
+		if kind == loadManual || kind == loadAfterCreate {
 			ctx = WithRefresh(ctx)
 		}
 		issues, err := list(ctx)
-		return loadedMsg{issues: issues, err: err, kind: kind}
+		msg := loadedMsg{issues: issues, err: err, kind: kind}
+		if drafts != nil {
+			msg.draft = drafts.Load()
+		}
+		return msg
 	}
 }
 
@@ -166,7 +176,7 @@ func (m Model) read(kind loadKind) tea.Cmd {
 // Init, so two reads never run at once.
 func (m Model) load(kind loadKind) (Model, tea.Cmd) {
 	if m.loading {
-		if !m.hasWant || kind == loadManual || m.wanted == loadPeriodic {
+		if !m.hasWant || kind == loadManual || m.wanted == loadPeriodic || (kind == loadAfterCreate && m.wanted != loadManual) {
 			m.wanted = kind
 		}
 		m.hasWant = true
@@ -198,7 +208,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m = m.resized(msg.Width, msg.Height)
 	case loadedMsg:
-		m, logCmd := m.loaded(msg)
+		m, logCmd := m.withDraft(msg.draft).loaded(msg)
 		m, next := m.afterLoad()
 		return m, tea.Batch(logCmd, next)
 	case logMsg:
@@ -225,6 +235,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateCompose(msg)
 		case *planView:
 			return m.updatePlan(msg)
+		case *draftView:
+			return m.updateDraft(msg)
 		case *input:
 			return m.updateInput(msg)
 		case *confirmStop:
@@ -249,6 +261,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.enter()
 		case "s":
 			return m.askStop()
+		case "n":
+			return m.openDraft(), nil
 		case "o":
 			return m.open()
 		case "p":
@@ -288,7 +302,7 @@ func (m Model) loaded(msg loadedMsg) (Model, tea.Cmd) {
 	switch {
 	case msg.err != nil:
 		m.msg, m.msgTone = "could not read: "+oneLine(msg.err.Error()), toneAttention
-	case msg.kind == loadAfterAction:
+	case msg.kind == loadAfterAction || msg.kind == loadAfterCreate:
 		// keep the message of the operation
 	case msg.kind == loadPeriodic:
 		// the timer reads quietly: a message of the user's (an operation, a
@@ -441,9 +455,11 @@ func (m Model) render() string {
 func (m Model) draw() (string, *caretPos) {
 	switch m.screen.(type) {
 	case *composeView:
-		return m.renderCompose()
+		return m.renderTyping(m.composeTyping())
 	case *planView:
-		return m.renderPlan()
+		return m.renderReading(m.planReading())
+	case *draftView:
+		return m.renderDraft()
 	}
 	leftW, rightW := m.split()
 	lines, cursorLine := m.bodyLines(leftW)
@@ -552,8 +568,8 @@ func (m Model) sectionHeader(sec state.Section, width int) string {
 	return line
 }
 
-// screen is what is open over the list: *input, *confirmStop, *planView or
-// *composeView. A
+// screen is what is open over the list: *input, *confirmStop, *planView,
+// *composeView or *draftView. A
 // model holds one, so two can not be open together; keys and pastes go to it
 // from Update.
 type screen interface {

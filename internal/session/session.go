@@ -61,7 +61,7 @@ type QueuedRun struct {
 	SystemPrompt string
 	Model        string
 	// SubIssueLabels and SubIssueAssignees are what the sub-issues the
-	// session creates are given (config.SubIssue).
+	// session creates are given (config.IssueFields).
 	SubIssueLabels    []string
 	SubIssueAssignees []string
 	// Mode says whether the run continues the record's SessionID and whether
@@ -492,7 +492,7 @@ func Load(worktree string) (r Record, ok bool, err error) {
 		r.queued = &QueuedRun{At: q.At.UTC(), Prompt: q.Prompt, SystemPrompt: q.SystemPrompt, Model: q.Model, SubIssueLabels: q.SubIssueLabels, SubIssueAssignees: q.SubIssueAssignees, Mode: mode, Answer: ans}
 	}
 	if len(s.Result) > 0 {
-		res, err := result.Parse(s.Result)
+		res, err := decodeResult(s.Result)
 		if err != nil {
 			return Record{}, false, fmt.Errorf("session: corrupt record %s: %w", Path(worktree), err)
 		}
@@ -504,7 +504,19 @@ func Load(worktree string) (r Record, ok bool, err error) {
 	return r, true, nil
 }
 
-// encodeResult writes a validated result in the shape result.Parse reads.
+// decodeResult reads what encodeResult wrote.
+func decodeResult(b json.RawMessage) (result.Result, error) {
+	var head struct {
+		Status string `json:"status"`
+	}
+	if json.Unmarshal(b, &head) == nil && head.Status == "draft" {
+		return result.ParseDraft(b)
+	}
+	return result.Parse(b)
+}
+
+// encodeResult writes a validated result in the shape result.Parse (or
+// result.ParseDraft, for a draft) reads.
 func encodeResult(res result.Result) (json.RawMessage, error) {
 	type subIssue struct {
 		Title string `json:"title"`
@@ -527,6 +539,13 @@ func encodeResult(res result.Result) (json.RawMessage, error) {
 			Status    string     `json:"status"`
 			SubIssues []subIssue `json:"sub_issues"`
 		}{"sub_issues", subs}
+	case result.Draft:
+		v = struct {
+			Status      string   `json:"status"`
+			Title       string   `json:"title"`
+			Body        string   `json:"body"`
+			Assumptions []string `json:"assumptions"`
+		}{"draft", x.Title, x.Body, nonNil(x.Assumptions)}
 	case result.Done:
 		v = struct {
 			Status     string   `json:"status"`

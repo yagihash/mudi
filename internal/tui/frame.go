@@ -41,6 +41,9 @@ func (m Model) counts() string {
 		}
 	}
 	var parts []string
+	if d := m.draftStatus(); d != "" {
+		parts = append(parts, d)
+	}
 	if needs > 0 {
 		parts = append(parts, lipgloss.NewStyle().Bold(true).Foreground(colorYellow).Render(fmt.Sprintf("%d needs input", needs)))
 	}
@@ -108,11 +111,16 @@ func (m Model) keyLine() string {
 	keys := []string{
 		m.enterKey(),
 		m.stopKey(),
-		key("o") + " open",
-		key("p") + " PRs",
-		key("tab") + " switch",
-		key("j/k") + " move",
 	}
+	if m.opts.Drafts != nil {
+		keys = append(keys, m.draftKey())
+	}
+	keys = append(keys,
+		key("o")+" open",
+		key("p")+" PRs",
+		key("tab")+" switch",
+		key("j/k")+" move",
+	)
 	if _, rightW := m.split(); rightW > 0 { // < and > do nothing without the right side
 		keys = append(keys, key("</>")+" resize")
 	}

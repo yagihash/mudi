@@ -55,6 +55,12 @@ func DonePath(dataDir string, repo config.Repo, n int) string {
 	return filepath.Join(dataDir, "done", repo.Owner, repo.Name, fmt.Sprintf("issue-%d.json", n))
 }
 
+// DraftPath is the directory of the draft of a new issue of repo: claude runs
+// in it, and it holds the records of the draft.
+func DraftPath(dataDir string, repo config.Repo) string {
+	return filepath.Join(dataDir, "drafts", repo.Owner, repo.Name)
+}
+
 // EnsureClone clones url to ClonePath unless a clone is already there, and
 // returns the clone's path.
 func EnsureClone(ctx context.Context, dataDir string, repo config.Repo, url string) (string, error) {
