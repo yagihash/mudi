@@ -76,7 +76,14 @@ type actedMsg struct {
 	// reopenCompose is the compose screen to open again, with what the user
 	// typed, when a start, retry or answer fails.
 	reopenCompose *composeView
-	failed        string
+	// reopenDraft is the draft screen to open again when an operation on the
+	// draft fails.
+	reopenDraft *draftView
+	failed      string
+	// refresh says the read that follows must read GitHub again.
+	refresh bool
+	// openDraft says to open the draft screen once the operation is done.
+	openDraft bool
 }
 
 // openedMsg is the result of Open.
@@ -86,6 +93,9 @@ type openedMsg struct{ err error }
 // request (and the text field of a full-screen screen). It remembers the issue and the action it was opened
 // for, so a read of the issues under it changes nothing.
 type input struct {
+	// label is the prompt of an input that is not about an issue; when it is
+	// empty, number and action say the prompt.
+	label  string
 	number int
 	action state.Action
 	text   []rune
@@ -98,6 +108,9 @@ type input struct {
 }
 
 func (in *input) prompt() string {
+	if in.label != "" {
+		return in.label
+	}
 	if in.action == state.ActionOpenPlan {
 		return fmt.Sprintf("Request changes to the plan for #%d: ", in.number)
 	}
@@ -139,12 +152,20 @@ func (m Model) enter() (Model, tea.Cmd) {
 	return m, nil
 }
 
-// act is the only place an operation starts. It runs op in the background and
+// act and run are the only places an operation starts. It runs op in the background and
 // marks the screen busy until it is done, so a second enter can not send the
 // same thing twice. When it can not start (busy, or no Actions) it returns a
 // nil command and the model unchanged.
 func (m Model) act(working string, op func() actedMsg) (Model, tea.Cmd) {
-	if m.busy || m.opts.Actions == nil {
+	if m.opts.Actions == nil {
+		return m, nil
+	}
+	return m.run(working, op)
+}
+
+// run is act for an operation that is not one of Actions'.
+func (m Model) run(working string, op func() actedMsg) (Model, tea.Cmd) {
+	if m.busy {
 		return m, nil
 	}
 	m.busy = true
@@ -181,10 +202,19 @@ func (m Model) acted(msg actedMsg) (Model, tea.Cmd) {
 			p.input = &in
 			m.screen = &p
 		}
+		if msg.reopenDraft != nil {
+			m.screen = msg.reopenDraft.failed(m.msg)
+		}
 	} else {
 		m.msg, m.msgTone = msg.text, toneMuted
+		if msg.openDraft {
+			m = m.openDraft()
+		}
 	}
 	m.op = m.msg
+	if msg.refresh {
+		return m.load(loadAfterCreate)
+	}
 	return m.load(loadAfterAction)
 }
 
@@ -477,6 +507,9 @@ func (in *input) extraLines() int {
 func (m Model) openInput() *input {
 	if p := m.planScreen(); p != nil {
 		return p.input
+	}
+	if v := m.draftScreen(); v != nil {
+		return v.revision()
 	}
 	return m.listInput()
 }

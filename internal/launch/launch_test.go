@@ -758,12 +758,12 @@ func TestLockAfterTheWorktreeWasRemovedHoldsTheNewLockFile(t *testing.T) {
 
 func TestArgsPassTheSubIssueSettings(t *testing.T) {
 	o := runner.Options{Worktree: "/w", Repo: config.Repo{Owner: "o", Name: "r"}, Issue: 1, Prompt: "p",
-		SubIssue: config.SubIssue{Labels: []string{"a", "b c"}, Assignees: []string{config.Me}}}
+		SubIssue: config.IssueFields{Labels: []string{"a", "b c"}, Assignees: []string{config.Me}}}
 	got := strings.Join(Args(o), "\n")
 	if want := "-sub-issue-label\na\n-sub-issue-label\nb c\n-sub-issue-assignee\n@me"; !strings.Contains(got, want) {
 		t.Errorf("args = %q, want %q in them", got, want)
 	}
-	o.SubIssue = config.SubIssue{}
+	o.SubIssue = config.IssueFields{}
 	if got := strings.Join(Args(o), " "); strings.Contains(got, "-sub-issue") {
 		t.Errorf("args = %q, want no sub-issue flags", got)
 	}

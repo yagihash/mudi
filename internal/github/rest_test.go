@@ -12,7 +12,7 @@ import (
 )
 
 // none puts no labels and no assignees on a sub-issue.
-var none = config.SubIssue{}
+var none = config.IssueFields{}
 
 func TestAddLabelsTwiceIsOnce(t *testing.T) {
 	fake := githubtest.New(t, "o/r")
@@ -296,7 +296,7 @@ func TestCreateSubIssueSendsLabelsAndAssigneesWithTheIssue(t *testing.T) {
 	fake.SetIssues(githubtest.Issue{Number: 1})
 	fake.SetAssignable(githubtest.Login, "octocat")
 	c := client(t, fake)
-	extra := config.SubIssue{Labels: []string{"mudi", "good first issue"}, Assignees: []string{config.Me, "octocat", githubtest.Login}}
+	extra := config.IssueFields{Labels: []string{"mudi", "good first issue"}, Assignees: []string{config.Me, "octocat", githubtest.Login}}
 	if _, err := c.CreateSubIssue(context.Background(), repo, 1, "k", "t", "b", extra); err != nil {
 		t.Fatal(err)
 	}
@@ -331,13 +331,13 @@ func TestCreateSubIssueDoesNotPutLabelsOnAnUnlinkedIssueAgain(t *testing.T) {
 	c := client(t, fake)
 	ctx := context.Background()
 	fake.FailNext("POST", "/issues/1/sub_issues", 500)
-	if _, err := c.CreateSubIssue(ctx, repo, 1, "k", "t", "b", config.SubIssue{Labels: []string{"a"}}); err == nil {
+	if _, err := c.CreateSubIssue(ctx, repo, 1, "k", "t", "b", config.IssueFields{Labels: []string{"a"}}); err == nil {
 		t.Fatal("want the injected failure")
 	}
 	// The repeat finds the unlinked issue and links it; the new settings are
 	// not put on it, and it is not created again.
 	fake.SetAssignable() // an assignee would now fail the request
-	if _, err := c.CreateSubIssue(ctx, repo, 1, "k", "t", "b", config.SubIssue{Labels: []string{"b"}, Assignees: []string{config.Me}}); err != nil {
+	if _, err := c.CreateSubIssue(ctx, repo, 1, "k", "t", "b", config.IssueFields{Labels: []string{"b"}, Assignees: []string{config.Me}}); err != nil {
 		t.Fatal(err)
 	}
 	created := fake.Created()
@@ -355,7 +355,7 @@ func TestCreateSubIssueDoesNotPutLabelsOnAnUnlinkedIssueAgain(t *testing.T) {
 func TestCreateSubIssueWithAnAssigneeThatCannotBeAssigned(t *testing.T) {
 	fake := githubtest.New(t, "o/r")
 	fake.SetIssues(githubtest.Issue{Number: 1})
-	_, err := client(t, fake).CreateSubIssue(context.Background(), repo, 1, "k", "t", "b", config.SubIssue{Assignees: []string{"no-such-user"}})
+	_, err := client(t, fake).CreateSubIssue(context.Background(), repo, 1, "k", "t", "b", config.IssueFields{Assignees: []string{"no-such-user"}})
 	if err == nil {
 		t.Fatal("want an error")
 	}

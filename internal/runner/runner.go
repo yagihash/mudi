@@ -1,4 +1,5 @@
-// Package runner runs one `claude -p` session in a worktree in the foreground:
+// Package runner runs one `claude -p` session in a worktree in the foreground
+// (Run), or one that writes a new issue in the draft's directory (RunDraft):
 // it keeps claude's stream-json output in a file, records the session id and
 // the final result in the worktree's session record, and then writes the
 // result to the management repository's issue. The writing is done here, in
@@ -42,7 +43,7 @@ var ErrAlreadyRunning = errors.New("runner: a session is already running in this
 type Publisher interface {
 	AddLabels(ctx context.Context, repo config.Repo, n int, labels []string) error
 	AddComment(ctx context.Context, repo config.Repo, n int, key, body string) (bool, error)
-	CreateSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string, extra config.SubIssue) (string, error)
+	CreateSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string, extra config.IssueFields) (string, error)
 	// SetIssueStatus gives the issue, and its open sub-issues, a status.
 	SetIssueStatus(ctx context.Context, repo config.Repo, n int, s state.IssueStatus) error
 }
@@ -68,7 +69,7 @@ type Options struct {
 	// Model is passed with --model when non-empty.
 	Model string
 	// SubIssue is what each sub-issue the session proposes is created with.
-	SubIssue config.SubIssue
+	SubIssue config.IssueFields
 	// StateOf turns a record of the worktree into a state.Session
 	// (launch.FromRecord), to set the issue's status after the run. When it
 	// is nil the status is set only when claude starts.
@@ -124,7 +125,7 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 	}
 	var answer session.AnswerRun
 	if o.Mode.Answers() {
-		if answer, err = o.answerRun(prev, hasPrev); err != nil {
+		if answer, err = answerRun(o.Worktree, o.Prompt, prev, hasPrev); err != nil {
 			return session.Record{}, err
 		}
 	}
@@ -137,15 +138,15 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 
 // answerRun (the zero session.AnswerRun is a run that is not for an answer: an
 // instruction, or the automatic continuation after sub-issues) numbers
-// o.Prompt, the user's answer. It gets the number of the answer a run that
+// prompt, the user's answer. It gets the number of the answer a run that
 // did not get to its end was started for (the record says that run failed or
 // stopped midway: a Running record whose runner is gone) when that answer is
 // recorded with these same words: the log then keeps one "you" line.
 // Otherwise it is the next number, so the same words after a run that ended
 // with a result (a new round), or after a run that died before it recorded its
 // answer, are an answer of their own.
-func (o Options) answerRun(prev session.Record, hasPrev bool) (session.AnswerRun, error) {
-	answers, err := session.LoadAnswers(o.Worktree)
+func answerRun(worktree, prompt string, prev session.Record, hasPrev bool) (session.AnswerRun, error) {
+	answers, err := session.LoadAnswers(worktree)
 	if err != nil {
 		return session.AnswerRun{}, err
 	}
@@ -157,12 +158,12 @@ func (o Options) answerRun(prev session.Record, hasPrev bool) (session.AnswerRun
 	}
 	if hasPrev && prev.Answer().Seq() > 0 {
 		for _, a := range answers {
-			if a.Seq == prev.Answer().Seq() && a.Text == o.Prompt {
-				return session.NewAnswerRun(a.Seq, o.Prompt)
+			if a.Seq == prev.Answer().Seq() && a.Text == prompt {
+				return session.NewAnswerRun(a.Seq, prompt)
 			}
 		}
 	}
-	return session.NewAnswerRun(next, o.Prompt)
+	return session.NewAnswerRun(next, prompt)
 }
 
 // maxSubIssueRounds bounds how many times one run creates sub-issues and
@@ -186,7 +187,7 @@ func (o Options) deliver(ctx context.Context, rec session.Record) (session.Recor
 			// The user stopped the session: its sub-issues are not created
 			// and it is not resumed.
 			appendNotice(o.Worktree, stoppedNotice)
-			return o.recordStopped(rec.SessionID())
+			return recordStopped(o.Worktree, rec.SessionID())
 		}
 		next, err := o.resumeWithSubIssues(ctx, rec, sub, round)
 		if err != nil {
@@ -224,16 +225,16 @@ const stoppedNotice = "the session was stopped by the user"
 
 // recordStopped records that the user stopped the session, and drops the
 // request to stop, which is answered. Nothing is written to GitHub.
-func (o Options) recordStopped(sessionID string) (session.Record, error) {
-	rec, err := session.NewStopped(sessionID, session.OutputPath(o.Worktree))
+func recordStopped(worktree, sessionID string) (session.Record, error) {
+	rec, err := session.NewStopped(sessionID, session.OutputPath(worktree))
 	if err != nil {
 		return session.Record{}, err
 	}
-	if err := session.Save(o.Worktree, rec); err != nil {
+	if err := session.Save(worktree, rec); err != nil {
 		return session.Record{}, err
 	}
 	// A request left behind does no harm: the next start drops it.
-	_ = session.ClearStop(o.Worktree)
+	_ = session.ClearStop(worktree)
 	return rec, nil
 }
 
@@ -416,7 +417,34 @@ func markKey(kind string, parts ...string) string {
 	return kind + ":" + hex.EncodeToString(h.Sum(nil)[:16])
 }
 
-// runClaude runs claude once with prompt, resuming sessionID when resume is
+// claudeRun is what differs between the kinds of session run runs: one that
+// handles an issue (Options) and one that writes a new issue (DraftOptions).
+type claudeRun struct {
+	// worktree is the directory claude runs in, which holds the record.
+	worktree string
+	args     func(prompt string, resume bool, sessionID string) []string
+	// parse reads claude's final result line.
+	parse func(line []byte) (result.Result, error)
+	// starting, when set, is called just before claude starts; what it
+	// returns is a line for the session log (empty for none).
+	starting func(ctx context.Context) string
+}
+
+// runClaude is claudeRun.run for a session that handles an issue.
+func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sessionID string, answer session.AnswerRun) (session.Record, error) {
+	return claudeRun{
+		worktree: o.Worktree,
+		args: func(prompt string, resume bool, sessionID string) []string {
+			return Args(o, prompt, resume, sessionID)
+		},
+		parse: result.ParseStreamLine,
+		// The issue is in progress from here on. Sub-issues created just
+		// before a resume get the status here as well.
+		starting: func(ctx context.Context) string { return o.setStatus(ctx, state.Running()) },
+	}.run(ctx, prompt, resume, sessionID, answer)
+}
+
+// run runs claude once with prompt, resuming sessionID when resume is
 // set, and records the outcome. It returns a Failed record when claude fails,
 // and a Finished record owned by this process when it ends with a result.
 //
@@ -427,12 +455,12 @@ func markKey(kind string, parts ...string) string {
 // leaves no answer, and a run for an answer already written does not write it
 // again. A start that is not a resume begins a new
 // session, so the answers and times of the old one are dropped with its output.
-func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sessionID string, answer session.AnswerRun) (session.Record, error) {
+func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionID string, answer session.AnswerRun) (session.Record, error) {
 	claude, err := exec.LookPath("claude")
 	if err != nil {
 		return session.Record{}, fmt.Errorf("runner: %w", err)
 	}
-	outPath := session.OutputPath(o.Worktree)
+	outPath := session.OutputPath(c.worktree)
 	running := func(id string) (session.Record, error) {
 		if answer.Seq() == 0 {
 			return session.NewRunning(os.Getpid(), id, outPath)
@@ -443,7 +471,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	if err != nil {
 		return session.Record{}, err
 	}
-	if err := session.Save(o.Worktree, rec); err != nil {
+	if err := session.Save(c.worktree, rec); err != nil {
 		return session.Record{}, err
 	}
 	fail := func(msg string) (session.Record, error) {
@@ -457,13 +485,13 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 		if err != nil {
 			return session.Record{}, err
 		}
-		return failed, session.Save(o.Worktree, failed)
+		return failed, session.Save(c.worktree, failed)
 	}
 
 	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	if resume {
 		flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
-	} else if err := os.Remove(session.AnswersPath(o.Worktree)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	} else if err := os.Remove(session.AnswersPath(c.worktree)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fail("remove old answers: " + err.Error())
 	}
 	out, err := os.OpenFile(outPath, flags, 0o644)
@@ -475,7 +503,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	if !resume {
 		timeFlags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	}
-	times, err := os.OpenFile(session.TimesPath(o.Worktree), timeFlags, 0o644)
+	times, err := os.OpenFile(session.TimesPath(c.worktree), timeFlags, 0o644)
 	if err != nil {
 		return fail("open times file: " + err.Error())
 	}
@@ -485,24 +513,24 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 		return fail("output file: " + err.Error())
 	}
 	if answer.Seq() > 0 {
-		if err := session.AppendAnswer(o.Worktree, session.Answer{Seq: answer.Seq(), At: time.Now().UTC(), Text: answer.Text()}); err != nil {
+		if err := session.AppendAnswer(c.worktree, session.Answer{Seq: answer.Seq(), At: time.Now().UTC(), Text: answer.Text()}); err != nil {
 			return fail("record answer: " + err.Error())
 		}
 	}
-	// The issue is in progress from here on. Sub-issues created just before
-	// a resume get the status here as well.
-	if notice := o.setStatus(ctx, state.Running()); notice != "" {
-		writeNotice(out, times, &offset, notice)
+	if c.starting != nil {
+		if notice := c.starting(ctx); notice != "" {
+			writeNotice(out, times, &offset, notice)
+		}
 	}
 
-	if session.StopRequested(o.Worktree) {
+	if session.StopRequested(c.worktree) {
 		// Asked to stop before claude started: it is not started.
 		writeNotice(out, times, &offset, stoppedNotice)
-		return o.recordStopped(rec.SessionID())
+		return recordStopped(c.worktree, rec.SessionID())
 	}
 
-	cmd := exec.CommandContext(ctx, claude, Args(o, prompt, resume, sessionID)...)
-	cmd.Dir = o.Worktree
+	cmd := exec.CommandContext(ctx, claude, c.args(prompt, resume, sessionID)...)
+	cmd.Dir = c.worktree
 	// claude runs in its own process group so that it and everything it
 	// starts can be stopped together.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -533,7 +561,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	// result line, so a result claude prints as it shuts down does not count.
 	var stoppedAfterResult, stoppedByUser, halted, resultSeen, stopBeforeResult atomic.Bool
 	var stopTimer *time.Timer
-	ended := make(chan struct{}) // closed when runClaude returns
+	ended := make(chan struct{}) // closed when run returns
 	defer close(ended)
 	defer func() {
 		if stopTimer != nil {
@@ -563,7 +591,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 		tick := time.NewTicker(stopPoll)
 		defer tick.Stop()
 		for {
-			if session.StopRequested(o.Worktree) {
+			if session.StopRequested(c.worktree) {
 				stopBeforeResult.Store(!resultSeen.Load())
 				stoppedByUser.Store(true)
 				halt()
@@ -609,7 +637,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 					}
 					next, err := running(head.SessionID)
 					if err == nil {
-						err = session.Save(o.Worktree, next)
+						err = session.Save(c.worktree, next)
 					}
 					if err != nil {
 						_ = signalGroup(cmd, syscall.SIGKILL)
@@ -653,7 +681,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 		// claude's end was, and whatever it printed as it shut down (a result
 		// of the interrupted turn), it is the stop.
 		writeNotice(out, times, &offset, stoppedNotice)
-		return o.recordStopped(rec.SessionID())
+		return recordStopped(c.worktree, rec.SessionID())
 	}
 	// A stop asked for after claude printed its result comes too late: the
 	// result is what counts, as when mudi stops a claude that does not exit
@@ -681,7 +709,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	if lastResult == nil {
 		return fail("claude printed no result line")
 	}
-	res, err := result.ParseStreamLine(lastResult)
+	res, err := c.parse(lastResult)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -692,7 +720,7 @@ func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sess
 	if err != nil {
 		return session.Record{}, err
 	}
-	return done, session.Save(o.Worktree, done)
+	return done, session.Save(c.worktree, done)
 }
 
 // maxSessionIDLen bounds the length of a session id taken from claude.

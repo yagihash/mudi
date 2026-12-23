@@ -50,6 +50,21 @@ func TestParse(t *testing.T) {
 		{"tab in sub-issue assignee", "sub_issue_assignees = [\"a\\tb\"]\n", "sub_issue_assignees:", nil},
 		{"sub-issue labels not a list", "sub_issue_labels = \"bug\"\n", "sub_issue_labels", nil},
 		{"sub-issue assignees not strings", "sub_issue_assignees = [1]\n", "sub_issue_assignees", nil},
+		{"issue labels and assignees", "issue_labels = [\"todo\"]\nissue_assignees = []\n", "", func(t *testing.T, c Config) {
+			if !slices.Equal(c.Issue.Labels, []string{"todo"}) || len(c.Issue.Assignees) != 0 {
+				t.Errorf("issue = %+v", c.Issue)
+			}
+			if len(c.SubIssue.Labels) != 0 || !slices.Equal(c.SubIssue.Assignees, []string{Me}) {
+				t.Errorf("sub-issue = %+v, want its own defaults", c.SubIssue)
+			}
+		}},
+		{"issue defaults", "sub_issue_labels = [\"x\"]\nsub_issue_assignees = []\n", "", func(t *testing.T, c Config) {
+			if len(c.Issue.Labels) != 0 || !slices.Equal(c.Issue.Assignees, []string{Me}) {
+				t.Errorf("issue = %+v, want no labels and assignee @me", c.Issue)
+			}
+		}},
+		{"empty issue label", "issue_labels = [\"\"]\n", "issue_labels: item 1 is empty", nil},
+		{"duplicate issue assignee", "issue_assignees = [\"a\", \"A\"]\n", "issue_assignees:", nil},
 		{"all fields", "repo = \"a/b\"\nquery = \"is:open\"\nmax_sessions = 5\nmodel = \"opus\"\n", "", func(t *testing.T, c Config) {
 			m, ok := c.Model.Name()
 			if c.Repo != (Repo{"a", "b"}) || !c.HasRepo || c.Query != "is:open" || c.MaxSessions != 5 || m != "opus" || !ok {

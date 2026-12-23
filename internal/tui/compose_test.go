@@ -472,7 +472,7 @@ func TestStartInputCaretOnAWrappedLineStaysOnItsColumn(t *testing.T) {
 	for i := 0; i < 11; i++ {
 		m, _ = special(m, tea.KeyLeft)
 	}
-	lines, at := m.composeInputLines()
+	lines, at := m.typingInputLines(m.composeTyping())
 	if len(lines) != 2 || !strings.HasPrefix(lines[1], lipgloss.NewStyle().Foreground(colorBlue).Render("▎")+"b") || at != (caretPos{row: 1, col: 1}) {
 		t.Errorf("input lines = %q, caret %+v", lines, at)
 	}

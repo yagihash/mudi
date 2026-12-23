@@ -258,7 +258,7 @@ func TestSubIssuesGetTheConfiguredLabelsAndAssignees(t *testing.T) {
 	fake := githubtest.New(t, "o/r")
 	fake.SetIssues(githubtest.Issue{Number: 7})
 	o := Options{Worktree: wt, Prompt: "p", SystemPrompt: "s", Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake),
-		SubIssue: config.SubIssue{Labels: []string{"from-mudi"}, Assignees: []string{config.Me}}}
+		SubIssue: config.IssueFields{Labels: []string{"from-mudi"}, Assignees: []string{config.Me}}}
 	if _, err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}

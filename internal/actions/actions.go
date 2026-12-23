@@ -41,7 +41,7 @@ type Actions struct {
 	// Model is the config's model; empty means claude's default.
 	Model string
 	// SubIssue is what the config puts on each sub-issue a session creates.
-	SubIssue config.SubIssue
+	SubIssue config.IssueFields
 	// Opener shows a URL in the browser; nil means the system's opener.
 	Opener func(url string) error
 	// Status sets the status of an issue whose session is queued; nil sets

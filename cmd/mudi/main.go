@@ -35,6 +35,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 // runWith is run with the way to reach GitHub given, so a test can point the
 // runner at a fake.
 func runWith(args []string, stdout, stderr io.Writer, newGitHub func() (runner.Publisher, error)) int {
+	if len(args) == 1 && args[0] == runner.ReadCommand {
+		return runRead(os.Stdin, stdout, stderr, github.Options{})
+	}
+	if len(args) > 0 && args[0] == launch.DraftCommand {
+		return runDraft(args[1:], stderr)
+	}
 	if len(args) == 1 {
 		switch args[0] {
 		case "version", "-version", "--version":

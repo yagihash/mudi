@@ -72,7 +72,7 @@ func FuzzParse(f *testing.F) {
 				t.Fatalf("accepted query %q does not stay inside its group (backslash escapes: %v)", c.Query, escapes)
 			}
 		}
-		for _, names := range [][]string{c.SubIssue.Labels, c.SubIssue.Assignees} {
+		for _, names := range [][]string{c.Issue.Labels, c.Issue.Assignees, c.SubIssue.Labels, c.SubIssue.Assignees} {
 			if err := checkNames(names); err != nil {
 				t.Fatalf("accepted %q: %v", names, err)
 			}

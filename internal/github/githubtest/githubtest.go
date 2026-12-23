@@ -110,6 +110,7 @@ type Server struct {
 	created    []createdIssue
 	links      map[int][]int // parent number -> numbers of created issues
 	fails      []failRule
+	losses     []failRule
 	assignable []string       // users an issue can be assigned to
 	token      string         // when set, the only token accepted
 	auths      []string       // the Authorization of each request, in order
@@ -165,6 +166,11 @@ func New(t testing.TB, repo string) *Server {
 		}
 		if code, ok := s.failed(r); ok {
 			s.restError(w, code, "injected failure")
+			return
+		}
+		if code, ok := s.match(&s.losses, r); ok {
+			mux.ServeHTTP(httptest.NewRecorder(), r)
+			s.restError(w, code, "injected loss of the answer")
 			return
 		}
 		if body, ok := s.rawBody(r); ok {
@@ -716,12 +722,24 @@ func (s *Server) rawBody(r *http.Request) (string, bool) {
 	return "", false
 }
 
-func (s *Server) failed(r *http.Request) (int, bool) {
+// LoseNext makes the next request with this method and a path ending with
+// pathSuffix do its work but answer with status code, as when the answer is
+// lost on the way. It fires once.
+func (s *Server) LoseNext(method, pathSuffix string, code int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i, f := range s.fails {
+	s.losses = append(s.losses, failRule{method, pathSuffix, code})
+}
+
+func (s *Server) failed(r *http.Request) (int, bool) { return s.match(&s.fails, r) }
+
+// match takes the first of rules that is for r.
+func (s *Server) match(rules *[]failRule, r *http.Request) (int, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, f := range *rules {
 		if f.method == r.Method && strings.HasSuffix(r.URL.Path, f.suffix) {
-			s.fails = append(s.fails[:i], s.fails[i+1:]...)
+			*rules = append((*rules)[:i], (*rules)[i+1:]...)
 			return f.code, true
 		}
 	}
@@ -912,8 +930,8 @@ func (s *Server) restUser(w http.ResponseWriter, r *http.Request) {
 	s.restJSON(w, http.StatusOK, map[string]string{"login": Login})
 }
 
-// restListIssues lists the issues created through the REST API, open ones,
-// by creator. The fake's seeded issues have no author and are left out.
+// restListIssues lists the issues created through the REST API, open ones
+// (with state=all, closed ones too), by creator. The fake's seeded issues have no author and are left out.
 func (s *Server) restListIssues(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("owner")+"/"+r.PathValue("repo") != s.repo {
 		s.restError(w, http.StatusNotFound, "Not Found")
@@ -927,6 +945,9 @@ func (s *Server) restListIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	all := []issueJSON{}
 	for _, c := range s.created {
+		if s.closed[c.Number] && r.URL.Query().Get("state") != "all" {
+			continue
+		}
 		all = append(all, s.issueJSON(r.Host, c))
 	}
 	s.page(w, r, len(all), func(lo, hi int) any { return all[lo:hi] })

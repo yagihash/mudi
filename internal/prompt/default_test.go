@@ -100,3 +100,27 @@ func TestDefaultDoesNotUseOldLabelNames(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultDraftCoversWhatMudiSendsAndExpects(t *testing.T) {
+	for name, want := range map[string]string{
+		"request heading": launch.DraftRequestHeading,
+		"revise heading":  launch.DraftReviseHeading,
+		"question":        `"status": "question"`,
+		"draft":           `"status": "draft"`,
+		"assumptions":     "`assumptions`",
+		"tool":            "github_get",
+		"goal":            "## ゴール",
+		"where":           "## 作業先リポジトリ",
+		"done when":       "## 完了条件",
+		"unrelated work":  "互いに関係しない仕事",
+	} {
+		if !strings.Contains(DefaultDraft(), want) {
+			t.Errorf("%s: the draft prompt lacks %q", name, want)
+		}
+	}
+	for _, private := range []string{"yagihash", "mudi/parent", "/code-review"} {
+		if strings.Contains(DefaultDraft(), private) {
+			t.Errorf("the draft prompt names %q, which is one user's own", private)
+		}
+	}
+}

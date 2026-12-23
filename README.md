@@ -41,6 +41,8 @@ mudi reads `~/.config/mudi/config.toml` (or `$XDG_CONFIG_HOME/mudi/config.toml`)
 | `query`        | `is:open assignee:@me no:parent-issue` | GitHub issue search qualifiers selecting the issues to list. The default leaves out sub-issues. |
 | `max_sessions` | `3`                    | How many `claude` sessions run at once (1 or more); the rest are queued. |
 | `model`        | unset                  | Model passed to `claude` with `--model`. When unset or empty, `--model` is not passed. |
+| `issue_labels` | unset (no labels)      | Labels put on the issue mudi creates from a draft (`n`). |
+| `issue_assignees` | `["@me"]`           | Users that issue is assigned to. `@me` is the user of the token. `[]` assigns nobody. |
 | `sub_issue_labels` | unset (no labels)  | Labels put on each sub-issue mudi creates. |
 | `sub_issue_assignees` | `["@me"]`       | Users each sub-issue mudi creates is assigned to. `@me` is the user of the token. `[]` assigns nobody. |
 
@@ -49,17 +51,21 @@ repo = "yourname/issues"
 query = "is:open assignee:@me label:ready"
 max_sessions = 2
 model = "sonnet"
+issue_labels = ["ready"]
+issue_assignees = ["@me"]
 sub_issue_labels = ["mudi"]
 sub_issue_assignees = ["@me"]
 ```
 
 `query` is sent to GitHub's advanced issue search (GraphQL `search(type: ISSUE_ADVANCED)`), so write it in that syntax: it reads `AND`, `OR` and parentheses, and understands qualifiers such as `no:parent-issue`, which the legacy search silently ignores. mudi wraps it in parentheses after `repo:`, so an `OR` stays inside the management repository. mudi refuses an empty `query` and one whose parentheses do not pair up (outside double quotes) when it reads the config file. Because it is not known whether GitHub treats a backslash inside double quotes as an escape, a `query` must be well formed under both readings: `"a\" x) OR (y"` is refused. A `query` in the config file replaces the default entirely, including `no:parent-issue`.
 
-`sub_issue_labels` and `sub_issue_assignees` are sent with the request that creates the sub-issue, not added afterwards. mudi refuses an empty name, a name with a control character, and a name listed twice (ignoring case); whether a name exists is left to GitHub. Setting labels and assignees on a new issue needs push access to the management repository; without it GitHub creates the issue but silently drops them. With push access, a label that does not exist yet may be created by GitHub, and an assignee who cannot be assigned in the repository (no such user, or no access to it) makes GitHub refuse the request: the sub-issue is not created, the session's result is not written, and mudi's error names the assignees. An issue that was created but could not be linked to its parent is linked on a retry as it is: the labels and assignees are not put on it again. Like `model`, these keys are read when mudi starts and are given to each session it starts.
+An issue you create with `n` is listed only when it matches `query`. If `query` asks for a label (`label:ready` above), put that label in `issue_labels` too; mudi does not work it out from `query`. The same goes for `issue_assignees` and `assignee:`.
+
+The four keys for labels and assignees follow the same rules, described here for sub-issues. `sub_issue_labels` and `sub_issue_assignees` are sent with the request that creates the sub-issue, not added afterwards. mudi refuses an empty name, a name with a control character, and a name listed twice (ignoring case); whether a name exists is left to GitHub. Setting labels and assignees on a new issue needs push access to the management repository; without it GitHub creates the issue but silently drops them. With push access, a label that does not exist yet may be created by GitHub, and an assignee who cannot be assigned in the repository (no such user, or no access to it) makes GitHub refuse the request: the sub-issue is not created, the session's result is not written, and mudi's error names the assignees. An issue that was created but could not be linked to its parent is linked on a retry as it is: the labels and assignees are not put on it again. Like `model`, these keys are read when mudi starts and are given to each session it starts.
 
 Because sub-issues are assigned to you by default, a custom `query` with `assignee:@me` should keep `no:parent-issue`, or the sub-issues mudi creates are listed too.
 
-To replace the built-in system prompt given to Claude, put your own in `system-prompt.md` next to `config.toml`; an unreadable or empty file is an error, not a fallback to the default.
+To replace the built-in system prompt given to Claude, put your own in `system-prompt.md` next to `config.toml`; an unreadable or empty file is an error, not a fallback to the default. The prompt of the Claude that drafts new issues is replaced the same way with `draft-prompt.md`. Put your own habits there, such as a section every issue should have (for example, a review to run before opening a pull request). Your file has to say what the built-in one ([internal/prompt/draft-prompt.md](internal/prompt/draft-prompt.md)) does about the JSON to return and the `github_get` tool.
 
 ## Screen
 
@@ -73,6 +79,7 @@ Each row shows the issue number, the title, the session (running, queued, needs 
 | --- | ------ |
 | `j` / `k`, arrows | Move the selection |
 | `enter` | Depends on the section: start a session (Not started); answer Claude's question (In progress, waiting for input); open the plan screen (In progress, stopped with a plan); retry (In progress, failed); give the next instruction (In progress, stopped); request changes (In review, On hold); start a new session with a request (Done, except a rejected plan) |
+| `n` | Draft a new issue with Claude, or open the draft there is (see [New issue](#new-issue)) |
 | `s` | Stop the session of the selected issue when it is running or queued, after asking on the message line (`y` stops, any other key cancels) |
 | `tab` | Switch the right side between the session log and the issue body |
 | `<` / `>` | Move the border between the list and the right side left (a wider right side) or right, by 5% of the terminal (shown when the terminal is wide enough for the right side). The right side starts at half of the terminal; the setting lasts until mudi quits |
@@ -91,6 +98,25 @@ Sub-issues are not only made at the start. With the built-in system prompt, Clau
 
 When a session stops with a plan, `enter` opens the plan screen, which shows the plan. There: `a` approves it, `x` rejects it, `enter` types changes to request, `j`/`k` and `pgup`/`pgdown` scroll, and `esc` goes back. In any text input, `enter` sends, `shift+enter` (or `ctrl+j`) starts a new line and `esc` cancels; the arrows move the caret (`up`/`down` by a line), `home`/`end` (or `ctrl+a`/`ctrl+e`) go to the start and end of the line, and `backspace`/`delete` delete before and after it.
 
+## New issue
+
+`n` opens a screen to type what you want done; one rough line is enough. mudi then runs `claude -p` in the background, which reads the repositories, issues and pull requests it needs on GitHub and comes back with a question or a draft. You can go back to the list meanwhile: the top line shows `draft: writing`, `question`, `ready` or `failed`, and `n` opens the draft where it is.
+
+| Draft | Keys |
+| ----- | ---- |
+| Writing | `x` discards it (Claude is stopped), `esc` goes back |
+| Question | type the answer and `enter` sends it to the same session; `ctrl+x` discards the draft, `esc` goes back |
+| Ready | `a` creates the issue, `enter` types changes to request (the same session goes on), `x` discards it, `esc` goes back and keeps it |
+| Failed | shows the reason and what you typed; `enter` sends the same again, `b` goes back to the question or draft before it (which can then be created, or answered with other words), `x` discards it, `esc` goes back |
+
+`j`/`k` and `pgup`/`pgdown` scroll (only `pgup`/`pgdown` while you type). Discarding asks first (`y` discards, any other key cancels). A draft shows its title, what Claude assumed without you having said it, and its body. Lines of the body that the Markdown view does not show whole (HTML comments, link targets) are listed as they are above it.
+
+Nothing is written to GitHub until you press `a`. mudi then creates the issue, with `issue_labels` and `issue_assignees`, and shows its number on the message line; GitHub's search may take a moment to list it. No session is started for it: press `enter` on it in the list. If creating it fails, the draft stays and `a` can be pressed again. The issue carries a hidden mark of its draft, so when only GitHub's answer was lost, the issue already made is found and no second one is created.
+
+There is one draft at a time, and it becomes one issue. It is kept on disk, so it is there when you open mudi again. Quitting mudi does not stop Claude: it finishes its turn on its own, like a session. A draft does not count towards `max_sessions`. It uses `model`.
+
+The Claude that drafts can only read, and only GitHub: it is started without any built-in tool (no shell, no files, no web) and without your MCP servers and skills, whatever your own Claude Code permissions allow. Its one tool, `github_get`, is served by mudi and sends `GET` requests for repositories and searches with your `gh` login. So it can read every repository you can, including private ones, and may quote them in the draft: read a draft before you create it in a repository others can see. Claude Code hooks you have set up still run, as in any session.
+
 ## Issue status
 
 mudi also sets the status of the issue (GitHub's issue statuses) to follow its session. It uses only three statuses: **In progress**, **In review** and **Backlog**. It never sets Draft, Todo, Done, Not planned or Duplicate, and never closes an issue: closing is always yours.
@@ -107,7 +133,7 @@ A status you set by hand is overwritten at the next change; an issue that alread
 
 ## Data
 
-mudi keeps its data in `~/.local/share/mudi` (or `$XDG_DATA_HOME/mudi`): the management repository's clone under `repos/`, one worktree per issue under `worktrees/<owner>/<name>/issue-<n>`, and the record of finished issues under `done/<owner>/<name>/issue-<n>.json`.
+mudi keeps its data in `~/.local/share/mudi` (or `$XDG_DATA_HOME/mudi`): the management repository's clone under `repos/`, one worktree per issue under `worktrees/<owner>/<name>/issue-<n>`, the draft of a new issue under `drafts/<owner>/<name>/` (what you typed, Claude's last answer and its session id; removed when the issue is created or the draft discarded), and the record of finished issues under `done/<owner>/<name>/issue-<n>.json`.
 
 ## Development
 

@@ -116,22 +116,50 @@ func (m Model) keepCompose() Model {
 	return m
 }
 
+// typing is a full-screen screen for typing text while reading what it is
+// about: the input at the top and the text under it. composeView and the
+// draft's screens are drawn with it.
+type typing struct {
+	top    string // the top line
+	guide  string // shown while the input is empty
+	rule   string // the label on the rule above the text
+	keys   string // the key line
+	in     *input
+	body   []string
+	scroll int
+}
+
+// composeTyping is the compose screen as a typing.
+func (m Model) composeTyping() typing {
+	v := m.composeScreen()
+	spec := specOf(v.action)
+	title := ""
+	if is, ok := m.composeIssue(); ok {
+		title = is.Title
+	}
+	return typing{
+		top:   m.titleLine(v.number, title, spec.label, spec.labelColor),
+		guide: spec.guide, rule: spec.rule, keys: m.typingKeys(spec.enter),
+		in: v.input, body: m.composeBody(), scroll: v.scroll,
+	}
+}
+
 // composeFixedLines is the lines of the compose screen that are not the input and
 // not the body: the top line, a blank line above and below the input, the rule,
 // the line of the range and the key line.
 const composeFixedLines = 6
 
-// composeInputLines is the input drawn: a bar before each line, the policy
+// typingInputLines is the input drawn: a bar before each line, the policy
 // wrapped to the width of the screen, with a column kept for the caret at the
 // end of the line it is on; or the guide when it is empty, after a column for
 // the caret. It also says where the caret is: on the character it is before.
-func (m Model) composeInputLines() ([]string, caretPos) {
+func (m Model) typingInputLines(t typing) ([]string, caretPos) {
 	w := m.rowWidth()
 	bar := lipgloss.NewStyle().Foreground(colorBlue).Render("▎")
 	barW := lipgloss.Width(bar)
-	in := m.composeScreen().input
+	in := t.in
 	if len(in.text) == 0 {
-		line := bar + "  " + paint(toneMuted, specOf(m.composeScreen().action).guide)
+		line := bar + "  " + paint(toneMuted, t.guide)
 		return []string{lipgloss.NewStyle().MaxWidth(w).Render(line)}, caretPos{col: min(barW, max(w-1, 0))}
 	}
 	at := in.caret()
@@ -197,19 +225,19 @@ func wrapClusters(cs []string, w int) [][2]int {
 	return append(out, [2]int{from, len(cs)})
 }
 
-// composeChrome is the lines around the body: the fixed ones, the lines of the
+// typingChrome is the lines around the body: the fixed ones, the lines of the
 // input and the lines of the error of a failed send.
-func (m Model) composeChrome() int {
-	lines, _ := m.composeInputLines()
-	return composeFixedLines + len(lines) + len(m.errLines(m.composeScreen().input))
+func (m Model) typingChrome(t typing) int {
+	lines, _ := m.typingInputLines(t)
+	return composeFixedLines + len(lines) + len(m.errLines(t.in))
 }
 
-// composeRoom is the number of lines of body that fit; 0 means all of it.
-func (m Model) composeRoom() int {
+// typingRoom is the number of lines of body that fit; 0 means all of it.
+func (m Model) typingRoom(t typing) int {
 	if m.height <= 0 {
 		return 0
 	}
-	return max(m.height-m.composeChrome(), 1)
+	return max(m.height-m.typingChrome(t), 1)
 }
 
 // composeBody is the text under the rule laid out as Markdown for the width of the screen:
@@ -235,45 +263,52 @@ func questionView(q string, w int) []string {
 	return renderMarkdown(q, w, numbersInk)
 }
 
-// composeMaxScroll is the largest scroll that still shows the end of the body.
-func (m Model) composeMaxScroll() int {
-	room := m.composeRoom()
+// typingMaxScroll is the largest scroll that still shows the end of the body.
+func (m Model) typingMaxScroll(t typing) int {
+	room := m.typingRoom(t)
 	if room == 0 {
 		return 0
 	}
-	return max(len(m.composeBody())-room, 0)
+	return max(len(t.body)-room, 0)
 }
 
-// renderCompose draws the compose screen and says where the caret of its input
+// typingScroll is where the text of t is scrolled to after the key k: pgdown
+// and pgup move it by a page, and ok is false for any other key.
+func (m Model) typingScroll(t typing, k string) (to int, ok bool) {
+	page, last := max(m.typingRoom(t)-1, 1), m.typingMaxScroll(t)
+	switch k {
+	case "pgdown":
+		return min(min(t.scroll, last)+page, last), true
+	case "pgup":
+		return max(min(t.scroll, last)-page, 0), true
+	}
+	return t.scroll, false
+}
+
+// renderTyping draws the screen and says where the caret of its input
 // is on it; nil when the input is cut off a screen too low for it.
-func (m Model) renderCompose() (string, *caretPos) {
+func (m Model) renderTyping(t typing) (string, *caretPos) {
 	w := m.rowWidth()
-	body := m.composeBody()
-	room := m.composeRoom()
+	body := t.body
+	room := m.typingRoom(t)
 	if room == 0 {
 		room = max(len(body), 1)
 	}
-	from := min(m.composeScreen().scroll, m.composeMaxScroll())
+	from := min(t.scroll, m.typingMaxScroll(t))
 	to := min(from+room, len(body))
 	shown := body[from:to]
 
-	spec := specOf(m.composeScreen().action)
-	var all []string
-	title := ""
-	if is, ok := m.composeIssue(); ok {
-		title = is.Title
-	}
-	all = append(all, m.titleLine(m.composeScreen().number, title, spec.label, spec.labelColor), "")
-	inputLines, at := m.composeInputLines()
+	all := []string{t.top, ""}
+	inputLines, at := m.typingInputLines(t)
 	caret := &caretPos{row: len(all) + at.row, col: at.col}
 	all = append(all, inputLines...)
-	all = append(all, m.errLines(m.composeScreen().input)...)
-	all = append(all, "", composeRule(w, spec.rule))
+	all = append(all, m.errLines(t.in)...)
+	all = append(all, "", composeRule(w, t.rule))
 	all = append(all, shown...)
 	for i := len(shown); m.height > 0 && i < room; i++ {
 		all = append(all, "")
 	}
-	all = append(all, m.rangeLine(from+1, to, len(body)), m.composeKeyLine())
+	all = append(all, m.rangeLine(from+1, to, len(body)), t.keys)
 	all, caret = m.lastLines(all, caret)
 	return strings.Join(all, "\n"), caret
 }
@@ -295,24 +330,35 @@ func (m Model) rangeLine(from, to, total int) string {
 	return strings.Repeat(" ", pad) + text
 }
 
-func (m Model) composeKeyLine() string {
-	line := strings.Join([]string{
-		key("enter") + " " + specOf(m.composeScreen().action).enter,
+// typingKeys is the key line of a typing: enter is the verb of enter, and more
+// the keys only this screen has.
+func (m Model) typingKeys(enter string, more ...string) string {
+	keys := append([]string{
+		key("enter") + " " + enter,
 		key("shift+enter") + " new line",
 		key("pgup/pgdn") + " scroll",
-		key("esc") + " back",
-	}, "  ")
+	}, more...)
+	line := strings.Join(append(keys, key("esc")+" back"), "  ")
 	return lipgloss.NewStyle().MaxWidth(m.rowWidth()).Render(line)
 }
 
 // titleLine is the top line of a full-screen view: "#number title" in bold at
 // the left and label in bold in color at the right.
 func (m Model) titleLine(number int, title, label string, c color.Color) string {
+	left := ""
+	if number != 0 {
+		left = "#" + strconv.Itoa(number) + " " + textsafe.Line(title)
+	}
+	return m.labelLine(left, label, c)
+}
+
+// labelLine is titleLine with any text at the left.
+func (m Model) labelLine(text, label string, c color.Color) string {
 	w := m.rowWidth()
 	right := lipgloss.NewStyle().Bold(true).Foreground(c).Render(label)
 	left := ""
-	if number != 0 {
-		left = lipgloss.NewStyle().Bold(true).Render("#" + strconv.Itoa(number) + " " + textsafe.Line(title))
+	if text != "" {
+		left = lipgloss.NewStyle().Bold(true).Render(text)
 	}
 	left = lipgloss.NewStyle().MaxWidth(max(w-lipgloss.Width(right)-1, 1)).Render(left)
 	free := max(w-lipgloss.Width(left)-lipgloss.Width(right), 1)
@@ -323,18 +369,10 @@ func (m Model) titleLine(number int, title, label string, c color.Color) string 
 // body, every other key is the input's (j and k are text).
 func (m Model) updateCompose(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	v := m.composeScreen()
-	page := max(m.composeRoom()-1, 1)
-	scroll := func(to int) {
+	if to, ok := m.typingScroll(m.composeTyping(), msg.String()); ok {
 		next := *v
-		next.scroll = min(max(to, 0), m.composeMaxScroll())
+		next.scroll = to
 		m.screen = &next
-	}
-	switch msg.String() {
-	case "pgdown":
-		scroll(min(v.scroll, m.composeMaxScroll()) + page)
-		return m, nil
-	case "pgup":
-		scroll(min(v.scroll, m.composeMaxScroll()) - page)
 		return m, nil
 	}
 	in, k := v.input.press(msg)

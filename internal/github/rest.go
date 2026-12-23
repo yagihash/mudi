@@ -3,6 +3,8 @@ package github
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +12,9 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cli/go-gh/v2/pkg/api"
 
@@ -274,7 +278,7 @@ func (c *Client) isOrphan(ctx context.Context, repo config.Repo, n issueRef) (bo
 // config.Me is the token's user. An issue found in step 1 or 2 is taken as
 // it is: it was given them when it was created, and they are not put on
 // again (someone may have changed them since).
-func (c *Client) CreateSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string, extra config.SubIssue) (string, error) {
+func (c *Client) CreateSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string, extra config.IssueFields) (string, error) {
 	issueURL, err := c.createSubIssue(ctx, repo, parent, key, title, body, extra)
 	if err != nil {
 		return "", fmt.Errorf("sub-issue of issue #%d of %s: %w", parent, repo, err)
@@ -282,7 +286,7 @@ func (c *Client) CreateSubIssue(ctx context.Context, repo config.Repo, parent in
 	return issueURL, nil
 }
 
-func (c *Client) createSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string, extra config.SubIssue) (string, error) {
+func (c *Client) createSubIssue(ctx context.Context, repo config.Repo, parent int, key, title, body string, extra config.IssueFields) (string, error) {
 	mark, err := marker(key)
 	if err != nil {
 		return "", err
@@ -306,19 +310,9 @@ func (c *Client) createSubIssue(ctx context.Context, repo config.Repo, parent in
 	// An orphan found here keeps the labels and assignees it was created
 	// with: they are not put on again.
 	if orphan == nil {
-		var made issueRef
-		in := map[string]any{"title": title, "body": strings.TrimRight(body, "\n") + "\n\n" + mark}
-		if len(extra.Labels) > 0 {
-			in["labels"] = extra.Labels
+		if orphan, err = c.postIssue(ctx, repo, me, title, body, mark, extra, "sub_issue_assignees"); err != nil {
+			return "", err
 		}
-		assignees := resolveAssignees(extra.Assignees, me)
-		if len(assignees) > 0 {
-			in["assignees"] = assignees
-		}
-		if err := c.post(ctx, fmt.Sprintf("repos/%s/issues", repo), in, &made); err != nil {
-			return "", fmt.Errorf("create the issue: %w", explainCreateError(err, assignees))
-		}
-		orphan = &made
 	}
 	id, issueURL, err := orphan.ref()
 	if err != nil {
@@ -328,6 +322,89 @@ func (c *Client) createSubIssue(ctx context.Context, repo config.Repo, parent in
 		return "", fmt.Errorf("link %s: %w", issueURL, err)
 	}
 	return issueURL, nil
+}
+
+// postIssue creates an issue of repo with mark at the end of its body and with
+// the labels and assignees of extra, in one request. me is the token's user.
+// assigneesKey is the config key extra.Assignees came from, for the error.
+func (c *Client) postIssue(ctx context.Context, repo config.Repo, me, title, body, mark string, extra config.IssueFields, assigneesKey string) (*issueRef, error) {
+	in := map[string]any{"title": title, "body": strings.TrimRight(body, "\n") + "\n\n" + mark}
+	if len(extra.Labels) > 0 {
+		in["labels"] = extra.Labels
+	}
+	assignees := resolveAssignees(extra.Assignees, me)
+	if len(assignees) > 0 {
+		in["assignees"] = assignees
+	}
+	var made issueRef
+	if err := c.post(ctx, fmt.Sprintf("repos/%s/issues", repo), in, &made); err != nil {
+		return nil, fmt.Errorf("create the issue: %w", explainCreateError(err, assignees, assigneesKey))
+	}
+	return &made, nil
+}
+
+// CreatedEarlierError is returned by CreateIssue when the draft was already
+// made into an issue, with another text than the one given now.
+type CreatedEarlierError struct {
+	Number int
+	URL    string
+}
+
+func (e *CreatedEarlierError) Error() string {
+	return fmt.Sprintf("issue #%d was already created from an earlier version of this draft: %s", e.Number, e.URL)
+}
+
+// CreateIssue makes sure that repo has the issue of the draft draftID, and
+// returns its number. The issue carries a hidden mark with the draft's id and
+// a hash of its text. When an issue by the token's user has the mark of this
+// draft already (its creation succeeded but the answer was lost), none is
+// created: it is the answer when it was made from the same text, and a
+// *CreatedEarlierError when not. A closed one counts too. since is when the
+// draft was begun: no issue of it is older, so only issues updated after that
+// are read.
+//
+// Like a sub-issue, the issue gets the labels and assignees of extra in the
+// request that creates it.
+func (c *Client) CreateIssue(ctx context.Context, repo config.Repo, draftID string, since time.Time, title, body string, extra config.IssueFields) (int, error) {
+	n, err := c.createIssue(ctx, repo, draftID, since, title, body, extra)
+	if err != nil {
+		return 0, fmt.Errorf("new issue in %s: %w", repo, err)
+	}
+	return n, nil
+}
+
+func (c *Client) createIssue(ctx context.Context, repo config.Repo, draftID string, since time.Time, title, body string, extra config.IssueFields) (int, error) {
+	text := sha256.Sum256([]byte(strconv.Itoa(len(title)) + ":" + title + body))
+	draft := "draft:" + draftID + ":"
+	mark, err := marker(draft + hex.EncodeToString(text[:16]))
+	if err != nil {
+		return 0, err
+	}
+	me, err := c.login(ctx)
+	if err != nil {
+		return 0, err
+	}
+	// A day of room for a clock that differs from GitHub's.
+	after := since.Add(-24 * time.Hour).UTC().Format(time.RFC3339)
+	path := fmt.Sprintf("repos/%s/issues?state=all&creator=%s&since=%s", repo, url.QueryEscape(me), url.QueryEscape(after))
+	is, err := c.findMarked(ctx, path, "<!-- mudi:"+draft, func(issueRef) (bool, error) { return true, nil })
+	if err != nil {
+		return 0, fmt.Errorf("look for the issue: %w", err)
+	}
+	found := is != nil
+	if !found {
+		if is, err = c.postIssue(ctx, repo, me, title, body, mark, extra, "issue_assignees"); err != nil {
+			return 0, err
+		}
+	}
+	_, issueURL, err := is.ref()
+	if err != nil {
+		return 0, err
+	}
+	if found && !is.hasMark(mark) {
+		return 0, &CreatedEarlierError{Number: *is.Number, URL: issueURL}
+	}
+	return *is.Number, nil
 }
 
 // resolveAssignees puts me in place of config.Me and drops a name already
@@ -349,7 +426,8 @@ func resolveAssignees(names []string, me string) []string {
 // explainCreateError adds a hint to a 422 from creating an issue with
 // assignees: GitHub answers so, naming the assignees field, when one of them
 // cannot be assigned in the repository (no such user, or no access to it).
-func explainCreateError(err error, assignees []string) error {
+// key is the config key that lists them.
+func explainCreateError(err error, assignees []string, key string) error {
 	var he *api.HTTPError
 	if len(assignees) == 0 || !errors.As(err, &he) || he.StatusCode != 422 {
 		return err
@@ -358,5 +436,5 @@ func explainCreateError(err error, assignees []string) error {
 	if len(he.Errors) > 0 && !slices.ContainsFunc(he.Errors, func(e api.HTTPErrorItem) bool { return e.Field == "assignees" }) {
 		return err
 	}
-	return fmt.Errorf("%w (the issue was to be assigned to %s: check that each can be assigned in the repository, or change sub_issue_assignees in config.toml)", err, strings.Join(assignees, ", "))
+	return fmt.Errorf("%w (the issue was to be assigned to %s: check that each can be assigned in the repository, or change %s in config.toml)", err, strings.Join(assignees, ", "), key)
 }
