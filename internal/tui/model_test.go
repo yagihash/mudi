@@ -219,6 +219,59 @@ func TestEnterLabelsOfNeedsInputAndFailed(t *testing.T) {
 	}
 }
 
+// The sessions of issues that are not listed take slots like the others, so
+// the top line counts them and names their issues. A read with an error is
+// not known to be the whole list, so what was found before stays.
+func TestTopLineCountsAndNamesTheSessionsOfUnlistedIssues(t *testing.T) {
+	is := []state.Issue{{Number: 1, Title: "a", Session: state.Running()}, {Number: 3, Title: "c", Session: state.Queued()}}
+	var found Unlisted
+	var failing error
+	var asked [][]state.Issue
+	opts := Options{MaxSessions: 3, Unlisted: func(listed []state.Issue) (Unlisted, error) {
+		asked = append(asked, listed)
+		return found, nil
+	}}
+	list := func(context.Context) ([]state.Issue, error) { return is, failing }
+
+	m := load(t, New(list, opts))
+	if top := screenOf(m, 100, 10)[0]; !strings.HasSuffix(top, "1/3 running, 1 queued") {
+		t.Errorf("top line with every session listed: %q", top)
+	}
+	if len(asked) != 1 || len(asked[0]) != 2 {
+		t.Fatalf("asked with %v, want once with the two listed issues", asked)
+	}
+
+	reload := func(m Model) Model {
+		t.Helper()
+		m, cmd := press(m, "r")
+		return settleModel(m, cmd)
+	}
+	found = Unlisted{Running: []int{7, 9}, Queued: []int{12}}
+	m = reload(m)
+	if top := screenOf(m, 100, 10)[0]; !strings.HasSuffix(top, "3/3 running, 2 queued  not listed: #7, #9, #12") {
+		t.Errorf("top line: %q", top)
+	}
+
+	found = Unlisted{Running: []int{7, 9}, Queued: []int{12, 15, 16}}
+	m = reload(m)
+	if top := screenOf(m, 100, 10)[0]; !strings.HasSuffix(top, "3/3 running, 4 queued  not listed: #7, #9, #12, +2") {
+		t.Errorf("top line with many: %q", top)
+	}
+
+	failing, found = errors.New("boom"), Unlisted{}
+	n := len(asked)
+	m = reload(m)
+	if top := screenOf(m, 100, 10)[0]; len(asked) != n || !strings.Contains(top, "not listed: #7, #9, #12, +2") {
+		t.Errorf("after a read with an error: asked %d more times, top line %q", len(asked)-n, top)
+	}
+
+	failing = nil
+	m = reload(m)
+	if top := screenOf(m, 100, 10)[0]; !strings.HasSuffix(top, "1/3 running, 1 queued") {
+		t.Errorf("top line when they are gone: %q", top)
+	}
+}
+
 func TestTopLineShowsNeedsInputOnlyWhenThereIsOne(t *testing.T) {
 	opts := Options{Query: "is:open assignee:@me", MaxSessions: 3}
 	opts.Repo.Owner, opts.Repo.Name = "o", "r"
