@@ -415,6 +415,44 @@ func TestOnlyAFailedReadBeforeTheFirstGoodOneIsNoList(t *testing.T) {
 	}
 }
 
+// An issue GitHub's answer can not be read whole for (here: more sub-issues
+// than mudi reads) is left out, and the others are shown with an error that
+// names it. The error stays while those issues are shown, also on the reads
+// that do not go to GitHub, and goes when the issue can be read again.
+func TestAnIssueThatCanNotBeReadIsLeftOutAndTheOthersAreShown(t *testing.T) {
+	w := newWorld(t)
+	many := githubtest.Issue{Number: 2, Title: "issue 2", URL: "https://github.com/o/r/issues/2"}
+	for n := 100; n <= 150; n++ {
+		many.SubIssues = append(many.SubIssues, githubtest.SubIssue{Number: n, Title: "s", State: githubtest.IssueOpen})
+	}
+	w.fake.SetIssues(
+		githubtest.Issue{Number: 1, Title: "issue 1", URL: "https://github.com/o/r/issues/1"},
+		many,
+		githubtest.Issue{Number: 3, Title: "issue 3", URL: "https://github.com/o/r/issues/3"},
+	)
+	r := w.reloader(3, time.Hour)
+	const said = "left out of the list: issue #2: 51 sub-issues"
+	for i := 0; i < 3; i++ { // the first reads GitHub, the others do not
+		issues, err := r.Load(context.Background())
+		if err == nil || !strings.Contains(err.Error(), said) {
+			t.Fatalf("Load %d: err = %v, want it to say %q", i, err, said)
+		}
+		if len(issues) != 2 || issues[0].Number != 1 || issues[1].Number != 3 {
+			t.Fatalf("Load %d: issues = %+v, want 1 and 3", i, issues)
+		}
+	}
+	if n := len(w.fake.Searches()); n != 1 {
+		t.Errorf("GitHub was searched %d times, want 1", n)
+	}
+	s := newScreen(t, w, r, 3)
+	s.until("Not started 2", "could not read: "+said)
+
+	many.SubIssues = many.SubIssues[:1]
+	w.fake.SetIssues(many)
+	s.key("r")
+	s.until("reloaded: 1 issues")
+}
+
 // endedWithPRs puts a Written record that says prs_opened in the worktree of issue n.
 func (w *world) endedWithPRs(n int) string {
 	w.t.Helper()

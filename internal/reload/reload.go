@@ -11,6 +11,7 @@ import (
 
 	"github.com/yagihash/mudi/internal/board"
 	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/tui"
@@ -46,7 +47,10 @@ type Reloader struct {
 
 	mu     sync.Mutex
 	issues []state.Issue
-	at     time.Time
+	// leftOut is the *github.LeftOutError of the read issues came from, if
+	// it left some out.
+	leftOut error
+	at      time.Time
 	// readAt is when the read that issues came from was started (at is when
 	// it ended).
 	readAt time.Time
@@ -67,6 +71,8 @@ func (r *Reloader) now() time.Time {
 // screen does not go empty for a network error. Before the first good read
 // there are none to use: the error then holds a *tui.NoListError, which tells
 // "no list" from a list without issues.
+// A read that left issues out (*github.LeftOutError) is a good read of the
+// others.
 func (r *Reloader) Load(ctx context.Context) ([]state.Issue, error) {
 	var errs []error
 	// Fill first, so a session that just got its slot reads as running.
@@ -100,6 +106,12 @@ func (r *Reloader) Load(ctx context.Context) ([]state.Issue, error) {
 	if listErr != nil {
 		errs = append(errs, listErr)
 	}
+	r.mu.Lock()
+	leftOut := r.leftOut
+	r.mu.Unlock()
+	if leftOut != nil {
+		errs = append(errs, leftOut)
+	}
 	if fresh {
 		if err := board.SweepRead(ctx, r.Queue.DataDir, r.Queue.Repo, issues, readAt); err != nil {
 			errs = append(errs, err)
@@ -123,13 +135,17 @@ func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue
 	// clock's, so it does not come from the replaceable r.Now.
 	started := time.Now()
 	issues, err = r.GitHub.ListIssues(ctx, r.Queue.Repo, r.Query)
-	if err != nil {
+	var leftOut *github.LeftOutError
+	if err != nil && !errors.As(err, &leftOut) {
 		if !r.have {
 			err = &tui.NoListError{Err: err}
 		}
 		return r.issues, false, r.readAt, err
 	}
-	r.issues, r.at, r.readAt, r.have = issues, r.now(), started, true
+	// A read that left issues out is a good read of the others. Its error is
+	// kept with them, so that the screen says which are missing for as long
+	// as these issues are shown, not only on the Load that read them.
+	r.issues, r.leftOut, r.at, r.readAt, r.have = issues, err, r.now(), started, true
 	return issues, true, started, nil
 }
 
