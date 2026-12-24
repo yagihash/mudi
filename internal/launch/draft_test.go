@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -68,14 +69,20 @@ func (e *draftEnv) args() string {
 
 func (e *draftEnv) wait(kind state.DraftKind) state.Draft {
 	e.t.Helper()
+	return e.until("kind "+strconv.Itoa(int(kind)), func(d state.Draft) bool { return d.Kind == kind })
+}
+
+// until polls the draft until ok says it is as wanted, under a deadline.
+func (e *draftEnv) until(want string, ok func(state.Draft) bool) state.Draft {
+	e.t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		d := e.d.Load()
-		if d.Kind == kind {
+		if ok(d) {
 			return d
 		}
 		if time.Now().After(deadline) {
-			e.t.Fatalf("draft = %+v, want kind %d", d, kind)
+			e.t.Fatalf("draft = %+v, want %s", d, want)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -203,11 +210,7 @@ func TestDraftWhoseRunnerDiedIsNotShownAsWriting(t *testing.T) {
 	e.wait(state.DraftReady)
 	// The draft is ready from the moment its runner saved the record, a little
 	// before that runner ends. It has to be gone, like the runner of the story.
-	for deadline := time.Now().Add(15 * time.Second); runner.DraftBusy(e.d.dir()); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the runner of the ready draft did not end")
-		}
-	}
+	e.until("its runner gone", func(state.Draft) bool { return !runner.DraftBusy(e.d.dir()) })
 	e.ok(session.Save(e.d.dir(), mk(t)(session.NewRunning(os.Getpid(), "s1", session.OutputPath(e.d.dir())))))
 	if d := e.d.Load(); d.Kind != state.DraftFailed || d.Reason == "" {
 		t.Fatalf("draft = %+v, want a failed one", d)
