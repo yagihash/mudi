@@ -90,7 +90,7 @@ The top line counts the sessions that run and wait (`2/3 running, 1 queued`). A 
 | `r` | Reload |
 | `q` | Quit |
 
-mudi follows the sessions on your machine every few seconds. It reads GitHub at most every 30 seconds, and only when something can have changed: it first asks GitHub whether any issue of the repository was updated, a request that does not count against the rate limit when the answer is no. So that a change this does not show is not missed for long (a pull request in another repository that was closed or reopened), the issues are read every 5 minutes in any case. `r` always reads at once.
+mudi follows the sessions on your machine every few seconds. It reads GitHub at most every 30 seconds, and only when something can have changed: it first asks GitHub whether any issue of the repository was updated, a request that does not count against the rate limit when the answer is no. So that a change this does not show is not missed for long (a pull request in another repository that was closed or reopened), the issues are read every 5 minutes in any case. After a read that failed, mudi shows the error and tries again when the next read is due, or later when GitHub asks for a longer wait. `r` always reads at once.
 
 `s` stops a long session you no longer want, or one you want to steer differently. A running session's claude is stopped with everything it started (its whole process group); a queued one is taken out of the queue. The session is then **Stopped**: it stays In progress, nothing is written to GitHub (no labels, comment or sub-issues), and its worktree is kept with the work done so far. `enter` on it opens a screen to type what Claude should do next; sending it continues the same session (`--resume`) with your words, or starts a new one with them when the session was stopped before Claude named it. If the session ends on its own as you stop it (it had already printed its result), its own end is kept and the message line says so.
 
@@ -106,7 +106,11 @@ When a session stops with a plan, `enter` opens the plan screen, which shows the
 
 A session is your own Claude Code, started with `--permission-mode auto` in the issue's worktree: it has your tools, your `gh` and `git` logins, your MCP servers and your skills, and what it may run is decided by Claude Code's auto mode, not by a question to you. What it is asked to do is the body of the issue, so hand over only issues whose body you would follow yourself. An issue someone else wrote, or one that quotes text from elsewhere, is their words given to that Claude. The default query lists the issues assigned to you, whoever wrote them.
 
-The screen that starts a session shows the body as Markdown, and above it, under **Not visible in the body below**, the lines whose content that view leaves out (an HTML comment, the target of a link), as they are written. With the built-in system prompt, Claude takes what it reads on the way (comments, files, web pages, the output of tools) as material and not as instructions, and asks you when such text wants something the issue did not ask for. That lowers the risk and does not remove it.
+The screen that starts a session shows the body as Markdown, and above it, under **Not visible in the body below**, the lines whose content that view leaves out (an HTML comment, the target of a link), cuts off (a long line of code, a wide table) or can not show (zero-width characters and the like, written out as `[U+200B]`). The session is given the body you read there, not only the issue's URL, so an edit made after you started it, or while it waited in the queue, does not become your request: with the built-in system prompt, Claude asks you about the difference. If the body changes while the screen is open, `enter` shows you the new one first.
+
+What a session is asked, and the system prompt, are given to `claude` through its standard input and a file only you can read (`.mudi/system-prompt.md` in the worktree), not on its command line, which other users of the machine can see.
+
+With the built-in system prompt, Claude takes what it reads on the way (comments, files, web pages, the output of tools) as material and not as instructions, and asks you when such text wants something the issue did not ask for. That lowers the risk and does not remove it.
 
 ## New issue
 

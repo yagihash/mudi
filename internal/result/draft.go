@@ -39,8 +39,8 @@ func ParseDraft(structuredOutput []byte) (Result, error) {
 		return nil, errors.New("result: invalid structured output: trailing data")
 	}
 	question := textsafe.Multiline(deref(r.Question))
-	title := strings.TrimSpace(textsafe.Line(deref(r.Title)))
-	body := textsafe.Multiline(deref(r.Body))
+	title := strings.TrimSpace(textsafe.DropHidden(textsafe.Line(deref(r.Title))))
+	body := textsafe.DropHidden(textsafe.Multiline(deref(r.Body)))
 	assumptions := cleanAll(r.Assumptions)
 	hasQuestion, hasBody := strings.TrimSpace(question) != "", strings.TrimSpace(body) != ""
 	switch r.Status {
@@ -73,5 +73,12 @@ func ParseDraftStreamLine(line []byte) (Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ParseDraft(out)
+	res, err := ParseDraft(out)
+	if err != nil {
+		return nil, err
+	}
+	if err := fits(res); err != nil {
+		return nil, err
+	}
+	return res, nil
 }

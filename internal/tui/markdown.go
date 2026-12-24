@@ -772,6 +772,16 @@ func segments(text string) []segment {
 // images. HTML comments are dropped. numbers is how the number of an ordered
 // list item is shown. Every other line is a paragraph.
 func renderMarkdown(text string, w int, numbers numberStyle) []string {
+	return slices.Clone(markdown(text, w, numbers).lines)
+}
+
+// laidOut is a Markdown text laid out: its lines, and the pieces of the text
+// (a line of code, a row of a table) that did not fit and end in "…".
+type laidOut struct{ lines, cut []string }
+
+// markdown is renderMarkdown with what was cut. The caller does not change
+// the slices.
+func markdown(text string, w int, numbers numberStyle) laidOut {
 	k := mdKey{text, max(w, 1), numbers}
 	mdCache.Lock()
 	out, ok := mdCache.m[k]
@@ -785,7 +795,7 @@ func renderMarkdown(text string, w int, numbers numberStyle) []string {
 		mdCache.m[k] = out
 		mdCache.Unlock()
 	}
-	return slices.Clone(out)
+	return out
 }
 
 // The body is drawn again on every View; the same text at the same width and
@@ -801,13 +811,13 @@ const mdCacheSize = 16
 
 var mdCache = struct {
 	sync.Mutex
-	m map[mdKey][]string
-}{m: map[mdKey][]string{}}
+	m map[mdKey]laidOut
+}{m: map[mdKey]laidOut{}}
 
-func layoutMarkdown(text string, w int, numbers numberStyle) []string {
+func layoutMarkdown(text string, w int, numbers numberStyle) laidOut {
 	text = textsafe.Multiline(text)
 	m0 := margin(w)
-	var out []string
+	var out, cut []string
 	hang := 0         // the indent of the continuation of the last list item
 	var indents []int // the raw indents of the open list levels
 	// The tasks of the list that is open: how many are done, of how many,
@@ -869,7 +879,7 @@ func layoutMarkdown(text string, w int, numbers numberStyle) []string {
 		if seg.code {
 			reset()
 			begin(blkCode, 1)
-			out = append(out, codeBox(seg.lang, seg.info, seg.lines, w)...)
+			out = append(out, codeBox(seg.lang, seg.info, seg.lines, w, &cut)...)
 			continue
 		}
 		seg.lines = expandHTMLBlocks(seg.lines)
@@ -899,7 +909,7 @@ func layoutMarkdown(text string, w int, numbers numberStyle) []string {
 				for j < len(seg.lines) && strings.Contains(seg.lines[j], "|") {
 					j++
 				}
-				out = append(out, table(seg.lines[i], seg.lines[i+2:j], w)...)
+				out = append(out, table(seg.lines[i], seg.lines[i+2:j], w, &cut)...)
 				i = j - 1
 			case headingRe.MatchString(line):
 				reset()
@@ -990,7 +1000,7 @@ func layoutMarkdown(text string, w int, numbers numberStyle) []string {
 	for len(out) > 0 && out[len(out)-1] == "" {
 		out = out[:len(out)-1]
 	}
-	return out
+	return laidOut{out, cut}
 }
 
 // numberBadgeStyle is the number of an ordered list item in a plan: a badge
@@ -1028,8 +1038,8 @@ func quote(margin, text string, w int) []string {
 // block without lines has one empty line of the ground. A line that does not
 // fit is cut and ends in "…". When w has no room for the numbers, the code
 // starts two columns in. A block with a language that chroma knows is colored
-// (highlight.go); any other is plain.
-func codeBox(lang, info string, lines []string, w int) []string {
+// (highlight.go); any other is plain. What does not fit is added to cutOff.
+func codeBox(lang, info string, lines []string, w int, cutOff *[]string) []string {
 	numW := len(strconv.Itoa(len(lines)))
 	numbers := w >= numW+3+4
 	lead := 2
@@ -1039,6 +1049,9 @@ func codeBox(lang, info string, lines []string, w int) []string {
 	inner := max(w-lead, 0)
 	bg := lipgloss.NewStyle().Background(inkCodeBlock)
 	var out []string
+	if labels := strings.TrimSpace(lang + " " + info); ansi.StringWidth(labels)+4 > w {
+		*cutOff = append(*cutOff, labels)
+	}
 	if label := ansi.Truncate(lang, max(w-3, 0), "…"); label != "" {
 		row := bg.Render(" ") + kindBadge.style().Render(" "+label+" ")
 		if room := w - ansi.StringWidth(label) - 4; info != "" && room >= 2 {
@@ -1061,6 +1074,9 @@ func codeBox(lang, info string, lines []string, w int) []string {
 		for _, s := range spans {
 			code.WriteString(codeInkStyle(s.ink).Background(inkCodeBlock).Render(s.text))
 			width += ansi.StringWidth(s.text)
+		}
+		if cut || (inner == 0 && l != "") {
+			*cutOff = append(*cutOff, l)
 		}
 		if cut {
 			code.WriteString(bg.Render("…"))
@@ -1126,8 +1142,9 @@ func isTableStart(line, next string) bool {
 
 // table draws a table without lines: a header on a band of the table head
 // ground, then the rows, every second one on a lighter ground, two columns
-// apart. When it is too wide for w the widest columns are cut, and end in "…".
-func table(header string, rows []string, w int) []string {
+// apart. When it is too wide for w the widest columns are cut, and end in "…";
+// their rows, and those with more cells than the header, are added to cutOff.
+func table(header string, rows []string, w int, cutOff *[]string) []string {
 	head := tableCells(header)
 	n := len(head)
 	// The ground of each line: the header's, none, the lighter one, none, ...
@@ -1202,7 +1219,9 @@ func table(header string, rows []string, w int) []string {
 		}
 		var line strings.Builder
 		line.WriteString(st.Render(" "))
+		fits := total() <= w
 		for i, c := range row {
+			fits = fits && ansi.StringWidth(c) <= widths[i]
 			c = ansi.Truncate(c, widths[i], "…")
 			if i > 0 {
 				line.WriteString(st.Render("  "))
@@ -1214,6 +1233,14 @@ func table(header string, rows []string, w int) []string {
 		}
 		line.WriteString(st.Render(" "))
 		out = append(out, ansi.Truncate(line.String(), w, ""))
+		source := header
+		if ri > 0 {
+			source = rows[ri-1]
+			fits = fits && len(tableCells(source)) <= n
+		}
+		if !fits {
+			*cutOff = append(*cutOff, source)
+		}
 	}
 	return out
 }

@@ -38,7 +38,7 @@ type DraftOptions struct {
 // no shell, no file and no web access for the user's own permission rules to
 // allow; the only MCP server is mudi's, whose single tool sends GET requests;
 // and anything else that would ask for permission is denied (dontAsk).
-func DraftArgs(o DraftOptions, prompt string, resume bool, sessionID string) ([]string, error) {
+func DraftArgs(o DraftOptions, resume bool, sessionID string) ([]string, error) {
 	type server struct {
 		Command string   `json:"command"`
 		Args    []string `json:"args"`
@@ -53,11 +53,11 @@ func DraftArgs(o DraftOptions, prompt string, resume bool, sessionID string) ([]
 	if o.Model != "" {
 		args = append(args, "--model", o.Model)
 	}
-	args = append(args, "--json-schema", result.DraftSchema(), "--append-system-prompt", o.SystemPrompt)
+	args = append(args, "--json-schema", result.DraftSchema(), "--append-system-prompt-file", session.SystemPromptPath("")) // claude runs in Dir
 	if resume {
 		args = append(args, "--resume", sessionID)
 	}
-	return append(args, "--", prompt), nil
+	return args, nil
 }
 
 // RunDraft runs the session that writes a new issue once and returns the
@@ -86,14 +86,15 @@ func RunDraft(ctx context.Context, o DraftOptions) (session.Record, error) {
 			return session.Record{}, err
 		}
 	}
-	args, err := DraftArgs(o, o.Prompt, o.Mode.Resumes(), sessionID)
+	args, err := DraftArgs(o, o.Mode.Resumes(), sessionID)
 	if err != nil {
 		return session.Record{}, err
 	}
 	rec, err := claudeRun{
-		worktree: o.Dir,
-		args:     func(string, bool, string) []string { return args },
-		parse:    result.ParseDraftStreamLine,
+		worktree:     o.Dir,
+		args:         func(bool, string) []string { return args },
+		systemPrompt: o.SystemPrompt,
+		parse:        result.ParseDraftStreamLine,
 	}.run(ctx, o.Prompt, o.Mode.Resumes(), sessionID, answer)
 	if err != nil || rec.State() != session.Finished {
 		return rec, err

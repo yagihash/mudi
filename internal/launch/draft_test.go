@@ -56,7 +56,7 @@ func (e *draftEnv) claude(out string, gated bool) {
 	if gated {
 		wait = testgate.Wait(e.gate)
 	}
-	script := "#!/bin/sh\nprintf 'arg %s\\n' \"$@\" >> '" + e.log + "'\n" + wait + "printf '%s\\n' '" + out + "'\n"
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\nprintf 'arg %s\\n' \"$@\" >> '" + e.log + "'\n" + wait + "printf '%s\\n' '" + out + "'\n"
 	if err := os.WriteFile(filepath.Join(e.bin, "claude"), []byte(script), 0o755); err != nil {
 		e.t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestDraftFromRequestToIssue(t *testing.T) {
 	e.wait(state.DraftReady)
 	e.ok(e.d.Revise("shorter"))
 	d := e.wait(state.DraftReady)
-	if log := e.args(); !strings.Contains(log, "arg --resume\narg s1\narg --\narg B\n") || !strings.Contains(log, "arg --resume\narg s1\narg --\narg "+DraftReviseHeading+"\nshorter\n") {
+	if log := e.args(); !strings.Contains(log, "arg --resume\narg s1\narg stdin\narg B\n") || !strings.Contains(log, "arg --resume\narg s1\narg stdin\narg "+DraftReviseHeading+"\nshorter\n") {
 		t.Errorf("calls:\n%s", log)
 	}
 	if err := e.d.Answer("late"); !errors.Is(err, ErrDraftChanged) {
@@ -310,7 +310,7 @@ func TestRetryOfAStoppedAnswerSendsTheAnswer(t *testing.T) {
 	if d := e.wait(state.DraftReady); d.Sent != "" {
 		t.Errorf("draft = %+v", d)
 	}
-	if got := strings.Count(e.args(), "arg --resume\narg s1\narg --\narg the answer\n"); got == 0 {
+	if got := strings.Count(e.args(), "arg --resume\narg s1\narg stdin\narg the answer\n"); got == 0 {
 		t.Errorf("the answer was not sent again:\n%s", e.args())
 	}
 }
@@ -326,5 +326,53 @@ func TestRetryOfTheFirstRequestStartsOver(t *testing.T) {
 	e.wait(state.DraftReady)
 	if strings.Contains(e.args(), "--resume") {
 		t.Errorf("the retry resumed:\n%s", e.args())
+	}
+}
+
+const lostClaude = "#!/bin/sh\necho 'No conversation found with session ID: s1' >&2\nexit 1\n"
+
+// lost is a draft whose request for a change failed because claude no longer
+// has the conversation.
+func (e *draftEnv) lost() {
+	e.t.Helper()
+	e.claude(draftReady, false)
+	e.ok(e.d.Begin("add a key"))
+	e.wait(state.DraftReady)
+	if err := os.WriteFile(filepath.Join(e.bin, "claude"), []byte(lostClaude), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	e.ok(e.d.Revise("shorter"))
+	e.wait(state.DraftFailed)
+	if rec, _, err := session.Load(e.d.dir()); err != nil || rec.SessionID() != "" {
+		e.t.Fatalf("record = %+v, %v; the test needs one without a session id", rec, err)
+	}
+}
+
+func TestRetryOfALostConversationStartsOverWithTheDraftAndTheWords(t *testing.T) {
+	e := newDraftEnv(t)
+	e.lost()
+	before := e.d.Load()
+	e.claude(draftReady, false)
+	n := len(e.args())
+	e.ok(e.d.Retry())
+	e.wait(state.DraftReady)
+	log := e.args()[n:]
+	if strings.Contains(log, "arg --resume") {
+		t.Errorf("the retry resumed: %s", log)
+	}
+	for _, want := range []string{DraftRequestHeading + "\nadd a key\n", DraftBeforeHeading + "\nTitle: " + before.Title + "\n", DraftAnswerHeading + "\n" + DraftReviseHeading + "\nshorter\n"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the instruction lacks %q: %s", want, log)
+		}
+	}
+}
+
+func TestRestoreOfALostConversationGivesTheDraftBack(t *testing.T) {
+	e := newDraftEnv(t)
+	e.lost()
+	before := e.d.Load()
+	e.ok(e.d.Restore())
+	if d := e.d.Load(); d.Kind != state.DraftReady || d.Title != before.Title || d.Body != before.Body || d.Sent != "shorter" {
+		t.Errorf("draft = %+v", d)
 	}
 }

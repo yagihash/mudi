@@ -24,7 +24,7 @@ func TestScreenDraftsAnIssueEndToEnd(t *testing.T) {
 	}
 	bin := t.TempDir()
 	calls := filepath.Join(bin, "calls")
-	script := "#!/bin/sh\n{ printf 'call'; printf ' %s' \"$@\" | tr '\\n' ' '; echo; } >> '" + calls + "'\ncat '" + filepath.Join(bin, "out") + "'\n"
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\n{ printf 'call'; printf ' %s' \"$@\" | tr '\\n' ' '; echo; } >> '" + calls + "'\ncat '" + filepath.Join(bin, "out") + "'\n"
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestScreenDraftsAnIssueEndToEnd(t *testing.T) {
 		t.Errorf("labels = %q, assignees = %q", l, a)
 	}
 	b, _ := os.ReadFile(calls)
-	for _, want := range []string{"--model m-x", "--append-system-prompt DRAFT-PROMPT", "do it", "--resume s1 -- B", exe} {
+	for _, want := range []string{"--model m-x", "system DRAFT-PROMPT", "do it", "--resume s1 stdin B", exe} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("claude calls lack %q:\n%s", want, b)
 		}
@@ -129,9 +129,14 @@ func TestReadServerReadsGitHub(t *testing.T) {
 }
 
 func TestDraftCommandNeedsItsFlags(t *testing.T) {
-	for _, args := range [][]string{{}, {"-dir", "d"}, {"-dir", "d", "-prompt", "p", "-answer"}, {"-nope"}} {
-		if code := runDraft(args, new(bytes.Buffer)); code != 2 {
+	for _, args := range [][]string{{}, {"-dir", "d", "-answer"}, {"-nope"}} {
+		if code := runDraft(args, goInput(), new(bytes.Buffer)); code != 2 {
 			t.Errorf("runDraft(%q) = %d, want 2", args, code)
+		}
+	}
+	for _, in := range []string{"", "{}", "go"} {
+		if code := runDraft([]string{"-dir", "d"}, strings.NewReader(in), new(bytes.Buffer)); code != 2 {
+			t.Errorf("runDraft with the standard input %q = %d, want 2", in, code)
 		}
 	}
 }

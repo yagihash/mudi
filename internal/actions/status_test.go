@@ -64,7 +64,7 @@ func TestQueuedStartSetsInProgress(t *testing.T) {
 	a := e.actions(1)
 	a.Status = st
 	holdSlot(t, a, 1)
-	q, err := a.Start(context.Background(), 2, "")
+	q, err := a.Start(context.Background(), 2, "", "the body")
 	if err != nil || !q {
 		t.Fatalf("Start = %v, %v; want queued", q, err)
 	}
@@ -80,7 +80,7 @@ func TestStartThatRunsSetsNoStatusHere(t *testing.T) {
 	st := &fakeStatus{}
 	a := e.actions(3)
 	a.Status = st
-	if q, err := a.Start(context.Background(), 7, ""); err != nil || q {
+	if q, err := a.Start(context.Background(), 7, "", "the body"); err != nil || q {
 		t.Fatalf("Start = %v, %v", q, err)
 	}
 	e.waitKind(7, state.KindNeedsInput)
@@ -98,7 +98,7 @@ func TestQueuedStartWithAFailingStatusIsStillQueued(t *testing.T) {
 	a := e.actions(1)
 	a.Status = st
 	holdSlot(t, a, 1)
-	q, err := a.Start(context.Background(), 2, "")
+	q, err := a.Start(context.Background(), 2, "", "the body")
 	var se *tui.StatusError
 	if !q || !errors.As(err, &se) {
 		t.Fatalf("Start = %v, %v; want queued with a StatusError", q, err)

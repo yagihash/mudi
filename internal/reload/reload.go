@@ -59,7 +59,7 @@ type Reloader struct {
 	// Watch, when set, is asked before a read that is due: when it says that
 	// no issue changed, the issues of the last read are kept for another
 	// GitHubEvery and GitHub's rate limit is not used. A read that is asked
-	// for (r, or after an action), one within Settle of the last change and
+	// for (r, or after an issue was created), one within Settle of the last change and
 	// one FullEvery after the last read are made whatever it says. nil means
 	// every due read is made.
 	Watch Watcher
@@ -87,6 +87,11 @@ type Reloader struct {
 	etag      string
 	changedAt time.Time
 	fullAt    time.Time
+	// failed is the error of the last read when it failed, and retryAt is
+	// when a Load that is not asked for reads GitHub again: a GitHub that is
+	// down, or that limits the user, is not asked on every Load.
+	failed  error
+	retryAt time.Time
 }
 
 func (r *Reloader) now() time.Time {
@@ -156,13 +161,17 @@ func (r *Reloader) Load(ctx context.Context) ([]state.Issue, error) {
 // last read is older than GitHubEvery and the watch does not say that it
 // would be the same (Watch); fresh says it was read just now, and
 // readAt is when the read these issues came from was started. On a failed
-// read it returns the last good one with the error; when there is none yet,
-// the error is a *tui.NoListError.
+// read it returns the last good one with the error, which it repeats without
+// reading until GitHubEvery has passed (longer when GitHub says so); when there
+// is no good one yet, the error is a *tui.NoListError.
 func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue, fresh bool, readAt time.Time, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.have && !force && r.now().Sub(r.at) < r.GitHubEvery {
 		return r.issues, false, r.readAt, nil
+	}
+	if r.failed != nil && !force && r.now().Before(r.retryAt) {
+		return r.issues, false, r.readAt, r.failed
 	}
 	if r.Watch != nil {
 		// The watch is asked before the read, so a change between the two is
@@ -184,7 +193,9 @@ func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue
 		if settle == 0 {
 			settle = Settle
 		}
-		if r.have && !force && !changed && r.now().Sub(r.changedAt) >= settle && r.now().Sub(r.fullAt) < full {
+		// The etag is already the one after the change, so a change whose read
+		// failed is not said again: a good read must have followed it.
+		if r.have && !force && !changed && !r.fullAt.Before(r.changedAt) && r.now().Sub(r.changedAt) >= settle && r.now().Sub(r.fullAt) < full {
 			r.at = r.now()
 			return r.issues, false, r.readAt, nil
 		}
@@ -199,6 +210,7 @@ func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue
 		if !r.have {
 			err = &tui.NoListError{Err: err}
 		}
+		r.failed, r.retryAt = err, r.now().Add(max(r.GitHubEvery, github.RetryAfter(err, time.Now())))
 		return r.issues, false, r.readAt, err
 	}
 	// A read that left issues out, or read only the first of more matches,
@@ -206,7 +218,7 @@ func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue
 	// so that the screen says what is missing for as long as these issues are
 	// shown, not only on the Load that read them.
 	r.issues, r.partial, r.at, r.readAt, r.have = issues, err, r.now(), started, true
-	r.fullAt = r.at
+	r.fullAt, r.failed = r.at, nil
 	return issues, true, started, nil
 }
 

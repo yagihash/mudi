@@ -443,7 +443,7 @@ func splitBlockTags(line string, inItem bool) []blockTagPiece {
 				p.text = strings.TrimSpace(string(rs[i:end]))
 				i = end
 			}
-			if !(t.name == "summary" && t.closing) {
+			if t.name != "summary" || !t.closing {
 				pieces = append(pieces, p)
 			}
 			cur = i

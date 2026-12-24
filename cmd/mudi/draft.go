@@ -18,7 +18,7 @@ import (
 
 // runDraft is the internal subcommand that runs the session that writes a new
 // issue once, in the foreground. mudi starts it itself (launch.Drafts).
-func runDraft(args []string, stderr io.Writer) int {
+func runDraft(args []string, stdin io.Reader, stderr io.Writer) int {
 	fail := func(code int, err error) int {
 		fmt.Fprintf(stderr, "mudi: %s: %s\n", launch.DraftCommand, textsafe.Multiline(err.Error()))
 		return code
@@ -27,8 +27,6 @@ func runDraft(args []string, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var o runner.DraftOptions
 	fs.StringVar(&o.Dir, "dir", "", "directory of the draft")
-	fs.StringVar(&o.Prompt, "prompt", "", "instruction for claude")
-	fs.StringVar(&o.SystemPrompt, "system-prompt", "", "text for --append-system-prompt")
 	fs.StringVar(&o.Model, "model", "", "model; omitted when empty")
 	var resume, answer bool
 	fs.BoolVar(&resume, "resume", false, "continue the recorded session")
@@ -40,8 +38,13 @@ func runDraft(args []string, stderr io.Writer) int {
 	if o.Mode, err = session.NewMode(resume, answer); err != nil {
 		return fail(2, err)
 	}
+	in, err := launch.ReadRunInput(stdin)
+	if err != nil {
+		return fail(2, err)
+	}
+	o.Prompt, o.SystemPrompt = in.Prompt, in.SystemPrompt
 	if o.Dir == "" || o.Prompt == "" {
-		return fail(2, errors.New("needs -dir and -prompt"))
+		return fail(2, errors.New("needs -dir and a prompt on its standard input"))
 	}
 	if o.Exe, err = os.Executable(); err != nil {
 		return fail(1, err)

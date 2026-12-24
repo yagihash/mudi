@@ -19,7 +19,8 @@ import (
 // field for the user's policy) and the answer to a question of Claude's (the
 // question under a field for the answer). It remembers the issue, which operation
 // it is for (action) and where the text is scrolled to; the text itself is read
-// from the issue, so a read of the issues under it shows the current text. The
+// from the issue, so a read of the issues under it shows the current text, and
+// the user is told when they send words for one that changed (body). The
 // input is always open: the screen is for typing.
 type composeView struct {
 	number int
@@ -30,6 +31,9 @@ type composeView struct {
 	// (see composeSpec). A read that says the issue's enter does something
 	// else closes the screen.
 	action state.Action
+	// body is the issue's body when the user last had reason to read it: when
+	// the screen was opened, or when it said that the body changed.
+	body   string
 	scroll int
 	input  *input
 }
@@ -86,7 +90,7 @@ func specOf(a state.Action) composeSpec {
 // place that makes one; the caller has decided what enter on is does: start,
 // restart or retry with a policy, or answer.
 func (m Model) openCompose(is state.Issue, action state.Action) Model {
-	m.screen = &composeView{number: is.Number, action: action, input: &input{number: is.Number, action: action}}
+	m.screen = &composeView{number: is.Number, action: action, body: is.Body, input: &input{number: is.Number, action: action}}
 	return m
 }
 
@@ -255,7 +259,7 @@ func (m Model) composeBody() []string {
 	// The session acts on the text of the body, not on this view of it, and
 	// the body may be someone else's words. What the view leaves out (an HTML
 	// comment, the target of a link) is shown first, as it is for a draft.
-	if hidden := hiddenLines(is.Body); len(hidden) > 0 {
+	if hidden := hiddenLines(is.Body, m.rowWidth()); len(hidden) > 0 {
 		out := []string{paint(toneMuted, hiddenHeading)}
 		out = append(out, attentionLines(strings.Join(hidden, "\n"), m.rowWidth())...)
 		return append(append(out, "", paint(toneMuted, "Body")), body...)
@@ -264,7 +268,7 @@ func (m Model) composeBody() []string {
 }
 
 // hiddenHeading is the heading over the lines of a body that its view does
-// not show whole.
+// not show whole, or that have characters no screen shows.
 const hiddenHeading = "Not visible in the body below"
 
 // questionView is the question of a session as Markdown laid out for w, like a body.
@@ -416,6 +420,13 @@ func (m Model) submitCompose() (Model, tea.Cmd) {
 	if v.action == state.ActionAnswer {
 		return m.submitAnswer(v, strings.TrimSpace(string(v.input.text)))
 	}
+	if is, ok := m.composeIssue(); ok && is.Body != v.body {
+		next, in := *v, *v.input
+		in.err = "The body of the issue changed while this screen was open. Read it again, then press enter."
+		next.body, next.input, next.scroll = is.Body, &in, 0
+		m.screen = &next
+		return m, nil
+	}
 	if v.action == state.ActionContinue {
 		return m.submitContinue(v, strings.TrimSpace(string(v.input.text)))
 	}
@@ -426,7 +437,7 @@ func (m Model) submitCompose() (Model, tea.Cmd) {
 	}
 	next, cmd := m.act(working, func() actedMsg {
 		if v.action == state.ActionRetry {
-			err := acts.Retry(context.Background(), n, policy)
+			err := acts.Retry(context.Background(), n, policy, v.body)
 			return actedMsg{text: fmt.Sprintf("Retrying the session for #%d.", n), err: err, reopenCompose: v,
 				failed: fmt.Sprintf("Could not retry the session for #%d: ", n)}
 		}
@@ -434,7 +445,7 @@ func (m Model) submitCompose() (Model, tea.Cmd) {
 		if v.action == state.ActionRestart {
 			start = acts.Restart
 		}
-		queued, err := start(context.Background(), n, policy)
+		queued, err := start(context.Background(), n, policy, v.body)
 		text := fmt.Sprintf("Started a session for #%d.", n)
 		if queued {
 			text = fmt.Sprintf("Queued a session for #%d.", n)
@@ -457,7 +468,7 @@ func (m Model) submitContinue(v *composeView, text string) (Model, tea.Cmd) {
 	}
 	acts, n := m.opts.Actions, v.number
 	next, cmd := m.act("sending…", func() actedMsg {
-		err := acts.Continue(context.Background(), n, text)
+		err := acts.Continue(context.Background(), n, text, v.body)
 		return actedMsg{text: fmt.Sprintf("Continuing the session for #%d.", n), err: err, reopenCompose: v,
 			failed: fmt.Sprintf("Could not continue the session for #%d: ", n)}
 	})

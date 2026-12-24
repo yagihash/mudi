@@ -39,6 +39,9 @@ const (
 	MaxComment = maxGitHubBody - markChars - len("done")
 	// MaxSubIssueBody is the longest body a proposed sub-issue may have.
 	MaxSubIssueBody = maxGitHubBody - markChars - len("sub")
+	// MaxDraftBody is the longest body a draft may have. Its mark has the id
+	// of the draft (crypto/rand.Text, 26 characters) and one more colon.
+	MaxDraftBody = maxGitHubBody - markChars - len("draft") - 26 - len(":")
 )
 
 // fits returns an error when a text of res is longer than GitHub takes. A
@@ -48,6 +51,13 @@ func fits(res Result) error {
 	case Done:
 		if n := written(r.Comment); n > MaxComment {
 			return fmt.Errorf("result: comment has %d characters, and at most %d fit in a comment on GitHub", n, MaxComment)
+		}
+	case Draft:
+		if n := utf8.RuneCountInString(r.Title); n > MaxSubIssueTitle {
+			return fmt.Errorf("result: the title has %d characters, and GitHub takes at most %d", n, MaxSubIssueTitle)
+		}
+		if n := written(r.Body); n > MaxDraftBody {
+			return fmt.Errorf("result: the body has %d characters, and at most %d fit in an issue on GitHub", n, MaxDraftBody)
 		}
 	case SubIssues:
 		for i, s := range r.Issues {

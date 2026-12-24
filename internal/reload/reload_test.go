@@ -722,7 +722,7 @@ func TestTheWatchSparesReadsWhileNothingChanges(t *testing.T) {
 		pass(31 * time.Second)
 		load(bg, 1, 3, "due, settled and unchanged")
 	}
-	// r and the reads after an action ask for a read: the watch is not obeyed.
+	// r and the read after an issue was created ask for a read: the watch is not obeyed.
 	load(tui.WithRefresh(bg), 1, 4, "asked for")
 
 	w.issues(2)
@@ -776,5 +776,61 @@ func TestAFailingWatchDoesNotKeepTheListFromBeingRead(t *testing.T) {
 	}
 	if n := len(w.fake.Searches()); n != before+1 {
 		t.Errorf("GitHub was searched %d times after the watch failed, want %d", n, before+1)
+	}
+}
+
+// The watch says a change once. When the read after it fails, the 304 answers
+// that follow do not mean that the list is the current one.
+func TestAChangeWhoseReadFailedIsReadLater(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	r, pass := w.watched()
+	bg := context.Background()
+	if _, err := r.Load(bg); err != nil {
+		t.Fatal(err)
+	}
+	pass(2 * time.Minute)
+	if _, err := r.Load(bg); err != nil {
+		t.Fatal(err)
+	}
+	w.issues(2)
+	pass(31 * time.Second)
+	w.fake.FailNext("POST", "/graphql", 500)
+	if issues, err := r.Load(bg); err == nil || len(issues) != 1 {
+		t.Fatalf("the failed read = %d issues, %v", len(issues), err)
+	}
+	pass(2 * time.Minute) // over Settle, under FullEvery
+	if issues, err := r.Load(bg); err != nil || len(issues) != 2 {
+		t.Errorf("after it: %d issues, %v; want 2", len(issues), err)
+	}
+}
+
+// A GitHub that fails is not asked on every Load: the error is repeated until
+// the next read is due, or is asked for.
+func TestAfterAFailedReadGitHubIsLeftAloneForAWhile(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	now := w.clock
+	r := w.reloader(3, 30*time.Second)
+	r.Now = func() time.Time { return now }
+	bg := context.Background()
+	w.fake.FailNext("POST", "/graphql", 500)
+	var noList *tui.NoListError
+	for i := range 3 {
+		if _, err := r.Load(bg); !errors.As(err, &noList) {
+			t.Fatalf("Load %d = %v, want the error of the failed read", i, err)
+		}
+	}
+	if issues, err := r.Load(tui.WithRefresh(bg)); err != nil || len(issues) != 1 {
+		t.Fatalf("asked for: %d issues, %v", len(issues), err)
+	}
+	now = now.Add(31 * time.Second)
+	w.fake.FailNext("POST", "/graphql", 500)
+	if _, err := r.Load(bg); err == nil {
+		t.Fatal("want the error of the failed read")
+	}
+	now = now.Add(31 * time.Second)
+	if issues, err := r.Load(bg); err != nil || len(issues) != 1 {
+		t.Errorf("when it is due: %d issues, %v", len(issues), err)
 	}
 }

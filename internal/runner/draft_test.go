@@ -23,20 +23,19 @@ func after(t *testing.T, args []string, flag string) string {
 }
 
 func TestDraftArgsLeaveClaudeNothingButTheReadTool(t *testing.T) {
-	args, err := DraftArgs(DraftOptions{SystemPrompt: "sp", Model: "m", Exe: `/a b/"mudi"`}, "-go", true, "s1")
+	args, err := DraftArgs(DraftOptions{Dir: "/d", Model: "m", Exe: `/a b/"mudi"`}, true, "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for flag, want := range map[string]string{
-		"--tools":                "",
-		"--permission-mode":      "dontAsk",
-		"--allowedTools":         "mcp__mudi__github_get",
-		"--mcp-config":           `{"mcpServers":{"mudi":{"command":"/a b/\"mudi\"","args":["__github-read"]}}}`,
-		"--model":                "m",
-		"--json-schema":          result.DraftSchema(),
-		"--append-system-prompt": "sp",
-		"--resume":               "s1",
-		"--":                     "-go",
+		"--tools":                     "",
+		"--permission-mode":           "dontAsk",
+		"--allowedTools":              "mcp__mudi__github_get",
+		"--mcp-config":                `{"mcpServers":{"mudi":{"command":"/a b/\"mudi\"","args":["__github-read"]}}}`,
+		"--model":                     "m",
+		"--json-schema":               result.DraftSchema(),
+		"--append-system-prompt-file": ".mudi/system-prompt.md",
+		"--resume":                    "s1",
 	} {
 		if got := after(t, args, flag); got != want {
 			t.Errorf("%s = %q, want %q", flag, got, want)
@@ -45,7 +44,7 @@ func TestDraftArgsLeaveClaudeNothingButTheReadTool(t *testing.T) {
 	if !slices.Contains(args, "--strict-mcp-config") || !slices.Contains(args, "--disable-slash-commands") {
 		t.Errorf("args = %q", args)
 	}
-	fresh, _ := DraftArgs(DraftOptions{}, "go", false, "")
+	fresh, _ := DraftArgs(DraftOptions{}, false, "")
 	if slices.Contains(fresh, "--resume") || slices.Contains(fresh, "--model") {
 		t.Errorf("a fresh run without a model = %q", fresh)
 	}

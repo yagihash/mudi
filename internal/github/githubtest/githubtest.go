@@ -563,7 +563,7 @@ func (s *Server) subNodes(is Issue) []subNode {
 		sn.ClosedByPullRequestsReferences.TotalCount = len(sub.ClosedBy)
 		for _, pr := range sub.ClosedBy {
 			sn.ClosedByPullRequestsReferences.Nodes = append(sn.ClosedByPullRequestsReferences.Nodes,
-				prNode{URL: pr.URL, Title: pr.Title, State: pr.State, Merged: pr.Merged})
+				prNode(pr))
 		}
 		out = append(out, sn)
 	}

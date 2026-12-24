@@ -195,9 +195,12 @@ func (m Model) read(kind loadKind) tea.Cmd {
 		}
 		issues, err := list(ctx)
 		msg := loadedMsg{issues: issues, err: err, kind: kind}
-		// Only a read without an error is known to be the whole list: after
-		// any other, what the screen had stays.
-		if unlisted != nil && err == nil {
+		// A read can give a list and an error (some issues left out, a record
+		// that is broken): the list is still what the screen shows, so the
+		// sessions without a row are the ones not in it. Without a list, what
+		// the screen had stays.
+		var noList *NoListError
+		if unlisted != nil && !errors.As(err, &noList) {
 			if u, uerr := unlisted(issues); uerr == nil {
 				msg.unlisted, msg.hasUnlisted = u, true
 			}
@@ -330,7 +333,7 @@ func (m Model) loaded(msg loadedMsg) (Model, tea.Cmd) {
 		// A read that failed whole says nothing about the issues: the list the
 		// screen had stays, and the error goes to the message line.
 		m.readFailed = true
-		m.msg, m.msgTone = "could not read: "+oneLine(msg.err.Error()), toneAttention
+		m = m.readErrorMsg(msg.err)
 		return m.refreshLog()
 	}
 	var keep int
@@ -349,7 +352,12 @@ func (m Model) loaded(msg loadedMsg) (Model, tea.Cmd) {
 	m.readFailed = msg.err != nil
 	switch {
 	case msg.err != nil:
-		m.msg, m.msgTone = "could not read: "+oneLine(msg.err.Error()), toneAttention
+		m = m.readErrorMsg(msg.err)
+	case failed && m.showsOp():
+		m.msg, m.msgTail = m.op, ""
+		if msg.kind == loadManual {
+			m = m.reloadMsg(fmt.Sprintf("reloaded: %d issues", len(m.issues)))
+		}
 	case msg.kind == loadAfterAction || msg.kind == loadAfterCreate:
 		// keep the message of the operation
 	case msg.kind == loadPeriodic:
@@ -369,7 +377,7 @@ func (m Model) loaded(msg loadedMsg) (Model, tea.Cmd) {
 // reloadMsg shows what the reload says. While the message of an operation is
 // on the line it stays, and the reload follows it.
 func (m Model) reloadMsg(text string) Model {
-	if m.op != "" && (m.msg == m.op || strings.HasPrefix(m.msg, m.op+opSep)) {
+	if m.showsOp() {
 		m.msg, m.msgTail = m.op+opSep+text, opSep+text
 		return m
 	}
@@ -377,17 +385,43 @@ func (m Model) reloadMsg(text string) Model {
 	return m
 }
 
+// showsOp reports whether the message of an operation is on the line, alone or
+// with what a read said after it.
+func (m Model) showsOp() bool {
+	return m.op != "" && (m.msg == m.op || strings.HasPrefix(m.msg, m.op+opSep))
+}
+
+// readErrorMsg shows the error of a read. The message of an operation stays,
+// with the error after it: the user has to see whether what they asked for was
+// done.
+func (m Model) readErrorMsg(err error) Model {
+	text := readErrorStart + oneLine(err.Error())
+	if m.showsOp() {
+		m.msg, m.msgTail = m.op+opSep+text, opSep+text
+		return m
+	}
+	m.msg, m.msgTone, m.msgTail = text, toneAttention, ""
+	return m
+}
+
 // messageText is the message painted: in the tone of the message, except what
-// the reload added after an operation's message (msgTail), which is muted
-// whatever the operation's tone is.
+// a read added after an operation's message (msgTail), which is muted, or in
+// the tone of an error, whatever the operation's tone is.
 func (m Model) messageText() string {
 	if m.msgTail != "" && strings.HasSuffix(m.msg, m.msgTail) {
-		return paint(m.msgTone, strings.TrimSuffix(m.msg, m.msgTail)) + paint(toneMuted, m.msgTail)
+		tail := toneMuted
+		if strings.HasPrefix(m.msgTail, opSep+readErrorStart) {
+			tail = toneAttention
+		}
+		return paint(m.msgTone, strings.TrimSuffix(m.msg, m.msgTail)) + paint(tail, m.msgTail)
 	}
 	return paint(m.msgTone, m.msg)
 }
 
 const opSep = "  ·  "
+
+// readErrorStart starts the message of a read that failed.
+const readErrorStart = "could not read: "
 
 // inScreenOrder groups issues by state.SectionOf, in the order of
 // state.Sections, and keeps the given order inside a section.

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/alecthomas/chroma/v3"
@@ -58,6 +59,14 @@ const (
 // stack limit, so a crafted block would hold the screen that long.
 const highlightMatchTimeout = 250 * time.Millisecond
 
+// highlightBudget bounds the coloring of one block: a crafted one can come near
+// the limit of a match many times. A variable for tests.
+var highlightBudget = 500 * time.Millisecond
+
+// slowLexers has the lexers a block went over the budget with. They color
+// nothing more until mudi ends, so that many such blocks cost no more than one.
+var slowLexers sync.Map
+
 // chroma reads MatchTimeout when a lexer is first compiled, on its first
 // Tokenise, so it is set before any block is colored.
 func init() {
@@ -86,7 +95,7 @@ func highlight(lang string, lines []string) [][]span {
 	if lex == nil {
 		return nil
 	}
-	out := splitTokens(lex, strings.Join(lines, "\n"), len(lines))
+	out := splitInTime(lex, strings.Join(lines, "\n"), len(lines))
 	if out == nil {
 		return nil
 	}
@@ -107,28 +116,57 @@ func highlight(lang string, lines []string) [][]span {
 	return out
 }
 
+// splitInTime is splitTokens within highlightBudget, and nil when that is not
+// enough. chroma can not be interrupted inside a match, so it runs apart: it is
+// left at the budget and ends by itself at the next token.
+func splitInTime(lex chroma.Lexer, src string, lines int) [][]span {
+	name := lex.Config().Name
+	if _, slow := slowLexers.Load(name); slow {
+		return nil
+	}
+	end := time.Now().Add(highlightBudget)
+	done := make(chan [][]span, 1)
+	go func() { done <- splitTokens(lex, src, lines, end) }()
+	select {
+	case out := <-done:
+		return out
+	case <-time.After(highlightBudget):
+		slowLexers.Store(name, true)
+		return nil
+	}
+}
+
 // splitTokens runs lex over src and splits the tokens into spans, one list for
 // each line. It returns nil when the lexer cannot split the text: chroma's
-// token iterator panics when lexing fails partway, and that is caught here.
-func splitTokens(lex chroma.Lexer, src string, lines int) (out [][]span) {
+// token iterator panics when lexing fails partway, and that is caught here. It
+// gives up, with nil, at the first token after end.
+func splitTokens(lex chroma.Lexer, src string, lines int, end time.Time) (out [][]span) {
 	defer func() {
 		if recover() != nil {
 			out = nil
 		}
 	}()
-	it, err := chroma.Coalesce(lex).Tokenise(src, chroma.WithState("root"), chroma.WithEnsureLF(true))
+	it, err := lex.Tokenise(src, chroma.WithState("root"), chroma.WithEnsureLF(true))
 	if err != nil {
 		return nil
 	}
 	out = make([][]span, 1, lines)
 	for tok := range it {
+		if time.Now().After(end) {
+			return nil
+		}
 		ink := inkOf(tok.Type)
 		parts := strings.Split(tok.Value, "\n")
 		for i, p := range parts {
 			if i > 0 {
 				out = append(out, nil)
 			}
-			if p != "" {
+			if p == "" {
+				continue
+			}
+			if l := out[len(out)-1]; len(l) > 0 && l[len(l)-1].ink == ink {
+				l[len(l)-1].text += p
+			} else {
 				out[len(out)-1] = append(out[len(out)-1], span{p, ink})
 			}
 		}

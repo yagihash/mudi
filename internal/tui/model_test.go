@@ -221,8 +221,9 @@ func TestEnterLabelsOfNeedsInputAndFailed(t *testing.T) {
 }
 
 // The sessions of issues that are not listed take slots like the others, so
-// the top line counts them and names their issues. A read with an error is
-// not known to be the whole list, so what was found before stays.
+// the top line counts them and names their issues. A read without a
+// list says nothing about them, so what was found before stays; one with a list
+// and an error does.
 func TestTopLineCountsAndNamesTheSessionsOfUnlistedIssues(t *testing.T) {
 	is := []state.Issue{{Number: 1, Title: "a", Session: state.Running()}, {Number: 3, Title: "c", Session: state.Queued()}}
 	var found Unlisted
@@ -259,14 +260,14 @@ func TestTopLineCountsAndNamesTheSessionsOfUnlistedIssues(t *testing.T) {
 		t.Errorf("top line with many: %q", top)
 	}
 
-	failing, found = errors.New("boom"), Unlisted{}
+	failing, found = &NoListError{Err: errors.New("boom")}, Unlisted{}
 	n := len(asked)
 	m = reload(m)
 	if top := screenOf(m, 100, 10)[0]; len(asked) != n || !strings.Contains(top, "not listed: #7, #9, #12, +2") {
-		t.Errorf("after a read with an error: asked %d more times, top line %q", len(asked)-n, top)
+		t.Errorf("after a read without a list: asked %d more times, top line %q", len(asked)-n, top)
 	}
 
-	failing = nil
+	failing = errors.New("issue #9: left out")
 	m = reload(m)
 	if top := screenOf(m, 100, 10)[0]; !strings.HasSuffix(top, "1/3 running, 1 queued") {
 		t.Errorf("top line when they are gone: %q", top)
@@ -522,5 +523,32 @@ func TestRightSideShowsWaitingFor(t *testing.T) {
 	m, _ = press(m, "j")
 	if r := strip(strings.Join(m.rightLines(60, 0, false), "\n")); strings.Contains(r, "Waiting for") {
 		t.Errorf("shows waiting for without one:\n%s", r)
+	}
+}
+
+// The error of a read comes after the message of an operation, and goes alone
+// when a read works again.
+func TestAReadErrorDoesNotTakeTheMessageOfAnOperation(t *testing.T) {
+	var failing error
+	f := &fakeActions{}
+	list := func(context.Context) ([]state.Issue, error) {
+		return []state.Issue{{Number: 1, Title: "a", Session: state.Running()}}, failing
+	}
+	for _, err := range []error{errors.New("boom"), &NoListError{Err: errors.New("boom")}} {
+		failing = nil
+		m := load(t, New(list, Options{MaxSessions: 3, Actions: f}))
+		m.msg = "Started a session for #1."
+		m.op = m.msg
+		failing = err
+		for _, kind := range []loadKind{loadAfterAction, loadPeriodic, loadManual} {
+			m = settleModel(m, m.read(kind))
+			if want := m.op + opSep + "could not read: " + oneLine(err.Error()); m.msg != want {
+				t.Errorf("message = %q, want %q", m.msg, want)
+			}
+		}
+		failing = nil
+		if m = settleModel(m, m.read(loadPeriodic)); m.msg != m.op {
+			t.Errorf("message = %q, want the operation's alone", m.msg)
+		}
 	}
 }

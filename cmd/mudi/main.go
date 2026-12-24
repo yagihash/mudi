@@ -25,21 +25,21 @@ import (
 var versionStamp string
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
-	return runWith(args, stdout, stderr, sessionGitHub(github.Options{}))
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return runWith(args, stdin, stdout, stderr, sessionGitHub(github.Options{}))
 }
 
 // runWith is run with the way to reach GitHub given, so a test can point the
 // runner at a fake.
-func runWith(args []string, stdout, stderr io.Writer, newGitHub func() (runner.Publisher, error)) int {
+func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer, newGitHub func() (runner.Publisher, error)) int {
 	if len(args) == 1 && args[0] == runner.ReadCommand {
-		return runRead(os.Stdin, stdout, stderr, github.Options{})
+		return runRead(stdin, stdout, stderr, github.Options{})
 	}
 	if len(args) > 0 && args[0] == launch.DraftCommand {
-		return runDraft(args[1:], stderr)
+		return runDraft(args[1:], stdin, stderr)
 	}
 	if len(args) == 1 {
 		switch args[0] {
@@ -49,7 +49,7 @@ func runWith(args []string, stdout, stderr io.Writer, newGitHub func() (runner.P
 		}
 	}
 	if len(args) > 0 && args[0] == sessionCommand {
-		return runSession(args[1:], stderr, newGitHub)
+		return runSession(args[1:], stdin, stderr, newGitHub)
 	}
 	if len(args) == 0 {
 		d, err := screenDepsFor()
@@ -81,7 +81,7 @@ func version() string {
 // typed and is left out of the usage.
 const sessionCommand = launch.SessionCommand
 
-func runSession(args []string, stderr io.Writer, newGitHub func() (runner.Publisher, error)) int {
+func runSession(args []string, stdin io.Reader, stderr io.Writer, newGitHub func() (runner.Publisher, error)) int {
 	fs := flag.NewFlagSet(sessionCommand, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var o runner.Options
@@ -89,8 +89,6 @@ func runSession(args []string, stderr io.Writer, newGitHub func() (runner.Publis
 	var repo string
 	fs.StringVar(&repo, "repo", "", "management repository, owner/name")
 	fs.IntVar(&o.Issue, "issue", 0, "issue number in the management repository")
-	fs.StringVar(&o.Prompt, "prompt", "", "instruction for claude")
-	fs.StringVar(&o.SystemPrompt, "system-prompt", "", "text for --append-system-prompt")
 	fs.StringVar(&o.Model, "model", "", "model; omitted when empty")
 	fs.Func("sub-issue-label", "label put on each sub-issue created (repeatable)", func(v string) error {
 		o.SubIssue.Labels = append(o.SubIssue.Labels, v)
@@ -111,8 +109,14 @@ func runSession(args []string, stderr io.Writer, newGitHub func() (runner.Publis
 		fmt.Fprintf(stderr, "mudi: %s: %s\n", sessionCommand, textsafe.Line(err.Error()))
 		return 2
 	}
+	in, err := launch.ReadRunInput(stdin)
+	if err != nil {
+		fmt.Fprintf(stderr, "mudi: %s: %s\n", sessionCommand, textsafe.Line(err.Error()))
+		return 2
+	}
+	o.Prompt, o.SystemPrompt = in.Prompt, in.SystemPrompt
 	if o.Worktree == "" || o.Prompt == "" || repo == "" || o.Issue <= 0 {
-		fmt.Fprintf(stderr, "mudi: %s needs -worktree, -prompt, -repo and -issue\n", sessionCommand)
+		fmt.Fprintf(stderr, "mudi: %s needs -worktree, -repo, -issue and a prompt on its standard input\n", sessionCommand)
 		return 2
 	}
 	if o.Repo, err = config.ParseRepo(repo); err != nil {

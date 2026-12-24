@@ -21,7 +21,7 @@ const initLine = `{"type":"system","subtype":"init","session_id":"sess-1"}`
 // reads it before the end of a stop.
 func (e *queueEnv) namedFirst(line string) {
 	e.t.Helper()
-	script := "#!/bin/sh\n" +
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\n" +
 		"printf '%s\\n' '" + initLine + "'\n" +
 		"{ printf 'arg %s\\n' \"$@\"; printf 'call %s\\n' \"$(basename \"$PWD\")\"; } >> '" + filepath.Join(e.dir, "calls") + "'\n" +
 		testgate.WaitInDir(e.dir+"/gate-") +
@@ -73,7 +73,7 @@ func TestStopOfARunningSessionAndContinueResumesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.waitCalls(2)
-	if log := e.callLog(); !strings.Contains(log, "arg --resume\narg sess-1\narg --\narg "+session.FollowUpHeading+"\ndo only the docs\n") {
+	if log := e.callLog(); !strings.Contains(log, "arg --resume\narg sess-1\narg stdin\narg "+session.FollowUpHeading+"\ndo only the docs\n") {
 		t.Errorf("claude args = %q, want --resume sess-1 and the user's words after the follow-up heading", log)
 	}
 	e.finish(1)

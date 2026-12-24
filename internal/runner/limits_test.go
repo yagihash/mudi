@@ -2,11 +2,14 @@ package runner
 
 import (
 	"context"
+	"crypto/rand"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
+	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
@@ -160,5 +163,21 @@ func TestSubIssueTooLongForGitHubFailsBeforeAnyIsCreated(t *testing.T) {
 				t.Errorf("claude ran %d times, want 1", n)
 			}
 		})
+	}
+}
+
+// The same for a draft and the mark of github.CreateIssue.
+func TestLongestDraftIsExactlyAsLongAsGitHubTakes(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	body := strings.Repeat("あ", result.MaxDraftBody)
+	if _, err := ghClient(t, fake).CreateIssue(context.Background(), testRepo, rand.Text(), time.Now(), "t", body, config.IssueFields{}); err != nil {
+		t.Fatal(err)
+	}
+	made := fake.Created()
+	if len(made) != 1 {
+		t.Fatalf("%d issues, want 1", len(made))
+	}
+	if n := utf8.RuneCountInString(made[0].Body); n != githubtest.MaxBodyChars {
+		t.Errorf("the body has %d characters with its mark, want %d", n, githubtest.MaxBodyChars)
 	}
 }

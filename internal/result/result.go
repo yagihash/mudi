@@ -125,11 +125,11 @@ func Parse(structuredOutput []byte) (Result, error) {
 			if s.Title == nil || s.Body == nil {
 				return nil, fmt.Errorf("result: sub_issues[%d] requires title and body", i)
 			}
-			t := strings.TrimSpace(textsafe.Multiline(*s.Title))
+			t := strings.TrimSpace(textsafe.DropHidden(textsafe.Multiline(*s.Title)))
 			if t == "" {
 				return nil, fmt.Errorf("result: sub_issues[%d] has an empty title", i)
 			}
-			out = append(out, SubIssue{Title: t, Body: textsafe.Multiline(*s.Body)})
+			out = append(out, SubIssue{Title: t, Body: textsafe.DropHidden(textsafe.Multiline(*s.Body))})
 		}
 		return SubIssues{Issues: out}, nil
 	case "done":
@@ -145,7 +145,7 @@ func Parse(structuredOutput []byte) (Result, error) {
 		return Done{
 			Outcome:    o,
 			Labels:     cleanAll(r.Labels),
-			Comment:    textsafe.Multiline(deref(r.Comment)),
+			Comment:    textsafe.DropHidden(textsafe.Multiline(deref(r.Comment))),
 			PRURLs:     cleanAll(r.PRURLs),
 			WaitingFor: strings.TrimSpace(textsafe.Multiline(deref(r.WaitingFor))),
 		}, nil

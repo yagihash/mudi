@@ -96,13 +96,14 @@ func runScreen(stderr io.Writer, d screenDeps) int {
 	model, _ := cfg.Model.Name()
 	queue := launch.Queue{DataDir: d.DataDir, Repo: repo, Max: cfg.MaxSessions, Exe: d.Exe}
 	reloader := &reload.Reloader{GitHub: client, Watch: client, Queue: queue, Query: cfg.Query, GitHubEvery: reload.GitHubEvery}
+	var logs sessionlog.Cache
 	screen := tui.New(reloader.Load, tui.Options{
 		Repo:        repo,
 		Query:       cfg.Query,
 		MaxSessions: cfg.MaxSessions,
 		Interval:    reload.Interval,
 		Log: func(is state.Issue) ([]sessionlog.Entry, error) {
-			return sessionlog.Load(workspace.WorktreePath(d.DataDir, repo, is.Number))
+			return logs.Load(workspace.WorktreePath(d.DataDir, repo, is.Number))
 		},
 		Unlisted: func(listed []state.Issue) (tui.Unlisted, error) {
 			running, queued, err := board.Unlisted(d.DataDir, repo, listed)
