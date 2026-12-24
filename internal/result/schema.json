@@ -20,8 +20,8 @@
       "items": {
         "type": "object",
         "properties": {
-          "title": {"type": "string"},
-          "body": {"type": "string"}
+          "title": {"type": "string", "description": "At most 256 characters: GitHub takes no more."},
+          "body": {"type": "string", "description": "Under 65,000 characters: GitHub takes at most 65,536, and mudi adds a line."}
         },
         "required": ["title", "body"],
         "additionalProperties": false
@@ -39,7 +39,7 @@
     },
     "comment": {
       "type": "string",
-      "description": "status=done: comment to post on the issue; may be empty."
+      "description": "status=done: comment to post on the issue; may be empty. Under 65,000 characters: GitHub takes at most 65,536, and mudi adds a line."
     },
     "pr_urls": {
       "type": "array",

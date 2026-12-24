@@ -201,12 +201,26 @@ func (r raw) rejectForeign() error {
 
 // ParseStreamLine parses the final `{"type":"result",...}` line of
 // `--output-format stream-json` of a session that handles an issue.
+//
+// It also refuses a result with a text longer than GitHub takes (fits). It is
+// refused here, where Claude's answer is read, so that the run fails and the
+// session can be resumed. A result that is recorded is written again as it is
+// on every retry, without running claude, and GitHub would refuse this one
+// every time. Parse does not check the sizes: it also reads the records saved
+// before, which must go on loading.
 func ParseStreamLine(line []byte) (Result, error) {
 	out, err := structuredOutput(line)
 	if err != nil {
 		return nil, err
 	}
-	return Parse(out)
+	res, err := Parse(out)
+	if err != nil {
+		return nil, err
+	}
+	if err := fits(res); err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 // structuredOutput is the structured_output of a final result line, or why
