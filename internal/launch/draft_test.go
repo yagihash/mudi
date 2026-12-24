@@ -201,6 +201,13 @@ func TestDraftWhoseRunnerDiedIsNotShownAsWriting(t *testing.T) {
 	e.claude(draftReady, false)
 	e.ok(e.d.Begin("x"))
 	e.wait(state.DraftReady)
+	// The draft is ready from the moment its runner saved the record, a little
+	// before that runner ends. It has to be gone, like the runner of the story.
+	for deadline := time.Now().Add(15 * time.Second); runner.DraftBusy(e.d.dir()); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the runner of the ready draft did not end")
+		}
+	}
 	e.ok(session.Save(e.d.dir(), mk(t)(session.NewRunning(os.Getpid(), "s1", session.OutputPath(e.d.dir())))))
 	if d := e.d.Load(); d.Kind != state.DraftFailed || d.Reason == "" {
 		t.Fatalf("draft = %+v, want a failed one", d)
