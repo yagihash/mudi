@@ -11,11 +11,11 @@
     },
     "title": {
       "type": "string",
-      "description": "status=draft: the title of the issue, one line."
+      "description": "status=draft: the title of the issue, one line of at most 256 characters: GitHub takes no more."
     },
     "body": {
       "type": "string",
-      "description": "status=draft: the body of the issue, in Markdown."
+      "description": "status=draft: the body of the issue, in Markdown. Under 65,000 characters: GitHub takes at most 65,536, and mudi adds a line."
     },
     "assumptions": {
       "type": "array",

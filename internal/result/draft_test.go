@@ -1,7 +1,9 @@
 package result
 
 import (
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -30,5 +32,27 @@ func TestParseDraft(t *testing.T) {
 	}
 	if _, err := Parse([]byte(`{"status":"draft"}`)); err == nil {
 		t.Error("a session that handles an issue may answer with a draft")
+	}
+}
+
+// The issue's title and body have GitHub's limits, and mudi adds a mark to the
+// body, so a draft that can not be created is refused when it is given.
+func TestDraftLimits(t *testing.T) {
+	line := func(title, body string) []byte {
+		out, _ := json.Marshal(map[string]any{"type": "result", "subtype": "success", "session_id": "s", "structured_output": map[string]any{
+			"status": "draft", "title": title, "body": body, "assumptions": []string{}}})
+		return out
+	}
+	for _, c := range []struct {
+		title, body string
+		ok          bool
+	}{
+		{strings.Repeat("あ", MaxSubIssueTitle), strings.Repeat("あ", MaxDraftBody), true},
+		{strings.Repeat("a", MaxSubIssueTitle+1), "b", false},
+		{"t", strings.Repeat("a", MaxDraftBody+1), false},
+	} {
+		if _, err := ParseDraftStreamLine(line(c.title, c.body)); (err == nil) != c.ok {
+			t.Errorf("title of %d, body of %d: %v", len(c.title), len(c.body), err)
+		}
 	}
 }
