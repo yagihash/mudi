@@ -57,16 +57,35 @@ func bareRemote(t *testing.T) string {
 	return bare
 }
 
-// worktreeWith makes a real worktree of issue n holding record r.
+// mudi makes the worktree of an issue as a plain directory, and no clone at
+// workspace.ClonePath. workspace.RemoveWorktree also drops the registration
+// of a worktree that is a git worktree of such a clone, so these tests make
+// the clone and register their worktrees in it, and check that the
+// registration goes with the directory.
+
+// newClone makes a git repository at workspace.ClonePath and returns its path.
+func newClone(t *testing.T, data string) string {
+	t.Helper()
+	clone := workspace.ClonePath(data, repo)
+	if err := os.MkdirAll(filepath.Dir(clone), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, filepath.Dir(clone), "clone", "-q", bareRemote(t), clone)
+	return clone
+}
+
+// worktreeWith makes the worktree of issue n, a git worktree of clone, holding
+// record r.
 func worktreeWith(t *testing.T, data, clone string, n int, r session.Record, err error) string {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
 	}
-	wt, err := workspace.EnsureWorktree(context.Background(), clone, data, repo, n)
-	if err != nil {
+	wt := workspace.WorktreePath(data, repo, n)
+	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	git(t, clone, "worktree", "add", "-q", "--detach", wt)
 	if err := session.Save(wt, r); err != nil {
 		t.Fatal(err)
 	}
@@ -93,10 +112,7 @@ func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 func TestSweep(t *testing.T) {
 	ctx := context.Background()
 	data := t.TempDir()
-	clone, err := workspace.EnsureClone(ctx, data, repo, bareRemote(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	clone := newClone(t, data)
 	prs := result.Done{Outcome: result.PRsOpened}
 
 	type c struct {
@@ -199,10 +215,7 @@ func TestSweep(t *testing.T) {
 func TestSweepSettlesAfterCrashBetweenRecordAndRemoval(t *testing.T) {
 	ctx := context.Background()
 	data := t.TempDir()
-	clone, err := workspace.EnsureClone(ctx, data, repo, bareRemote(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	clone := newClone(t, data)
 	r, err := session.NewWritten("sid", "out", result.Done{Outcome: result.Commented})
 	wt := worktreeWith(t, data, clone, 1, r, err)
 	// The record was written, the worktree was not removed yet.
@@ -238,10 +251,7 @@ func TestSweepSettlesAfterCrashBetweenRecordAndRemoval(t *testing.T) {
 func TestSweepKeepsGoingAfterAFailureAndNamesIt(t *testing.T) {
 	ctx := context.Background()
 	data := t.TempDir()
-	clone, err := workspace.EnsureClone(ctx, data, repo, bareRemote(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	clone := newClone(t, data)
 	r, err := session.NewWritten("sid", "out", result.Done{Outcome: result.Commented})
 	wt1 := worktreeWith(t, data, clone, 1, r, err)
 	r, err = session.NewWritten("sid", "out", result.Done{Outcome: result.Commented})
@@ -277,10 +287,7 @@ func TestSweepKeepsGoingAfterAFailureAndNamesIt(t *testing.T) {
 func TestSweepKeepsWorktreeWhoseRecordChangedAfterList(t *testing.T) {
 	ctx := context.Background()
 	data := t.TempDir()
-	clone, err := workspace.EnsureClone(ctx, data, repo, bareRemote(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	clone := newClone(t, data)
 	r, err := session.NewWritten("sid", "out", result.Done{Outcome: result.Commented})
 	wt := worktreeWith(t, data, clone, 1, r, err)
 	fake := githubtest.New(t, repo.String())
@@ -317,10 +324,7 @@ func TestSweepKeepsWorktreeWhoseRecordChangedAfterList(t *testing.T) {
 func TestSweepWaitsForAStartAndKeepsItsWorktree(t *testing.T) {
 	ctx := context.Background()
 	data := t.TempDir()
-	clone, err := workspace.EnsureClone(ctx, data, repo, bareRemote(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	clone := newClone(t, data)
 	r, err := session.NewWritten("sid", "out", result.Done{Outcome: result.Commented})
 	wt := worktreeWith(t, data, clone, 1, r, err)
 	fake := githubtest.New(t, repo.String())

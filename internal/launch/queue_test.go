@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
@@ -42,9 +43,8 @@ func newQueueEnv(t *testing.T, line string) *queueEnv {
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GH_HOST", "127.0.0.1:1") // the runner's GitHub: unreachable, and never needed for these results
-	t.Setenv("GH_TOKEN", "x")
-	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
+	mudi(t)                   // built before Unreachable, which cuts go build off too
+	githubtest.Unreachable(t) // the runner's GitHub: never needed for these results
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	// A test that does not end every session lets them end here, so no claude is left waiting.
 	t.Cleanup(func() {
@@ -357,6 +357,43 @@ func TestRetryAtTheLimitWaitsAndKeepsWhatTheRetryNeeds(t *testing.T) {
 	}
 	if c := e.calls(); len(c) > 2 {
 		t.Errorf("claude was started for the unwritten result: %v", c)
+	}
+}
+
+// Proposed sub-issues that were not created are created by a retry, and then
+// claude is resumed in the same runner (runner's
+// TestSubIssueFailureIsRetriedWithoutDoublingAnything). So that retry needs a
+// slot: at the limit it is refused and the result is kept, and it starts once
+// a session has ended.
+func TestRetryOfUncreatedSubIssuesKeepsToTheLimit(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(1)
+	e.begin(q, 1, "go", false)
+	proposed := result.SubIssues{Issues: []result.SubIssue{{Title: "a", Body: "b"}}}
+	wf, err := session.NewWriteFailed("sid", session.OutputPath(e.wt(2)), proposed, "github down")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(e.wt(2), 0o755)
+	if err := session.Save(e.wt(2), wf); err != nil {
+		t.Fatal(err)
+	}
+	before := touch(e.wt(2))
+	o := Options{Options: runner.Options{Prompt: "again", SystemPrompt: "sp"}}
+	if queued, err := q.Retry(2, o); !errors.Is(err, ErrNoSlot) || queued {
+		t.Fatalf("Retry at the limit = %v, %v; want ErrNoSlot", queued, err)
+	}
+	got, _, _ := session.Load(e.wt(2))
+	if _, subs := got.Result().(result.SubIssues); touch(e.wt(2)) != before || got.State() != session.Finished || !subs || got.PID() != 0 {
+		t.Fatalf("the record changed: %v, pid %d, result %+v", got.State(), got.PID(), got.Result())
+	}
+	if started, err := q.Fill(); err != nil || len(started) != 0 {
+		t.Errorf("Fill = %v, %v; want nothing started", started, err)
+	}
+
+	e.finish(1)
+	if queued, err := q.Retry(2, o); err != nil || queued {
+		t.Fatalf("Retry with a free slot = %v, %v; want started", queued, err)
 	}
 }
 

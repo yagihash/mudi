@@ -46,7 +46,7 @@ func TestFailedReloadKeepsTheListAndShowsTheError(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		if fail {
-			return nil, errors.New("boom")
+			return nil, &NoListError{Err: errors.New("boom")}
 		}
 		return issuesAllSections(t), nil
 	}
@@ -67,6 +67,72 @@ func TestFailedReloadKeepsTheListAndShowsTheError(t *testing.T) {
 	}
 }
 
+// A *NoListError keeps the list wherever it is among the errors of the read
+// (the real Lister joins it with the errors of its other steps), and whatever
+// issues come with it.
+func TestANoListErrorAmongOtherErrorsKeepsTheList(t *testing.T) {
+	m := sized(load(t, newTest(listOf(issuesAllSections(t), nil))), 80, 20)
+	err := errors.Join(errors.New("no slot"), &NoListError{Err: errors.New("boom")})
+	next, _ := m.Update(loadedMsg{issues: []state.Issue{{Number: 7, Title: "ignored"}}, err: err, kind: loadPeriodic})
+	got := strip(next.(Model).render())
+	for _, want := range []string{"in review", "fresh", "working", "done one", "could not read: no slot boom"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("screen lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "ignored") {
+		t.Errorf("the issues of a read without a list are shown:\n%s", got)
+	}
+}
+
+// A first read that fails whole shows its error and no issues.
+func TestAFailedFirstReadShowsTheErrorAndNoIssues(t *testing.T) {
+	m := sized(load(t, newTest(listOf(nil, &NoListError{Err: errors.New("boom")}))), 80, 20)
+	if len(m.issues) != 0 {
+		t.Errorf("issues = %d, want none", len(m.issues))
+	}
+	if got := strip(m.render()); !strings.Contains(got, "could not read: boom") {
+		t.Errorf("screen lacks the error:\n%s", got)
+	}
+}
+
+// No issues with an error that is not a *NoListError is a list without
+// issues, as when the last listed issue was closed and another step of the
+// same read failed. The issues the screen had are no longer listed: they are
+// not shown, and enter has nothing to act on.
+func TestNoIssuesWithAnotherErrorIsAnEmptyList(t *testing.T) {
+	for name, none := range map[string][]state.Issue{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeActions{}
+			gone := false
+			list := func(context.Context) ([]state.Issue, error) {
+				if gone {
+					return none, errors.New("issue #9: broken record")
+				}
+				return issuesAllSections(t), nil
+			}
+			m := New(list, Options{MaxSessions: 3, Actions: f})
+			m = sized(settleModel(m, m.Init()), 80, 20)
+			gone = true
+			m, cmd := press(m, "r")
+			m = settleModel(m, cmd)
+			got := strip(m.render())
+			for _, old := range []string{"in review", "fresh", "working", "done one"} {
+				if strings.Contains(got, old) {
+					t.Errorf("screen still shows %q, which is no longer listed:\n%s", old, got)
+				}
+			}
+			if !strings.Contains(got, "could not read: issue #9: broken record") {
+				t.Errorf("screen lacks the error:\n%s", got)
+			}
+			m, cmd = special(m, tea.KeyEnter)
+			if cmd != nil || m.screen != nil || len(f.calls) != 0 {
+				t.Errorf("enter did something on an empty list: screen = %T, calls = %v", m.screen, f.calls)
+			}
+		})
+	}
+}
+
 func TestAReadThatHangsEndsWithAnError(t *testing.T) {
 	old := readTimeout
 	readTimeout = 20 * time.Millisecond
@@ -78,7 +144,7 @@ func TestAReadThatHangsEndsWithAnError(t *testing.T) {
 			return issuesAllSections(t), nil
 		}
 		<-ctx.Done()
-		return nil, ctx.Err()
+		return nil, &NoListError{Err: ctx.Err()}
 	}
 	m := New(list, Options{})
 	m = settleModel(m, m.Init())

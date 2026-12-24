@@ -88,10 +88,12 @@ var subIssuesQuery = fmt.Sprintf(`query %s($ids: [ID!]!) {
   }
 }`, OpSubIssues, maxSubIssues, maxClosingPRs)
 
-// Options configures a Client. The zero value takes the host from gh's
-// configuration and reads the token from gh (auth.TokenForHost), again every
-// TokenMaxAge and when GitHub answers 401.
+// Options configures a Client. The zero value talks to config.Host and reads
+// the token from gh (auth.TokenForHost), again every TokenMaxAge and when
+// GitHub answers 401.
 type Options struct {
+	// Host is the GitHub host; empty means config.Host, and never gh's
+	// default host (see config.Host).
 	Host string
 	// AuthToken is a token that is never read again; tests use it. When it
 	// is empty the token comes from Tokens.
@@ -114,7 +116,7 @@ type Client struct {
 // NewClient makes a Client. It fails when there is no token.
 func NewClient(opts Options) (*Client, error) {
 	if opts.Host == "" {
-		opts.Host, _ = auth.DefaultHost()
+		opts.Host = config.Host
 	}
 	if opts.AuthToken != "" {
 		token := opts.AuthToken

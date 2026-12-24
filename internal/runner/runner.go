@@ -293,12 +293,12 @@ func (o Options) statusAfter(ctx context.Context, rec session.Record) {
 // appendNotice adds a notice to the end of the output file of worktree, which
 // the Session log shows. It only helps the log, so a failure is ignored.
 func appendNotice(worktree, text string) {
-	out, err := os.OpenFile(session.OutputPath(worktree), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	out, err := os.OpenFile(session.OutputPath(worktree), os.O_WRONLY|os.O_CREATE|os.O_APPEND, session.FileMode)
 	if err != nil {
 		return
 	}
 	defer out.Close()
-	times, err := os.OpenFile(session.TimesPath(worktree), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	times, err := os.OpenFile(session.TimesPath(worktree), os.O_WRONLY|os.O_CREATE|os.O_APPEND, session.FileMode)
 	if err != nil {
 		return
 	}
@@ -507,7 +507,7 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 	} else if err := os.Remove(session.AnswersPath(c.worktree)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fail("remove old answers: " + err.Error())
 	}
-	out, err := os.OpenFile(outPath, flags, 0o644)
+	out, err := os.OpenFile(outPath, flags, session.FileMode)
 	if err != nil {
 		return fail("open output file: " + err.Error())
 	}
@@ -516,7 +516,7 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 	if !resume {
 		timeFlags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	}
-	times, err := os.OpenFile(session.TimesPath(c.worktree), timeFlags, 0o644)
+	times, err := os.OpenFile(session.TimesPath(c.worktree), timeFlags, session.FileMode)
 	if err != nil {
 		return fail("open times file: " + err.Error())
 	}
@@ -566,6 +566,10 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 		return fail("start claude: " + err.Error())
 	}
 
+	// The timings are read here, on the goroutine that called run. halt and
+	// the stop poll run on goroutines of their own, which can be about to start
+	// or still ending when run has returned, so they do not read the variables.
+	grace, kill, poll := resultGrace, killGrace, stopPoll
 	var lastResult []byte
 	// stoppedAfterResult: mudi stopped claude because it did not exit after
 	// its result. stoppedByUser: the user asked for the session to stop.
@@ -582,7 +586,7 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 		}
 	}()
 	// halt stops claude's whole group, once: SIGTERM, then SIGKILL after
-	// killGrace. It blocks, so it is run on a goroutine of its own.
+	// kill. It blocks, so it is run on a goroutine of its own.
 	halt := func() {
 		if halted.Swap(true) {
 			return
@@ -590,7 +594,7 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 		_ = signalGroup(cmd, syscall.SIGTERM)
 		select {
 		case <-ended:
-		case <-time.After(killGrace):
+		case <-time.After(kill):
 			_ = signalGroup(cmd, syscall.SIGKILL)
 			// Stop reading: whatever still holds the pipe open is out of
 			// reach of the group. Lines still in the pipe may be lost, which
@@ -601,7 +605,7 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 	}
 	// The request to stop is looked for while claude runs.
 	go func() {
-		tick := time.NewTicker(stopPoll)
+		tick := time.NewTicker(poll)
 		defer tick.Stop()
 		for {
 			if session.StopRequested(c.worktree) {
@@ -662,7 +666,7 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 				if head.Type == "result" {
 					lastResult = append(lastResult[:0], trimmed...)
 					if stopTimer == nil {
-						stopTimer = time.AfterFunc(resultGrace, func() {
+						stopTimer = time.AfterFunc(grace, func() {
 							stoppedAfterResult.Store(true)
 							halt()
 						})
@@ -703,7 +707,7 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 	case endStopped:
 		// claude had printed its result and was stopped before it ended; the
 		// result is what counts. Say so in the log.
-		note := fmt.Sprintf("claude did not exit %s after its result; mudi stopped it", resultGrace)
+		note := fmt.Sprintf("claude did not exit %s after its result; mudi stopped it", grace)
 		if !stoppedAfterResult.Load() {
 			note = "the session was asked to stop after claude printed its result; the result is kept"
 		}
@@ -713,6 +717,17 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 		werr = nil
 	}
 	if err := werr; err != nil {
+		if resume && lostConversation(lastResult, stderr.String()) {
+			// Resuming it again would fail the same way for ever. The record
+			// is left without the session id (and without the answer the run
+			// was for, which has no conversation to go to), so that a retry
+			// starts over from the first instruction.
+			failed, err := session.NewFailed("", outPath, "claude no longer has the conversation of this session (it removes old ones), so it can not be continued: a retry starts over from the first instruction")
+			if err != nil {
+				return session.Record{}, err
+			}
+			return failed, session.Save(c.worktree, failed)
+		}
 		msg := "claude failed: " + err.Error()
 		if s := strings.TrimSpace(textsafe.Multiline(stderr.String())); s != "" {
 			msg += ": " + s
@@ -734,6 +749,35 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 		return session.Record{}, err
 	}
 	return done, session.Save(c.worktree, done)
+}
+
+// noConversation is what claude says, on stderr and in the errors of its
+// result line, when it is asked to resume a session it has no conversation
+// of: "No conversation found with session ID: <id>". It keeps a conversation
+// for a limited time (30 days unless its settings say otherwise), and one can
+// be removed by hand.
+const noConversation = "No conversation found"
+
+// lostConversation reports whether a claude that was asked to resume failed
+// because it has no conversation of that session. result is its result line,
+// if it printed one.
+func lostConversation(result []byte, stderr string) bool {
+	if strings.Contains(stderr, noConversation) {
+		return true
+	}
+	var line struct {
+		IsError bool     `json:"is_error"`
+		Errors  []string `json:"errors"`
+	}
+	if json.Unmarshal(result, &line) != nil || !line.IsError {
+		return false
+	}
+	for _, e := range line.Errors {
+		if strings.Contains(e, noConversation) {
+			return true
+		}
+	}
+	return false
 }
 
 // maxSessionIDLen bounds the length of a session id taken from claude.

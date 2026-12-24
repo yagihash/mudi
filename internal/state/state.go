@@ -78,6 +78,7 @@ type (
 	ended struct {
 		outcome    Outcome
 		waitingFor string
+		prURLs     []string
 	}
 )
 
@@ -141,11 +142,42 @@ func EndedWaiting(outcome Outcome, waitingFor string) (Session, error) {
 	return e, nil
 }
 
+// EndedReporting is EndedWaiting for a session that also reported the pull
+// requests it opened or fixed (UntrackedPRs).
+func EndedReporting(outcome Outcome, waitingFor string, prURLs []string) (Session, error) {
+	s, err := EndedWaiting(outcome, waitingFor)
+	if err != nil {
+		return nil, err
+	}
+	e := s.(ended)
+	e.prURLs = append([]string(nil), prURLs...)
+	return e, nil
+}
+
 // WaitingFor returns what an ended session said it waits for; empty when it
 // is not ended or said nothing.
 func WaitingFor(s Session) string {
 	e, _ := s.(ended)
 	return e.waitingFor
+}
+
+// UntrackedPRs returns the pull requests the ended session of the issue
+// reported when mudi can not follow any of them: it ended with PRsOpened and
+// said which pull requests, and the issue has no sub-issue. mudi knows a pull
+// request, and whether it is merged, only as what closes a sub-issue, so these
+// are neither shown nor counted, and without this the issue would be Done the
+// moment its session ends. It is nil in every other case.
+//
+// It is all or nothing on purpose. With sub-issues, a reported pull request
+// that is not among PRs can still be a second one that closes the same
+// sub-issue (only one is kept for each), and closed sub-issues are the user's
+// word that the work is over.
+func UntrackedPRs(i Issue) []string {
+	e, ok := i.session().(ended)
+	if !ok || e.outcome != PRsOpened || len(i.SubIssues) > 0 {
+		return nil
+	}
+	return e.prURLs
 }
 
 // Question returns the question of a needs-input session; for a plan it is

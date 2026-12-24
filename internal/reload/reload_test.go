@@ -88,9 +88,8 @@ func newWorld(t *testing.T) *world {
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GH_HOST", "127.0.0.1:1") // the runners' GitHub: never reached, their results write nothing
-	t.Setenv("GH_TOKEN", "x")
-	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
+	mudi(t)                   // built before Unreachable, which cuts go build off too
+	githubtest.Unreachable(t) // the runners' GitHub: never reached, their results write nothing
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	fake := githubtest.New(t, repo.String())
 	cl, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
@@ -368,6 +367,54 @@ func TestAFailedReadOfGitHubKeepsTheLastIssuesAndSaysSo(t *testing.T) {
 	s.until("reloaded: 1 issues")
 }
 
+// The last listed issue left the list, and another step of the same read
+// fails (here Fill, on the broken record of an issue that is not listed).
+// What was read is a list without issues: the screen shows that and the
+// error, not the issue it had.
+func TestAnEmptyListReadWithAnotherErrorIsShownEmpty(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	r := w.reloader(3, time.Hour)
+	s := newScreen(t, w, r, 3)
+	s.until("Not started 1")
+
+	w.issues(0)
+	wt := workspace.WorktreePath(w.data, repo, 9)
+	if err := os.MkdirAll(session.Dir(wt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(session.Path(wt), []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.key("r")
+	s.until("could not read")
+	if v := s.view(); strings.Contains(v, "Not started") || strings.Contains(v, "issue 1") {
+		t.Errorf("the screen still shows an issue that is no longer listed:\n%s", v)
+	}
+}
+
+// Only a read that fails before GitHub was read once has no list, and says so
+// with a *tui.NoListError. After a good read a failed one comes with the
+// issues of that read, also when it had none.
+func TestOnlyAFailedReadBeforeTheFirstGoodOneIsNoList(t *testing.T) {
+	w := newWorld(t)
+	w.issues(0)
+	r := w.reloader(3, 0) // every read goes to GitHub
+	var noList *tui.NoListError
+
+	w.fake.FailNext("POST", "/graphql", 500)
+	if _, err := r.Load(context.Background()); !errors.As(err, &noList) {
+		t.Fatalf("the failed first read = %v, want a NoListError", err)
+	}
+	if issues, err := r.Load(context.Background()); err != nil || len(issues) != 0 {
+		t.Fatalf("Load = %v, %v; want no issues and no error", issues, err)
+	}
+	w.fake.FailNext("POST", "/graphql", 500)
+	if _, err := r.Load(context.Background()); err == nil || errors.As(err, &noList) {
+		t.Errorf("a failed read after a good one without issues = %v, want an error that is not a NoListError", err)
+	}
+}
+
 // endedWithPRs puts a Written record that says prs_opened in the worktree of issue n.
 func (w *world) endedWithPRs(n int) string {
 	w.t.Helper()
@@ -421,6 +468,50 @@ func TestSweepDoesNotActOnStaleSubIssuesOfGitHub(t *testing.T) {
 			ClosedBy: []githubtest.PR{{URL: "https://github.com/o/r/pull/9", State: githubtest.PRMerged, Merged: true}}}}})
 	ctx := tui.WithRefresh(context.Background())
 	if _, err := r.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the worktree of a Done issue is still there: %v", err)
+	}
+}
+
+// A session that says which pull requests it opened, on an issue without any
+// sub-issue, is not swept as Done: mudi can not see those pull requests, so
+// it does not know they are merged, and the worktree is what a fix is asked
+// in. Once a sub-issue leads to the merged pull request the issue is Done.
+func TestIssueWithPullRequestsNoSubIssueLeadsToIsNotSwept(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	wt := workspace.WorktreePath(w.data, repo, 1)
+	rec, err := session.NewWritten("sess-1", session.OutputPath(wt),
+		result.Done{Outcome: result.PRsOpened, PRURLs: []string{"https://github.com/o/app/pull/9"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(wt, rec); err != nil {
+		t.Fatal(err)
+	}
+	r := w.reloader(3, 0)
+	for i := 0; i < 2; i++ {
+		issues, err := r.Load(tui.WithRefresh(context.Background()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(issues) != 1 || state.SectionOf(issues[0]) != state.InReview {
+			t.Fatalf("issues = %+v, want #1 in review", issues)
+		}
+		if got := state.UntrackedPRs(issues[0]); len(got) != 1 {
+			t.Errorf("untracked = %q, want the reported pull request", got)
+		}
+		if _, err := os.Stat(wt); err != nil {
+			t.Fatalf("the worktree was removed: %v", err)
+		}
+	}
+
+	w.fake.SetIssues(githubtest.Issue{Number: 1, Title: "issue 1", URL: "https://github.com/o/r/issues/1",
+		SubIssues: []githubtest.SubIssue{{Number: 2, Title: "sub", State: githubtest.IssueClosed,
+			ClosedBy: []githubtest.PR{{URL: "https://github.com/o/app/pull/9", State: githubtest.PRMerged, Merged: true}}}}})
+	if _, err := r.Load(tui.WithRefresh(context.Background())); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(wt); !errors.Is(err, os.ErrNotExist) {

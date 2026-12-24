@@ -251,8 +251,21 @@ func (m Model) composeBody() []string {
 		q, _ := state.Question(is.Session)
 		return questionView(q, m.rowWidth())
 	}
-	return bodyView(is.Body, m.rowWidth(), 1<<20)
+	body := bodyView(is.Body, m.rowWidth(), 1<<20)
+	// The session acts on the text of the body, not on this view of it, and
+	// the body may be someone else's words. What the view leaves out (an HTML
+	// comment, the target of a link) is shown first, as it is for a draft.
+	if hidden := hiddenLines(is.Body); len(hidden) > 0 {
+		out := []string{paint(toneMuted, hiddenHeading)}
+		out = append(out, attentionLines(strings.Join(hidden, "\n"), m.rowWidth())...)
+		return append(append(out, "", paint(toneMuted, "Body")), body...)
+	}
+	return body
 }
+
+// hiddenHeading is the heading over the lines of a body that its view does
+// not show whole.
+const hiddenHeading = "Not visible in the body below"
 
 // questionView is the question of a session as Markdown laid out for w, like a body.
 func questionView(q string, w int) []string {
