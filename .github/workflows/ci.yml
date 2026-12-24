@@ -96,7 +96,8 @@ jobs:
       # Fails when go.mod / go.sum differ from what `go mod tidy` would write.
       - run: go mod tidy -diff
       - run: go vet ./...
-      - run: go test ./...
+      # With the race detector: the runner and the screen work on several goroutines.
+      - run: go test -race ./...
       # The same build as a release, with a dummy version.
       - run: scripts/build-release-archives.sh 0.0.0-ci
 
