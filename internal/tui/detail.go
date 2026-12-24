@@ -175,6 +175,10 @@ func (m Model) rightLines(w, h int, limited bool) []string {
 		head = append(head, "")
 		head = append(head, prs...)
 	}
+	if un := untrackedLines(is, w); un != nil {
+		head = append(head, "")
+		head = append(head, un...)
+	}
 	head = append(head, "")
 	head = append(head, m.tabLines(w)...)
 	room := 1 << 20
@@ -230,6 +234,34 @@ func waitingForLines(is state.Issue, w int) []string {
 	out := []string{paint(toneMuted, "Waiting for")}
 	for _, l := range wrap(text, max(w-len(indent), 1)) {
 		out = append(out, indent+l)
+	}
+	return out
+}
+
+// untrackedShown is how many pull requests untrackedLines names.
+const untrackedShown = 5
+
+// untrackedLines says why an issue without any pull request in the list is
+// in review: its session reported pull requests that no sub-issue leads to
+// (state.UntrackedPRs), so mudi can not tell when they are merged. The URLs
+// are what claude wrote, so they are shown as text, not as links. nil when
+// there are none.
+func untrackedLines(is state.Issue, w int) []string {
+	urls := state.UntrackedPRs(is)
+	if len(urls) == 0 {
+		return nil
+	}
+	const indent = "  "
+	out := []string{paint(toneAttention, "Pull requests without a sub-issue")}
+	for _, l := range wrap("mudi can not follow them: link each to a sub-issue (enter asks Claude), or close the issue when they are merged.", max(w-len(indent), 1)) {
+		out = append(out, indent+paint(toneMuted, l))
+	}
+	for i, u := range urls {
+		if i == untrackedShown {
+			out = append(out, indent+paint(toneMuted, fmt.Sprintf("and %d more", len(urls)-untrackedShown)))
+			break
+		}
+		out = append(out, indent+truncate(textsafe.Line(u), max(w-len(indent), 0)))
 	}
 	return out
 }

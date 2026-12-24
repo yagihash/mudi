@@ -428,6 +428,50 @@ func TestSweepDoesNotActOnStaleSubIssuesOfGitHub(t *testing.T) {
 	}
 }
 
+// A session that says which pull requests it opened, on an issue without any
+// sub-issue, is not swept as Done: mudi can not see those pull requests, so
+// it does not know they are merged, and the worktree is what a fix is asked
+// in. Once a sub-issue leads to the merged pull request the issue is Done.
+func TestIssueWithPullRequestsNoSubIssueLeadsToIsNotSwept(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	wt := workspace.WorktreePath(w.data, repo, 1)
+	rec, err := session.NewWritten("sess-1", session.OutputPath(wt),
+		result.Done{Outcome: result.PRsOpened, PRURLs: []string{"https://github.com/o/app/pull/9"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(wt, rec); err != nil {
+		t.Fatal(err)
+	}
+	r := w.reloader(3, 0)
+	for i := 0; i < 2; i++ {
+		issues, err := r.Load(tui.WithRefresh(context.Background()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(issues) != 1 || state.SectionOf(issues[0]) != state.InReview {
+			t.Fatalf("issues = %+v, want #1 in review", issues)
+		}
+		if got := state.UntrackedPRs(issues[0]); len(got) != 1 {
+			t.Errorf("untracked = %q, want the reported pull request", got)
+		}
+		if _, err := os.Stat(wt); err != nil {
+			t.Fatalf("the worktree was removed: %v", err)
+		}
+	}
+
+	w.fake.SetIssues(githubtest.Issue{Number: 1, Title: "issue 1", URL: "https://github.com/o/r/issues/1",
+		SubIssues: []githubtest.SubIssue{{Number: 2, Title: "sub", State: githubtest.IssueClosed,
+			ClosedBy: []githubtest.PR{{URL: "https://github.com/o/app/pull/9", State: githubtest.PRMerged, Merged: true}}}}})
+	if _, err := r.Load(tui.WithRefresh(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the worktree of a Done issue is still there: %v", err)
+	}
+}
+
 func TestNothingIsSweptWhenGitHubCannotBeReadFresh(t *testing.T) {
 	w := newWorld(t)
 	w.issues(1)
