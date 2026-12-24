@@ -75,6 +75,8 @@ An issue whose session ended is **In review** while any of its pull requests is 
 
 Each row shows the issue number, the title, the session (running, queued, needs input, ended), the result, the pull requests and the sub-issues. The result is what the last session did other than opening pull requests: **Commented**, **Needs human**, **Unclear**, **Failed**, **Stopped** or **Rejected**; it is empty for a session that opened pull requests. Whether there are pull requests and how far they are is the pull request column's alone: `open` while none is done, `x/y done` once some are (y counts the pull requests and the open sub-issues that have none yet). The session log on the right still says when a session ended with **PRs opened**.
 
+The top line counts the sessions that run and wait (`2/3 running, 1 queued`). A session keeps running, or waiting for a slot, when its issue leaves the list (it was closed, or no longer matches the query): the top line counts it too and names the issue (`not listed: #12`). Such an issue has no row, so to stop its session, make the issue match the query again.
+
 | Key | Action |
 | --- | ------ |
 | `j` / `k`, arrows | Move the selection |

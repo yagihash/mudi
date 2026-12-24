@@ -9,6 +9,7 @@ import (
 	"github.com/cli/go-gh/v2/pkg/auth"
 
 	"github.com/yagihash/mudi/internal/actions"
+	"github.com/yagihash/mudi/internal/board"
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/launch"
@@ -104,6 +105,10 @@ func runScreen(stderr io.Writer, d screenDeps) int {
 		Interval:    reload.Interval,
 		Log: func(is state.Issue) ([]sessionlog.Entry, error) {
 			return sessionlog.Load(workspace.WorktreePath(d.DataDir, repo, is.Number))
+		},
+		Unlisted: func(listed []state.Issue) (tui.Unlisted, error) {
+			running, queued, err := board.Unlisted(d.DataDir, repo, listed)
+			return tui.Unlisted{Running: running, Queued: queued}, err
 		},
 		Actions: actions.Actions{Queue: queue, Host: d.Host, SystemPrompt: system, Model: model, SubIssue: cfg.SubIssue, Status: client},
 		Drafts: launch.Drafts{DataDir: d.DataDir, Repo: repo, Host: d.Host, Exe: d.Exe,
