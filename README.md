@@ -137,6 +137,8 @@ A status you set by hand is overwritten at the next change; an issue that alread
 
 mudi keeps its data in `~/.local/share/mudi` (or `$XDG_DATA_HOME/mudi`): one worktree per issue under `worktrees/<owner>/<name>/issue-<n>` (a plain directory, not a git worktree: it holds the repositories Claude cloned, under `repos/` with the built-in system prompt, and mudi's records of the session under `.mudi/`), the draft of a new issue under `drafts/<owner>/<name>/` (what you typed, Claude's last answer and its session id; removed when the issue is created or the draft discarded), and the record of finished issues under `done/<owner>/<name>/issue-<n>.json`.
 
+The records of a session (`.mudi/` in its worktree and in the draft's directory: what Claude wrote, your answers, the results) can be read by your user only. The rest of a worktree is created as your umask says.
+
 ## Development
 
 ```sh

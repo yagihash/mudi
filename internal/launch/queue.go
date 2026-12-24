@@ -3,7 +3,6 @@ package launch
 import (
 	"errors"
 	"fmt"
-	"os"
 	"sort"
 	"sync"
 	"time"
@@ -114,7 +113,7 @@ func (q Queue) locked(n int, fn func(worktree string, prev session.Record, hasPr
 	mu.Lock()
 	defer mu.Unlock()
 	wt := workspace.WorktreePath(q.DataDir, q.Repo, n)
-	if err := os.MkdirAll(session.Dir(wt), 0o755); err != nil {
+	if err := session.MakeDir(wt); err != nil {
 		return false, fmt.Errorf("launch: %w", err)
 	}
 	unlock, err := lock(wt)
