@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"syscall"
-	"time"
 
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
@@ -66,7 +64,7 @@ func DraftArgs(o DraftOptions, prompt string, resume bool, sessionID string) ([]
 // record it left: Written with a result.Question or a result.Draft, Failed or
 // Stopped. Nothing is written to GitHub.
 func RunDraft(ctx context.Context, o DraftOptions) (session.Record, error) {
-	unlock, err := lockDraft(o.Dir)
+	unlock, err := lockRun(o.Dir)
 	if err != nil {
 		return session.Record{}, err
 	}
@@ -107,42 +105,25 @@ func RunDraft(ctx context.Context, o DraftOptions) (session.Record, error) {
 	return done, session.Save(o.Dir, done)
 }
 
-// The runner of a draft holds a lock for as long as it lives, so whether it
-// works is known for certain. The pid in the record alone is not enough here:
-// after a restart of the machine another process may have it, and there is one
-// draft at a time, so a draft that looks busy for ever would block the feature.
+// The runner of a draft holds the runner's lock for as long as it lives, like
+// the runner of a session. There is one draft at a time, so a draft that looks
+// busy for ever would block the feature.
 
-func draftLockPath(dir string) string { return filepath.Join(session.Dir(dir), "run.lock") }
-
-// lockDraft takes the lock. DraftBusy holds it for a moment to look, so a
-// lock that is taken is tried again for a while.
-func lockDraft(dir string) (unlock func(), err error) {
-	if err := os.MkdirAll(session.Dir(dir), 0o755); err != nil {
-		return nil, fmt.Errorf("runner: %w", err)
+// lockRun takes the runner's lock of dir.
+func lockRun(dir string) (unlock func(), err error) {
+	unlock, err = session.LockRun(dir)
+	if errors.Is(err, session.ErrRunLocked) {
+		return nil, ErrAlreadyRunning
 	}
-	f, err := os.OpenFile(draftLockPath(dir), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("runner: %w", err)
 	}
-	for end := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return func() { _ = f.Close() }, nil // closing releases the lock
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
-			f.Close()
-			return nil, fmt.Errorf("runner: %w", err)
-		}
-		if time.Now().After(end) {
-			f.Close()
-			return nil, ErrAlreadyRunning
-		}
-	}
+	return unlock, nil
 }
 
 // DraftBusy reports whether a runner works on the draft in dir.
 func DraftBusy(dir string) bool {
-	f, err := os.Open(draftLockPath(dir))
+	f, err := os.Open(session.RunLockPath(dir))
 	if err != nil {
 		return false
 	}

@@ -157,6 +157,7 @@ func TestStartAboveTheLimitIsQueuedAndStartingTwiceChangesNothing(t *testing.T) 
 	// The first session is still alive or has ended; make it count as running
 	// by recording a live runner for it, so the limit holds regardless of timing.
 	e.waitKind(1, state.KindNeedsInput)
+	holdRunLock(t, workspace.WorktreePath(e.data, a.Queue.Repo, 1))
 	rec, err := session.NewRunning(os.Getpid(), "sess-1", session.OutputPath(workspace.WorktreePath(e.data, a.Queue.Repo, 1)))
 	if err != nil {
 		t.Fatal(err)
@@ -494,6 +495,7 @@ func TestRequestFixAfterCleanupWaitsForASlotThenStartsFresh(t *testing.T) {
 	}
 	e.waitKind(1, state.KindEnded)
 	wt1 := workspace.WorktreePath(e.data, a.Queue.Repo, 1)
+	holdRunLock(t, wt1)
 	rec, err := session.NewRunning(os.Getpid(), "sess-1", session.OutputPath(wt1))
 	if err != nil {
 		t.Fatal(err)
@@ -653,6 +655,7 @@ func queuedKeepsItsWords(t *testing.T, begin func(a Actions, n int, words string
 	}
 	e.waitKind(1, state.KindNeedsInput)
 	wt1 := workspace.WorktreePath(e.data, a.Queue.Repo, 1)
+	holdRunLock(t, wt1)
 	rec, err := session.NewRunning(os.Getpid(), "sess-1", session.OutputPath(wt1))
 	if err != nil {
 		t.Fatal(err)
@@ -826,4 +829,16 @@ func TestContinueResumesAStoppedSessionOrStartsOverWithoutAnID(t *testing.T) {
 			}
 		})
 	}
+}
+
+// holdRunLock holds the lock of a runner in wt until the test ends. A real
+// runner worked in wt, so its lock, not the pid in the record, tells whether a
+// runner lives: a test that records a live runner there has to hold it.
+func holdRunLock(t *testing.T, wt string) {
+	t.Helper()
+	unlock, err := session.LockRun(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(unlock)
 }

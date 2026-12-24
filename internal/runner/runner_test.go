@@ -567,3 +567,96 @@ func TestClaudeThatExitsZeroWithoutAResultWhileADescendantHoldsStderrFails(t *te
 		t.Fatalf("state = %v, want Failed", rec.State())
 	}
 }
+
+// TestRunnerHoldsItsLockForItsLifeOnly: a record names a pid that a process
+// has (here the test's own), but the runner that wrote it is gone, as its free
+// lock tells: the session is run again. While the new runner works the lock is
+// held, and it is free again when the runner ends, even though a process that
+// claude started lives on: that one must not hold the runner's lock.
+func TestRunnerHoldsItsLockForItsLifeOnly(t *testing.T) {
+	dir := t.TempDir()
+	pidFile, seen, goOn := filepath.Join(dir, "child.pid"), filepath.Join(dir, "seen"), filepath.Join(dir, "go")
+	if err := syscall.Mkfifo(goOn, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n" +
+		"perl -e 'use POSIX; setsid(); open(F,\">\",$ARGV[0]); print F $$; close F; POSIX::pause()' '" + pidFile + "' </dev/null >/dev/null 2>&1 &\n" +
+		"while [ ! -s '" + pidFile + "' ]; do :; done\n" +
+		"printf '%s\\n' '" + initLine + "'\n: > '" + seen + "'\nread x < '" + goOn + "'\n" +
+		"printf '%s\\n' '" + resultQuestion + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	reapPidFile(t, pidFile)
+
+	wt := worktree(t)
+	unlock, err := lockRun(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	stale := mk(t)(session.NewRunning(os.Getpid(), "sess-0", session.OutputPath(wt)))
+	if err := session.Save(wt, stale); err != nil {
+		t.Fatal(err)
+	}
+	busy := func() bool {
+		t.Helper()
+		// The record is one of a runner, whatever the runner wrote since.
+		if err := session.Save(wt, stale); err != nil {
+			t.Fatal(err)
+		}
+		rec, _, err := session.Load(wt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec.Busy()
+	}
+	if busy() {
+		t.Fatal("a record whose runner let go of the lock is busy")
+	}
+
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 7})
+	type res struct {
+		rec session.Record
+		err error
+	}
+	done := make(chan res, 1)
+	go func() {
+		rec, err := Run(context.Background(), Options{Worktree: wt, Prompt: "p", SystemPrompt: "s", Repo: testRepo, Issue: 7, GitHub: ghClient(t, fake)})
+		done <- res{rec, err}
+	}()
+	// Opening the fifo for writing waits until claude reads it, which it does
+	// after it printed its first line.
+	w, err := os.OpenFile(goOn, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(seen); err != nil {
+		t.Fatal(err)
+	}
+	// A second runner is tried only when the first is seen: one that is let
+	// in would run claude too, and wait for the test for ever.
+	if rec, _, err := session.Load(wt); err != nil || !rec.Busy() || rec.SessionID() == "sess-0" {
+		t.Errorf("while the runner works: record = %+v, %v; want a busy record of the new run", rec, err)
+	} else if _, err := Run(context.Background(), Options{Worktree: wt, Prompt: "p"}); err != ErrAlreadyRunning {
+		t.Errorf("a second runner: err = %v, want ErrAlreadyRunning", err)
+	}
+	if _, err := w.WriteString("\n"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	r := <-done
+	if r.err != nil || r.rec.State() != session.Written {
+		t.Fatalf("Run = %+v, %v; want a written question", r.rec, r.err)
+	}
+	if b, err := os.ReadFile(pidFile); err != nil || len(b) == 0 {
+		t.Fatalf("pid of claude's child: %q, %v", b, err)
+	} else if pid, _ := strconv.Atoi(string(b)); !session.Alive(pid) {
+		t.Fatal("claude's child is gone, so the test shows nothing")
+	}
+	if busy() {
+		t.Error("the lock is held after the runner ended: a process claude started has it")
+	}
+}

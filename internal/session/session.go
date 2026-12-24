@@ -159,6 +159,82 @@ type Record struct {
 	// when the run failed before they reached the answers file; set exactly
 	// when answerSeq is.
 	answerText string
+	// lock is what the runner's lock said when the record was loaded. It is
+	// not stored.
+	lock runLock
+}
+
+// runLock is what is known of the lock a runner holds for as long as it lives.
+type runLock int
+
+const (
+	// lockNone: the worktree has no lock file, so no runner that takes the
+	// lock has worked in it. The runner of the record, if there is one, is of
+	// an older mudi, and only its pid tells whether it lives.
+	lockNone runLock = iota
+	// lockHeld: a runner lives.
+	lockHeld
+	// lockFree: the runner that took the lock is gone.
+	lockFree
+)
+
+// RunLockPath is the file a runner holds a lock on from before it writes its
+// first record until it exits. The pid in the record alone does not tell
+// whether the runner lives: after a restart of the machine another process may
+// have it, and the session would be shown as running, take a slot and refuse a
+// retry for as long as that process lives.
+func RunLockPath(worktree string) string { return filepath.Join(Dir(worktree), "run.lock") }
+
+// ErrRunLocked is returned by LockRun when another runner holds the lock.
+var ErrRunLocked = errors.New("session: a runner holds the lock of this worktree")
+
+// LockRun takes the runner's lock of a worktree; unlock, or the end of the
+// process, lets go of it. Whoever asks whether a runner lives holds the lock
+// for a moment to look, so a lock that is taken is tried again for a while.
+func LockRun(worktree string) (unlock func(), err error) {
+	if err := os.MkdirAll(Dir(worktree), 0o755); err != nil {
+		return nil, err
+	}
+	// os opens with O_CLOEXEC, so claude and what it starts do not hold the
+	// lock after the runner is gone.
+	f, err := os.OpenFile(RunLockPath(worktree), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for end := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { _ = f.Close() }, nil // closing releases the lock
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			f.Close()
+			return nil, err
+		}
+		if time.Now().After(end) {
+			f.Close()
+			return nil, ErrRunLocked
+		}
+	}
+}
+
+// lockOf asks the lock of a worktree. A lock that can not be asked counts as
+// none, so the pid decides, as it did before there was a lock.
+func lockOf(worktree string) runLock {
+	f, err := os.Open(RunLockPath(worktree))
+	if err != nil {
+		return lockNone
+	}
+	defer f.Close()
+	for {
+		switch err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); {
+		case err == nil:
+			return lockFree
+		case errors.Is(err, syscall.EWOULDBLOCK):
+			return lockHeld
+		case !errors.Is(err, syscall.EINTR):
+			return lockNone
+		}
+	}
 }
 
 // NewQueued is a session that waits for a free slot. A run that resumes needs
@@ -501,6 +577,9 @@ func Load(worktree string) (r Record, ok bool, err error) {
 	if err := r.validate(); err != nil {
 		return Record{}, false, fmt.Errorf("%w (%s)", err, Path(worktree))
 	}
+	if r.state == Running || r.state == Finished {
+		r.lock = lockOf(worktree)
+	}
 	return r, true, nil
 }
 
@@ -580,13 +659,26 @@ func nonNil(s []string) []string {
 // Busy reports whether a live runner works on the record: it runs claude, or
 // writes the result of a finished session. It is the one place that tells a
 // record that is being worked on from one whose runner died.
+//
+// A record that Load read knows the runner's lock (RunLockPath), and the lock
+// decides. Only where there is no lock file does the pid decide: the runner is
+// then of a mudi from before the lock, or the record was not loaded.
 func (r Record) Busy() bool {
-	return (r.state == Running || r.state == Finished) && Alive(r.pid)
+	if r.state != Running && r.state != Finished {
+		return false
+	}
+	switch r.lock {
+	case lockHeld:
+		return true
+	case lockFree:
+		return false
+	}
+	return Alive(r.pid)
 }
 
 // Alive reports whether a process with this pid exists. A pid that was
-// recycled by an unrelated process counts as alive; the window is small and
-// the cost is a session shown as running until that process ends.
+// recycled by an unrelated process counts as alive, which is why Busy asks the
+// runner's lock first.
 func Alive(pid int) bool {
 	if pid <= 0 {
 		return false
