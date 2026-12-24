@@ -29,7 +29,23 @@ const (
 	// search and about half a point for each issue with sub-issues, of 5,000
 	// an hour. So it is read this often; r reads it at once.
 	GitHubEvery = 30 * time.Second
+	// FullEvery is how often the issues are read from GitHub whatever the
+	// watch says (Reloader.Watch). The watch sees every update of an issue
+	// of the repository, but not a pull request of another repository that
+	// is closed or reopened, which changes what the list shows.
+	FullEvery = 5 * time.Minute
+	// Settle is how long after a change the issues are still read every
+	// GitHubEvery. GitHub's search follows a change with some delay, so the
+	// read right after one can still be the old list, and nothing would tell
+	// the watch to look again.
+	Settle = 90 * time.Second
 )
+
+// Watcher tells whether any issue of a repository changed since an earlier
+// answer, at no cost in rate limit when none did (github.Client.Changed).
+type Watcher interface {
+	Changed(ctx context.Context, repo config.Repo, etag string) (next string, changed bool, err error)
+}
 
 // Reloader reads the screen's issues. Its Load is the tui.Lister.
 type Reloader struct {
@@ -40,6 +56,15 @@ type Reloader struct {
 	// GitHubEvery is how long a read of GitHub is reused; 0 means every Load
 	// reads it.
 	GitHubEvery time.Duration
+	// Watch, when set, is asked before a read that is due: when it says that
+	// no issue changed, the issues of the last read are kept for another
+	// GitHubEvery and GitHub's rate limit is not used. A read that is asked
+	// for (r, or after an action), one within Settle of the last change and
+	// one FullEvery after the last read are made whatever it says. nil means
+	// every due read is made.
+	Watch Watcher
+	// FullEvery and Settle are as the constants; 0 means the constants.
+	FullEvery, Settle time.Duration
 	// Now is the clock that decides only how long a read of GitHub is reused
 	// (GitHubEvery); nil means time.Now. It does not time readAt, which is
 	// the wall clock, the clock of the record files' times; see Load.
@@ -56,6 +81,12 @@ type Reloader struct {
 	// it ended).
 	readAt time.Time
 	have   bool
+	// etag is the watch's last answer; changedAt is when the watch last
+	// said that something changed (or could not say), and fullAt is when
+	// GitHub was last read, both by the clock of Now.
+	etag      string
+	changedAt time.Time
+	fullAt    time.Time
 }
 
 func (r *Reloader) now() time.Time {
@@ -122,7 +153,8 @@ func (r *Reloader) Load(ctx context.Context) ([]state.Issue, error) {
 }
 
 // remote returns the issues of GitHub, read again when force is set or the
-// last read is older than GitHubEvery; fresh says it was read just now, and
+// last read is older than GitHubEvery and the watch does not say that it
+// would be the same (Watch); fresh says it was read just now, and
 // readAt is when the read these issues came from was started. On a failed
 // read it returns the last good one with the error; when there is none yet,
 // the error is a *tui.NoListError.
@@ -131,6 +163,31 @@ func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue
 	defer r.mu.Unlock()
 	if r.have && !force && r.now().Sub(r.at) < r.GitHubEvery {
 		return r.issues, false, r.readAt, nil
+	}
+	if r.Watch != nil {
+		// The watch is asked before the read, so a change between the two is
+		// seen next time: the read is never newer than the etag says.
+		etag, changed, werr := r.Watch.Changed(ctx, r.Queue.Repo, r.etag)
+		if werr != nil {
+			// The read below is made, and says what is wrong if it fails too.
+			changed = true
+		} else {
+			r.etag = etag
+		}
+		if changed {
+			r.changedAt = r.now()
+		}
+		full, settle := r.FullEvery, r.Settle
+		if full == 0 {
+			full = FullEvery
+		}
+		if settle == 0 {
+			settle = Settle
+		}
+		if r.have && !force && !changed && r.now().Sub(r.changedAt) >= settle && r.now().Sub(r.fullAt) < full {
+			r.at = r.now()
+			return r.issues, false, r.readAt, nil
+		}
 	}
 	// readAt is compared with the records' file times, which are the wall
 	// clock's, so it does not come from the replaceable r.Now.
@@ -149,6 +206,7 @@ func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue
 	// so that the screen says what is missing for as long as these issues are
 	// shown, not only on the Load that read them.
 	r.issues, r.partial, r.at, r.readAt, r.have = issues, err, r.now(), started, true
+	r.fullAt = r.at
 	return issues, true, started, nil
 }
 

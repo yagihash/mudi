@@ -523,3 +523,34 @@ func TestListIssuesMoreMatchesBySignAlone(t *testing.T) {
 		})
 	}
 }
+
+// Changed asks GitHub for the most recently updated issue with the ETag of
+// the answer before: 304 means that no issue changed.
+func TestChangedIsFalseOnlyWhileGitHubAnswersNotModified(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(githubtest.Issue{Number: 1, Title: "t", URL: "https://github.com/o/r/issues/1"})
+	c := client(t, fake)
+	ctx := context.Background()
+	etag, changed, err := c.Changed(ctx, repo, "")
+	if err != nil || !changed || etag == "" {
+		t.Fatalf("the first answer = %q, %v, %v; want an ETag and changed", etag, changed, err)
+	}
+	for i := 0; i < 2; i++ {
+		next, changed, err := c.Changed(ctx, repo, etag)
+		if err != nil || changed || next != etag {
+			t.Fatalf("unchanged: %q, %v, %v; want %q and not changed", next, changed, err, etag)
+		}
+	}
+	fake.Touch()
+	next, changed, err := c.Changed(ctx, repo, etag)
+	if err != nil || !changed || next == etag || next == "" {
+		t.Fatalf("after a change: %q, %v, %v; want a new ETag and changed", next, changed, err)
+	}
+	if got := fake.Watches(); !reflect.DeepEqual(got, []bool{false, true, true, false}) {
+		t.Errorf("answered 304: %v", got)
+	}
+	fake.FailNext("GET", "/issues", 500)
+	if again, changed, err := c.Changed(ctx, repo, next); err == nil || !changed || again != next {
+		t.Errorf("a failed request = %q, %v, %v; want the old ETag, changed and an error", again, changed, err)
+	}
+}

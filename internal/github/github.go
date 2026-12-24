@@ -119,6 +119,9 @@ type Client struct {
 	rest *api.RESTClient
 	// raw and match are rest with another Accept header, for Read.
 	raw, match *api.RESTClient
+	// opts makes one more REST client, for a request with a header of its
+	// own (Changed).
+	opts api.ClientOptions
 }
 
 // NewClient makes a Client. It fails when there is no token.
@@ -163,7 +166,7 @@ func NewClient(opts Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Client{gql: gql, rest: rest}
+	c := &Client{gql: gql, rest: rest, opts: co}
 	for accept, to := range map[string]**api.RESTClient{
 		"application/vnd.github.raw+json":        &c.raw,
 		"application/vnd.github.text-match+json": &c.match,
