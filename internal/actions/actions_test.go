@@ -13,6 +13,7 @@ import (
 
 	"github.com/yagihash/mudi/internal/config"
 	donerec "github.com/yagihash/mudi/internal/done"
+	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
@@ -74,9 +75,8 @@ func newEnv(t *testing.T) *env {
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GH_HOST", "127.0.0.1:1") // the runner's GitHub: never reached by these results
-	t.Setenv("GH_TOKEN", "x")
-	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
+	mudi(t)                   // built before Unreachable, which cuts go build off too
+	githubtest.Unreachable(t) // the runner's GitHub: never reached by these results
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return &env{t: t, data: data, dir: dir}
 }

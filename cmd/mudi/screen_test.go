@@ -14,6 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/yagihash/mudi/internal/actions"
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/github/githubtest"
@@ -63,6 +64,22 @@ func fakeDeps(t *testing.T, config string) (screenDeps, *githubtest.Server) {
 		},
 		Show: func(tea.Model) error { t.Error("the screen was opened"); return nil },
 	}, fake
+}
+
+// gh's default host can be another GitHub than github.com: GH_HOST, or the
+// one host gh is logged in to. The management repository is on github.com all
+// the same, so a mudi started by the user names the issue there.
+func TestFirstInstructionNamesGitHubComWhateverGHsDefaultHostIs(t *testing.T) {
+	t.Setenv("GH_HOST", "ghe.example.com")
+	t.Setenv("XDG_DATA_HOME", t.TempDir()) // the data dir is not used, only found
+	d, err := realScreenDeps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := actions.Actions{Queue: launch.Queue{Repo: config.Repo{Owner: "o", Name: "r"}}, Host: d.Host}
+	if got, want := a.Instruction(1), "Handle issue https://github.com/o/r/issues/1."; got != want {
+		t.Errorf("first instruction = %q, want %q", got, want)
+	}
 }
 
 func TestScreenStartErrorsGoToStderrWithoutOpeningTheScreen(t *testing.T) {
@@ -170,9 +187,8 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 	}
 	out(`{"type":"result","subtype":"success","is_error":false,"session_id":"s1","structured_output":{"status":"question","question":"A or B?"}}`)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("GH_HOST", "127.0.0.1:1") // the runner's own GitHub: its result writes nothing
-	t.Setenv("GH_TOKEN", "x")
-	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
+	githubtest.Unreachable(t)              // the runner's own GitHub: its result writes nothing
+	t.Setenv("GH_HOST", "ghe.example.com") // gh's default host is another GitHub: the runner does not go by it
 
 	d, fake := fakeDeps(t, "repo = \"o/r\"\nmodel = \"m-x\"\nmax_sessions = 2\n")
 	if err := os.WriteFile(filepath.Join(filepath.Dir(d.ConfigPath), "system-prompt.md"), []byte("USERS-PROMPT"), 0o644); err != nil {
@@ -245,9 +261,7 @@ func planScreen(t *testing.T, claudeOut string, steps func(p *pump, d screenDeps
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("GH_HOST", "127.0.0.1:1")
-	t.Setenv("GH_TOKEN", "x")
-	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
+	githubtest.Unreachable(t)
 
 	d, fake := fakeDeps(t, "repo = \"o/r\"\nmax_sessions = 2\n")
 	d.Exe = exe

@@ -175,6 +175,10 @@ func (m Model) rightLines(w, h int, limited bool) []string {
 		head = append(head, "")
 		head = append(head, prs...)
 	}
+	if un := untrackedLines(is, w); un != nil {
+		head = append(head, "")
+		head = append(head, un...)
+	}
 	head = append(head, "")
 	head = append(head, m.tabLines(w)...)
 	room := 1 << 20
@@ -230,6 +234,34 @@ func waitingForLines(is state.Issue, w int) []string {
 	out := []string{paint(toneMuted, "Waiting for")}
 	for _, l := range wrap(text, max(w-len(indent), 1)) {
 		out = append(out, indent+l)
+	}
+	return out
+}
+
+// untrackedShown is how many pull requests untrackedLines names.
+const untrackedShown = 5
+
+// untrackedLines says why an issue without any pull request in the list is
+// in review: its session reported pull requests that no sub-issue leads to
+// (state.UntrackedPRs), so mudi can not tell when they are merged. The URLs
+// are what claude wrote, so they are shown as text, not as links. nil when
+// there are none.
+func untrackedLines(is state.Issue, w int) []string {
+	urls := state.UntrackedPRs(is)
+	if len(urls) == 0 {
+		return nil
+	}
+	const indent = "  "
+	out := []string{paint(toneAttention, "Pull requests without a sub-issue")}
+	for _, l := range wrap("mudi can not follow them: link each to a sub-issue (enter asks Claude), or close the issue when they are merged.", max(w-len(indent), 1)) {
+		out = append(out, indent+paint(toneMuted, l))
+	}
+	for i, u := range urls {
+		if i == untrackedShown {
+			out = append(out, indent+paint(toneMuted, fmt.Sprintf("and %d more", len(urls)-untrackedShown)))
+			break
+		}
+		out = append(out, indent+truncate(textsafe.Line(u), max(w-len(indent), 0)))
 	}
 	return out
 }
@@ -364,18 +396,36 @@ func (m Model) logView(is state.Issue, w, room int) []string {
 	}
 	lines := []string{paint(toneMuted, sessionlog.Status(s, started, m.now()))}
 
-	var entries []string
+	keep := max(room-len(lines), 0)
+	entries := logTail(m.log, w, keep)
 	if len(m.log) == 0 {
 		entries = []string{paint(toneMuted, "The session log is empty.")}
 	}
-	for _, e := range m.log {
-		entries = append(entries, entryLines(e, w)...)
-	}
-	keep := max(room-len(lines), 0)
 	if len(entries) > keep {
 		entries = entries[len(entries)-keep:]
 	}
 	return append(lines, entries...)[:min(len(lines)+len(entries), max(room, 0))]
+}
+
+// logTail is the end of the log laid out for w columns: its newest entries,
+// whole, as many as it takes to fill keep lines (all of them when the log is
+// shorter). The screen is drawn again for every key and every read, and a log
+// grows for as long as its session lives, so only the entries that can be
+// seen are laid out: a frame costs what it shows, not what the log holds.
+func logTail(log []sessionlog.Entry, w, keep int) []string {
+	first, n := len(log), 0
+	var laid [][]string // the lines of log[first:], newest entry first
+	for first > 0 && n < keep {
+		first--
+		ls := entryLines(log[first], w)
+		laid = append(laid, ls)
+		n += len(ls)
+	}
+	out := make([]string, 0, n)
+	for i := len(laid) - 1; i >= 0; i-- {
+		out = append(out, laid[i]...)
+	}
+	return out
 }
 
 // logPrefixWidth is the width of "15:04 think ".

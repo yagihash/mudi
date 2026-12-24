@@ -286,14 +286,7 @@ func (m Model) draftBody() []string {
 		}
 		out = append(append(out, composeRule(w, name)), lines...)
 	}
-	attention := func(text string) (lines []string) {
-		for _, p := range strings.Split(strings.TrimSpace(textsafe.Multiline(text)), "\n") {
-			for _, l := range wrap(p, w) {
-				lines = append(lines, paint(toneAttention, l))
-			}
-		}
-		return lines
-	}
+	attention := func(text string) []string { return attentionLines(text, w) }
 	if v.err != "" {
 		out = append(out, attention(v.err)...)
 	}
@@ -335,7 +328,7 @@ func (m Model) draftBody() []string {
 		}
 		part("Claude assumed", assumed)
 		if len(v.hidden) > 0 {
-			part("Not visible in the body below", attention(strings.Join(v.hidden, "\n")))
+			part(hiddenHeading, attention(strings.Join(v.hidden, "\n")))
 		}
 		part("Body", bodyView(d.Body, w, 1<<20))
 	}
@@ -343,6 +336,17 @@ func (m Model) draftBody() []string {
 		part("Your request", plainText(d.Request, w))
 	}
 	return out
+}
+
+// attentionLines is text as it is, not as Markdown, wrapped to w and in the
+// colour of what the user must look at.
+func attentionLines(text string, w int) (lines []string) {
+	for _, p := range strings.Split(strings.TrimSpace(textsafe.Multiline(text)), "\n") {
+		for _, l := range wrap(p, w) {
+			lines = append(lines, paint(toneAttention, l))
+		}
+	}
+	return lines
 }
 
 // plainText is the user's own words as they were typed, wrapped to w.

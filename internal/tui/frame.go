@@ -47,12 +47,34 @@ func (m Model) counts() string {
 	if needs > 0 {
 		parts = append(parts, lipgloss.NewStyle().Bold(true).Foreground(colorYellow).Render(fmt.Sprintf("%d needs input", needs)))
 	}
+	// The sessions of issues that are not listed are counted too: they take
+	// slots like the others, and the numbers say which issues they are.
+	u := m.unlisted
+	running, queued = running+len(u.Running), queued+len(u.Queued)
 	sessions := fmt.Sprintf("%d/%d running", running, m.opts.MaxSessions)
 	if queued > 0 {
 		sessions += fmt.Sprintf(", %d queued", queued)
 	}
 	parts = append(parts, paint(toneBusy, sessions))
+	if hidden := append(append([]int(nil), u.Running...), u.Queued...); len(hidden) > 0 {
+		parts = append(parts, paint(toneAttention, "not listed: "+issueNumbers(hidden)))
+	}
 	return strings.Join(parts, "  ")
+}
+
+// issueNumbers is "#3, #7" for a few issues, and the first ones and how many
+// more for many.
+func issueNumbers(ns []int) string {
+	const show = 3
+	var parts []string
+	for i, n := range ns {
+		if i == show {
+			parts = append(parts, fmt.Sprintf("+%d", len(ns)-show))
+			break
+		}
+		parts = append(parts, fmt.Sprintf("#%d", n))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // messageLines is the message, or the lines of the open input and where its

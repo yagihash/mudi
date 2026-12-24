@@ -37,16 +37,45 @@ func isTagSpace(r rune) bool { return r == ' ' || r == '\t' }
 // parseTag reads a tag at the start of rs and returns it and the number of
 // runes it took. Anything that is not a whole tag (a "<" before a space or a
 // digit, "<-", a tag that is not closed by ">", <https://...>) is not.
+//
+// The tag is read twice: scanTag first finds its ">", and only a tag that
+// has one is read again for its attributes. Most "<" of a text that is full
+// of them are not tags, and each is read up to maxTagLen runes, so reading
+// one that is not a tag allocates nothing.
 func parseTag(rs []rune) (t htmlTag, n int, ok bool) {
 	if len(rs) > maxTagLen {
 		rs = rs[:maxTagLen]
 	}
-	if len(rs) < 2 || rs[0] != '<' {
+	name, n, closing, ok := scanTag(rs, nil)
+	if !ok {
 		return t, 0, false
+	}
+	t.name, t.closing = strings.ToLower(string(name)), closing
+	if !closing {
+		scanTag(rs, func(name, val []rune) {
+			k := strings.ToLower(string(name))
+			if t.attrs == nil {
+				t.attrs = map[string]string{}
+			}
+			if _, dup := t.attrs[k]; !dup {
+				t.attrs[k] = string(val)
+			}
+		})
+	}
+	return t, n, true
+}
+
+// scanTag reads a tag at the start of rs: its name as written, the number of
+// runes up to and with its ">", and whether it is a closing tag. attr, when
+// it is not nil, is called for each attribute that has a name and a value, in
+// the order they are written.
+func scanTag(rs []rune, attr func(name, val []rune)) (name []rune, n int, closing, ok bool) {
+	if len(rs) < 2 || rs[0] != '<' {
+		return nil, 0, false, false
 	}
 	i := 1
 	if rs[i] == '/' {
-		t.closing = true
+		closing = true
 		i++
 	}
 	start := i
@@ -54,14 +83,14 @@ func parseTag(rs []rune) (t htmlTag, n int, ok bool) {
 		i++
 	}
 	if i == start || i >= len(rs) {
-		return t, 0, false
+		return nil, 0, false, false
 	}
 	switch rs[i] {
 	case ' ', '\t', '/', '>':
 	default:
-		return t, 0, false
+		return nil, 0, false, false
 	}
-	t.name = strings.ToLower(string(rs[start:i]))
+	name = rs[start:i]
 	for i < len(rs) {
 		for i < len(rs) && isTagSpace(rs[i]) {
 			i++
@@ -71,7 +100,7 @@ func parseTag(rs []rune) (t htmlTag, n int, ok bool) {
 		}
 		switch rs[i] {
 		case '>':
-			return t, i + 1, true
+			return name, i + 1, closing, true
 		case '/':
 			i++
 			continue
@@ -80,7 +109,7 @@ func parseTag(rs []rune) (t htmlTag, n int, ok bool) {
 		for i < len(rs) && !isTagSpace(rs[i]) && rs[i] != '=' && rs[i] != '>' && rs[i] != '/' {
 			i++
 		}
-		name := strings.ToLower(string(rs[ns:i]))
+		ne := i
 		for i < len(rs) && isTagSpace(rs[i]) {
 			i++
 		}
@@ -97,34 +126,29 @@ func parseTag(rs []rune) (t htmlTag, n int, ok bool) {
 		if i >= len(rs) {
 			break
 		}
-		var val string
+		var val []rune
 		if q := rs[i]; q == '"' || q == '\'' {
 			end := i + 1
 			for end < len(rs) && rs[end] != q {
 				end++
 			}
 			if end >= len(rs) {
-				return t, 0, false
+				return nil, 0, false, false
 			}
-			val = string(rs[i+1 : end])
+			val = rs[i+1 : end]
 			i = end + 1
 		} else {
 			vs := i
 			for i < len(rs) && !isTagSpace(rs[i]) && rs[i] != '>' {
 				i++
 			}
-			val = string(rs[vs:i])
+			val = rs[vs:i]
 		}
-		if name != "" && !t.closing {
-			if t.attrs == nil {
-				t.attrs = map[string]string{}
-			}
-			if _, dup := t.attrs[name]; !dup {
-				t.attrs[name] = val
-			}
+		if ne > ns && attr != nil {
+			attr(rs[ns:ne], val)
 		}
 	}
-	return t, 0, false
+	return nil, 0, false, false
 }
 
 // htmlState is the tags that are open at a point of a line.

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -219,6 +220,59 @@ func TestEnterLabelsOfNeedsInputAndFailed(t *testing.T) {
 	}
 }
 
+// The sessions of issues that are not listed take slots like the others, so
+// the top line counts them and names their issues. A read with an error is
+// not known to be the whole list, so what was found before stays.
+func TestTopLineCountsAndNamesTheSessionsOfUnlistedIssues(t *testing.T) {
+	is := []state.Issue{{Number: 1, Title: "a", Session: state.Running()}, {Number: 3, Title: "c", Session: state.Queued()}}
+	var found Unlisted
+	var failing error
+	var asked [][]state.Issue
+	opts := Options{MaxSessions: 3, Unlisted: func(listed []state.Issue) (Unlisted, error) {
+		asked = append(asked, listed)
+		return found, nil
+	}}
+	list := func(context.Context) ([]state.Issue, error) { return is, failing }
+
+	m := load(t, New(list, opts))
+	if top := screenOf(m, 100, 10)[0]; !strings.HasSuffix(top, "1/3 running, 1 queued") {
+		t.Errorf("top line with every session listed: %q", top)
+	}
+	if len(asked) != 1 || len(asked[0]) != 2 {
+		t.Fatalf("asked with %v, want once with the two listed issues", asked)
+	}
+
+	reload := func(m Model) Model {
+		t.Helper()
+		m, cmd := press(m, "r")
+		return settleModel(m, cmd)
+	}
+	found = Unlisted{Running: []int{7, 9}, Queued: []int{12}}
+	m = reload(m)
+	if top := screenOf(m, 100, 10)[0]; !strings.HasSuffix(top, "3/3 running, 2 queued  not listed: #7, #9, #12") {
+		t.Errorf("top line: %q", top)
+	}
+
+	found = Unlisted{Running: []int{7, 9}, Queued: []int{12, 15, 16}}
+	m = reload(m)
+	if top := screenOf(m, 100, 10)[0]; !strings.HasSuffix(top, "3/3 running, 4 queued  not listed: #7, #9, #12, +2") {
+		t.Errorf("top line with many: %q", top)
+	}
+
+	failing, found = errors.New("boom"), Unlisted{}
+	n := len(asked)
+	m = reload(m)
+	if top := screenOf(m, 100, 10)[0]; len(asked) != n || !strings.Contains(top, "not listed: #7, #9, #12, +2") {
+		t.Errorf("after a read with an error: asked %d more times, top line %q", len(asked)-n, top)
+	}
+
+	failing = nil
+	m = reload(m)
+	if top := screenOf(m, 100, 10)[0]; !strings.HasSuffix(top, "1/3 running, 1 queued") {
+		t.Errorf("top line when they are gone: %q", top)
+	}
+}
+
 func TestTopLineShowsNeedsInputOnlyWhenThereIsOne(t *testing.T) {
 	opts := Options{Query: "is:open assignee:@me", MaxSessions: 3}
 	opts.Repo.Owner, opts.Repo.Name = "o", "r"
@@ -399,6 +453,53 @@ func TestOnHoldIsUnderInReviewAndEnterRequestsAFix(t *testing.T) {
 	m, _ = press(m, "j") // #3 in review → #2 on hold
 	if k := strip(m.keyLine()); !strings.HasPrefix(k, "enter request fix") {
 		t.Errorf("%q", k)
+	}
+}
+
+// The right side says why an issue with no pull request in the list is in
+// review: the pull requests its session reported, as text (claude wrote
+// them), and what to do. Nothing when a sub-issue leads to its pull requests.
+func TestRightSideNamesPullRequestsWithoutASubIssue(t *testing.T) {
+	reporting := func(urls ...string) state.Session {
+		s, err := state.EndedReporting(state.PRsOpened, "", urls)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	var many []string
+	for i := 1; i <= 7; i++ {
+		many = append(many, "https://github.com/o/app/pull/"+strconv.Itoa(i))
+	}
+	is := []state.Issue{
+		{Number: 2, Title: "unlinked", Session: reporting("https://github.com/o/app/pull/7\x1b]8;;https://evil.example\x1b\\")},
+		{Number: 3, Title: "many", Session: reporting(many...)},
+		{Number: 4, Title: "linked", Session: reporting("https://github.com/o/app/pull/9"),
+			SubIssues: []state.SubIssue{{Number: 9, ClosedBy: &state.PR{URL: "https://github.com/o/app/pull/9", State: state.PROpen}}}},
+	}
+	m := load(t, newTest(listOf(is, nil)))
+	if got := state.SectionOf(is[0]); got != state.InReview {
+		t.Fatalf("section = %v, want in review", got)
+	}
+	raw := strings.Join(m.rightLines(70, 0, false), "\n")
+	if strings.Contains(raw, "\x1b]8;;") {
+		t.Errorf("a reported URL became a link:\n%q", raw)
+	}
+	r := strip(raw)
+	if !strings.Contains(r, "Pull requests without a sub-issue") || !strings.Contains(r, "  https://github.com/o/app/pull/7") {
+		t.Errorf("lacks the reported pull request:\n%s", r)
+	}
+	if strings.Index(r, "without a sub-issue") > strings.Index(r, "Session log") {
+		t.Errorf("not above the tabs:\n%s", r)
+	}
+	m, _ = press(m, "j")
+	r = strip(strings.Join(m.rightLines(70, 0, false), "\n"))
+	if !strings.Contains(r, "pull/5\n  and 2 more") || strings.Contains(r, "pull/6") {
+		t.Errorf("a long list is not cut:\n%s", r)
+	}
+	m, _ = press(m, "j")
+	if r := strip(strings.Join(m.rightLines(70, 0, false), "\n")); strings.Contains(r, "without a sub-issue") {
+		t.Errorf("says it of a pull request a sub-issue leads to:\n%s", r)
 	}
 }
 

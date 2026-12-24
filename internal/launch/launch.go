@@ -75,7 +75,7 @@ func Args(o runner.Options) []string {
 // every issue: a slow fn (removing a worktree) must not keep Begin and Fill of
 // the other issues waiting.
 func WithLock(worktree string, fn func() error) error {
-	if err := os.MkdirAll(session.Dir(worktree), 0o755); err != nil {
+	if err := session.MakeDir(worktree); err != nil {
 		return fmt.Errorf("launch: %w", err)
 	}
 	unlock, err := lock(worktree)
@@ -104,7 +104,7 @@ func start(o Options, fromQueue bool) error {
 	if err := o.check(); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(session.Dir(o.Worktree), 0o755); err != nil {
+	if err := session.MakeDir(o.Worktree); err != nil {
 		return fmt.Errorf("launch: %w", err)
 	}
 	unlock, err := lock(o.Worktree)
@@ -222,10 +222,10 @@ func spawn(exe string, args []string, worktree string) error {
 func lock(worktree string) (unlock func(), err error) {
 	path := filepath.Join(session.Dir(worktree), "launch.lock")
 	for {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		if err := session.MakeDir(worktree); err != nil {
 			return nil, fmt.Errorf("launch: %w", err)
 		}
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, session.FileMode)
 		if err != nil {
 			return nil, fmt.Errorf("launch: %w", err)
 		}
