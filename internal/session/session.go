@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -404,6 +405,34 @@ func MakeDir(worktree string) error {
 	return nil
 }
 
+// SystemPromptPath is the file claude reads the system prompt from.
+func SystemPromptPath(worktree string) string {
+	return filepath.Join(Dir(worktree), "system-prompt.md")
+}
+
+// TempFile makes a file in Dir that only its handle leads to: it is removed at
+// once, so nothing is left whatever happens to mudi. What a process is given
+// to read this way is not in its arguments, which every user of the machine
+// can see, and has no limit on its size.
+func TempFile(worktree, text string) (*os.File, error) {
+	f, err := os.CreateTemp(Dir(worktree), "io-*")
+	if err != nil {
+		return nil, err
+	}
+	err = os.Remove(f.Name())
+	if err == nil {
+		_, err = f.WriteString(text)
+	}
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 // StopPath is the file whose presence asks the runner of a worktree to stop
 // its session (see RequestStop).
 func StopPath(worktree string) string { return filepath.Join(Dir(worktree), "stop") }
@@ -706,6 +735,10 @@ func (r Record) Busy() bool {
 	}
 	return Alive(r.pid)
 }
+
+// RunnerLives reports whether a runner holds the lock of worktree, for a
+// caller that can not read the record.
+func RunnerLives(worktree string) bool { return lockOf(worktree) == lockHeld }
 
 // Alive reports whether a process with this pid exists. A pid that was
 // recycled by an unrelated process counts as alive, which is why Busy asks the

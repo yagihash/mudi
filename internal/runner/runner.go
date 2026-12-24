@@ -60,7 +60,7 @@ type Options struct {
 	Worktree string
 	// Prompt is the instruction passed to claude.
 	Prompt string
-	// SystemPrompt is passed with --append-system-prompt.
+	// SystemPrompt is passed with --append-system-prompt-file.
 	SystemPrompt string
 	// Mode says whether the run continues the session in the worktree's
 	// record, and whether Prompt is the user's answer to its question (not an
@@ -77,18 +77,19 @@ type Options struct {
 }
 
 // Args returns the arguments passed to claude. sessionID is only used when
-// resume is set.
-func Args(o Options, prompt string, resume bool, sessionID string) []string {
+// resume is set. The prompt is claude's standard input, and the system prompt
+// a file (claudeRun.run writes it): every user of the machine can see the
+// arguments of a process.
+func Args(o Options, resume bool, sessionID string) []string {
 	args := []string{"-p", "--verbose", "--output-format", "stream-json", "--permission-mode", "auto"}
 	if o.Model != "" {
 		args = append(args, "--model", o.Model)
 	}
-	args = append(args, "--json-schema", result.Schema(), "--append-system-prompt", o.SystemPrompt)
+	args = append(args, "--json-schema", result.Schema(), "--append-system-prompt-file", session.SystemPromptPath("")) // claude runs in the worktree
 	if resume {
 		args = append(args, "--resume", sessionID)
 	}
-	// "--" keeps a prompt that starts with "-" from being read as an option.
-	return append(args, "--", prompt)
+	return args
 }
 
 // Run runs a session and returns the record it left. A claude that fails is
@@ -435,7 +436,9 @@ func markKey(kind string, parts ...string) string {
 type claudeRun struct {
 	// worktree is the directory claude runs in, which holds the record.
 	worktree string
-	args     func(prompt string, resume bool, sessionID string) []string
+	args     func(resume bool, sessionID string) []string
+	// systemPrompt is what is written to session.SystemPromptPath for claude.
+	systemPrompt string
 	// parse reads claude's final result line.
 	parse func(line []byte) (result.Result, error)
 	// starting, when set, is called just before claude starts; what it
@@ -447,10 +450,11 @@ type claudeRun struct {
 func (o Options) runClaude(ctx context.Context, prompt string, resume bool, sessionID string, answer session.AnswerRun) (session.Record, error) {
 	return claudeRun{
 		worktree: o.Worktree,
-		args: func(prompt string, resume bool, sessionID string) []string {
-			return Args(o, prompt, resume, sessionID)
+		args: func(resume bool, sessionID string) []string {
+			return Args(o, resume, sessionID)
 		},
-		parse: result.ParseStreamLine,
+		systemPrompt: o.SystemPrompt,
+		parse:        result.ParseStreamLine,
 		// The issue is in progress from here on. Sub-issues created just
 		// before a resume get the status here as well.
 		starting: func(ctx context.Context) string { return o.setStatus(ctx, state.Running()) },
@@ -542,8 +546,17 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 		return recordStopped(c.worktree, rec.SessionID())
 	}
 
-	cmd := exec.CommandContext(ctx, claude, c.args(prompt, resume, sessionID)...)
+	if err := os.WriteFile(session.SystemPromptPath(c.worktree), []byte(c.systemPrompt), session.FileMode); err != nil {
+		return fail("write the system prompt: " + err.Error())
+	}
+	stdin, err := session.TempFile(c.worktree, prompt)
+	if err != nil {
+		return fail("write the prompt: " + err.Error())
+	}
+	defer func() { _ = stdin.Close() }()
+	cmd := exec.CommandContext(ctx, claude, c.args(resume, sessionID)...)
 	cmd.Dir = c.worktree
+	cmd.Stdin = stdin
 	// claude runs in its own process group so that it and everything it
 	// starts can be stopped together.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

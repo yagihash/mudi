@@ -26,16 +26,19 @@ type fakeActions struct {
 	// startsOverErr is the error RetryStartsOver returns.
 	startsOverErr error
 	policies      []string
+	bodies        []string
 }
 
-func (f *fakeActions) Start(_ context.Context, n int, policy string) (bool, error) {
+func (f *fakeActions) Start(_ context.Context, n int, policy, body string) (bool, error) {
 	f.calls = append(f.calls, fmt.Sprintf("Start(%d)", n))
 	f.policies = append(f.policies, policy)
+	f.bodies = append(f.bodies, body)
 	return f.queued, f.err
 }
-func (f *fakeActions) Restart(_ context.Context, n int, request string) (bool, error) {
+func (f *fakeActions) Restart(_ context.Context, n int, request, body string) (bool, error) {
 	f.calls = append(f.calls, fmt.Sprintf("Restart(%d)", n))
 	f.policies = append(f.policies, request)
+	f.bodies = append(f.bodies, body)
 	return f.queued, f.err
 }
 func (f *fakeActions) Answer(_ context.Context, n int, text string) error {
@@ -47,9 +50,10 @@ func (f *fakeActions) RequestFix(_ context.Context, n int, text string) error {
 	return f.err
 }
 func (f *fakeActions) RetryStartsOver(int) (bool, error) { return f.startsOver, f.startsOverErr }
-func (f *fakeActions) Retry(_ context.Context, n int, policy string) error {
+func (f *fakeActions) Retry(_ context.Context, n int, policy, body string) error {
 	f.calls = append(f.calls, fmt.Sprintf("Retry(%d)", n))
 	f.policies = append(f.policies, policy)
+	f.bodies = append(f.bodies, body)
 	return f.err
 }
 func (f *fakeActions) Approve(_ context.Context, n int) error {
@@ -68,8 +72,9 @@ func (f *fakeActions) Stop(_ context.Context, n int) error {
 	f.calls = append(f.calls, fmt.Sprintf("Stop(%d)", n))
 	return f.err
 }
-func (f *fakeActions) Continue(_ context.Context, n int, text string) error {
+func (f *fakeActions) Continue(_ context.Context, n int, text, body string) error {
 	f.calls = append(f.calls, fmt.Sprintf("Continue(%d,%q)", n, text))
+	f.bodies = append(f.bodies, body)
 	return f.err
 }
 func (f *fakeActions) Open(url string) error {

@@ -6,6 +6,7 @@ import (
 	"iter"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -258,10 +259,10 @@ func (l panicLexer) Tokenise(text string, options ...chroma.TokeniseOption) (ite
 }
 
 func TestSplitTokensLexingFails(t *testing.T) {
-	if got := splitTokens(panicLexer{lexers.Get("go")}, "x := 1", 1); got != nil {
+	if got := splitTokens(panicLexer{lexers.Get("go")}, "x := 1", 1, time.Now().Add(time.Minute)); got != nil {
 		t.Errorf("a text the lexer failed on was split: %v", got)
 	}
-	if got := splitTokens(lexers.Get("go"), "x := 1", 1); got == nil {
+	if got := splitTokens(lexers.Get("go"), "x := 1", 1, time.Now().Add(time.Minute)); got == nil {
 		t.Error("a text the lexer can split was not split")
 	}
 }
@@ -269,5 +270,55 @@ func TestSplitTokensLexingFails(t *testing.T) {
 func TestHighlightMatchTimeout(t *testing.T) {
 	if chroma.MatchTimeout != highlightMatchTimeout {
 		t.Errorf("chroma.MatchTimeout = %v, want %v", chroma.MatchTimeout, highlightMatchTimeout)
+	}
+}
+
+// slowLexer is a lexer that is busy with its first token until end is closed.
+type slowLexer struct {
+	chroma.Lexer
+	runs *atomic.Int32
+	end  chan struct{}
+}
+
+func (l slowLexer) Config() *chroma.Config { return &chroma.Config{Name: "slow for the test"} }
+
+func (l slowLexer) Tokenise(string, ...chroma.TokeniseOption) (iter.Seq[chroma.Token], error) {
+	l.runs.Add(1)
+	<-l.end
+	return nil, errors.New("too late")
+}
+
+func TestHighlightGivesUpOnASlowLexerAndDoesNotTryItAgain(t *testing.T) {
+	old := highlightBudget
+	highlightBudget = 20 * time.Millisecond
+	t.Cleanup(func() { highlightBudget = old })
+	l := slowLexer{runs: new(atomic.Int32), end: make(chan struct{})}
+	t.Cleanup(func() { close(l.end) })
+	for range 3 {
+		if out := splitInTime(l, "x", 1); out != nil {
+			t.Errorf("colored: %v", out)
+		}
+	}
+	if n := l.runs.Load(); n != 1 {
+		t.Errorf("ran the lexer %d times, want once", n)
+	}
+}
+
+// A real block that takes a lexer many seconds within the size limit.
+func TestHighlightCraftedBlockUnderTheLimitIsFast(t *testing.T) {
+	from := time.Now()
+	renderMarkdown("```objectpascal\n"+strings.Repeat("0", 4000)+"\n```", 60, numbersInk)
+	if took := time.Since(from); took > 5*time.Second {
+		t.Errorf("took %v", took)
+	}
+}
+
+func TestTrimStartOfALongLineIsFast(t *testing.T) {
+	from := time.Now()
+	if got := trimStart(strings.Repeat("あ", 50000)+"end", 5); got != "あend" {
+		t.Errorf("trimStart = %q", got)
+	}
+	if took := time.Since(from); took > 2*time.Second {
+		t.Errorf("took %v", took)
 	}
 }

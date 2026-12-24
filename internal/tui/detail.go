@@ -390,7 +390,7 @@ func (m Model) logView(is state.Issue, w, room int) []string {
 			break
 		}
 	}
-	var s state.Session = is.Session
+	s := is.Session
 	if s == nil {
 		s = state.NotStarted()
 	}

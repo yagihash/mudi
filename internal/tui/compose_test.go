@@ -541,3 +541,26 @@ func TestStartScreenShowsWhatTheMarkdownViewHides(t *testing.T) {
 		t.Errorf("the answer screen has the part:\n%s", text)
 	}
 }
+
+// What is started is the body the user read. When a read changed it under the
+// open screen, enter shows the new one first.
+func TestStartGivesTheBodyThatWasReadAndStopsWhenItChanged(t *testing.T) {
+	f := &fakeActions{}
+	is := state.Issue{Number: 47, Title: "t", Body: "old body"}
+	m := New(listOf([]state.Issue{is}, nil), Options{MaxSessions: 3, Actions: f})
+	m = sized(settleModel(m, m.Init()), 80, 24)
+	m, _ = special(m, tea.KeyEnter)
+	m = typeText(m, "policy")
+	is.Body = "new body"
+	m, _ = update(m, loadedMsg{issues: []state.Issue{is}, kind: loadPeriodic})
+	m, cmd := special(m, tea.KeyEnter)
+	if cmd != nil || len(f.calls) != 0 {
+		t.Fatalf("started with a body the user may not have read: %q", f.calls)
+	}
+	wantScreen(t, m, "changed while this screen was open", "new body", "policy")
+	m, cmd = special(m, tea.KeyEnter)
+	_ = settleModel(m, cmd)
+	if len(f.calls) != 1 || f.bodies[0] != "new body" || f.policies[0] != "policy" {
+		t.Errorf("calls = %q, bodies = %q, policies = %q", f.calls, f.bodies, f.policies)
+	}
+}

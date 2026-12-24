@@ -20,11 +20,12 @@ import (
 // wraps launch.Queue, and a test gives a fake.
 type Actions interface {
 	// Start begins a session for the issue. queued is true when the limit of
-	// running sessions made it wait for a free slot.
-	Start(ctx context.Context, number int, policy string) (queued bool, err error)
+	// running sessions made it wait for a free slot. body is the issue's body
+	// as the user read it, here and below: the session is given that text.
+	Start(ctx context.Context, number int, policy, body string) (queued bool, err error)
 	// Restart begins a new session for an issue whose session ended (Done)
 	// with the user's new request. queued is as in Start.
-	Restart(ctx context.Context, number int, request string) (queued bool, err error)
+	Restart(ctx context.Context, number int, request, body string) (queued bool, err error)
 	// Answer sends the user's answer to a session that needs input.
 	Answer(ctx context.Context, number int, text string) error
 	// RequestFix asks the session of an issue that is in review to change
@@ -34,7 +35,7 @@ type Actions interface {
 	// so the compose screen takes a policy for it; false means it resumes.
 	RetryStartsOver(number int) (bool, error)
 	// Retry runs a failed session again.
-	Retry(ctx context.Context, number int, policy string) error
+	Retry(ctx context.Context, number int, policy, body string) error
 	// Approve resumes the session of an issue stopped with a plan, with the
 	// plan approved.
 	Approve(ctx context.Context, number int) error
@@ -47,7 +48,7 @@ type Actions interface {
 	Stop(ctx context.Context, number int) error
 	// Continue gives a session the user stopped its next instruction: the
 	// same session is resumed when it can be.
-	Continue(ctx context.Context, number int, text string) error
+	Continue(ctx context.Context, number int, text, body string) error
 	// Open shows url in the browser.
 	Open(url string) error
 }
@@ -143,7 +144,7 @@ func (m Model) enter() (Model, tea.Cmd) {
 			return m.openCompose(is, a), nil
 		default:
 			return m.act("retrying…", func() actedMsg {
-				err := acts.Retry(context.Background(), n, "")
+				err := acts.Retry(context.Background(), n, "", is.Body)
 				return actedMsg{text: fmt.Sprintf("Retrying the session for #%d.", n), err: err,
 					failed: fmt.Sprintf("Could not retry the session for #%d: ", n)}
 			})
@@ -632,13 +633,14 @@ func (m Model) inputLines(in *input) ([]string, caretPos) {
 // trimStart is s without as many characters at its start as it takes to be at
 // most w wide.
 func trimStart(s string, w int) string {
-	for lipgloss.Width(s) > w && s != "" {
+	for width := lipgloss.Width(s); width > w && s != ""; {
 		c, _ := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
 		if c == "" {
 			_, size := utf8.DecodeRuneInString(s)
 			c = s[:size]
 		}
 		s = s[len(c):]
+		width -= lipgloss.Width(c)
 	}
 	return s
 }

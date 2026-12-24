@@ -61,7 +61,7 @@ func fakeClaude(t *testing.T, line string) (gate string) {
 	stopRunners(t)
 	dir := t.TempDir()
 	gate = filepath.Join(dir, "gate")
-	script := "#!/bin/sh\n" + testgate.Wait(gate) + "printf '%s\\n' '" + line + "'\n"
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\n" + testgate.Wait(gate) + "printf '%s\\n' '" + line + "'\n"
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestRetryResumesWhenThereIsASessionAndStartsOverOtherwise(t *testing.T) {
 	}
 	dir := t.TempDir()
 	argsFile := filepath.Join(dir, "args")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + argsFile + "'\nprintf '%s\\n' '" + done + "'\n"
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\nprintf '%s\\n' \"$@\" > '" + argsFile + "'\nprintf '%s\\n' '" + done + "'\n"
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestUnwrittenResultOfADeadRunnerReadsAsFailedAndRetryOnlyWrites(t *testing.
 	// claude must not run: it records its arguments if it does.
 	dir := t.TempDir()
 	argsFile := filepath.Join(dir, "args")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + argsFile + "'\nprintf '%s\\n' '" + done + "'\n"
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\nprintf '%s\\n' \"$@\" > '" + argsFile + "'\nprintf '%s\\n' '" + done + "'\n"
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -805,5 +805,18 @@ func TestArgsPassTheSubIssueSettings(t *testing.T) {
 	o.SubIssue = config.IssueFields{}
 	if got := strings.Join(Args(o), " "); strings.Contains(got, "-sub-issue") {
 		t.Errorf("args = %q, want no sub-issue flags", got)
+	}
+}
+
+func TestAStartFailureSaysWhatTheRunnerSaid(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "mudi")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\necho 'no such\033[31m flag' >&2\nexit 2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o := opts(t, worktree(t), false)
+	o.Exe = exe
+	err := Start(o)
+	if err == nil || !strings.Contains(err.Error(), "exit status 2: no such[31m flag") {
+		t.Errorf("Start = %v", err)
 	}
 }

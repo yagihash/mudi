@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -31,6 +32,10 @@ const DraftCommand = "__draft"
 const (
 	DraftRequestHeading = "## What the user wants done"
 	DraftReviseHeading  = "The user asks for these changes to the draft:"
+	// The two below introduce the question or draft before, and the answer,
+	// when the session that has them can not be continued.
+	DraftBeforeHeading = "## What you gave the user in an earlier session"
+	DraftAnswerHeading = "## What the user said to it"
 )
 
 var (
@@ -87,6 +92,8 @@ type lastResult struct {
 	Title       string   `json:"title,omitempty"`
 	Body        string   `json:"body,omitempty"`
 	Assumptions []string `json:"assumptions,omitempty"`
+	// Session is the id of the session that gave it.
+	Session string `json:"session,omitempty"`
 }
 
 func (d Drafts) dir() string         { return workspace.DraftPath(d.DataDir, d.Repo) }
@@ -227,7 +234,11 @@ func (d Drafts) resume(want state.DraftKind, heading, text string) error {
 		if err != nil {
 			return err
 		}
-		req.Last = &lastResult{Question: now.Question, Title: now.Title, Body: now.Body, Assumptions: now.Assumptions}
+		rec, _, err := session.Load(d.dir())
+		if err != nil {
+			return err
+		}
+		req.Last = &lastResult{Question: now.Question, Title: now.Title, Body: now.Body, Assumptions: now.Assumptions, Session: rec.SessionID()}
 		req.Sent, req.Kept = heading+text, ""
 		if err := d.saveRequest(req); err != nil {
 			return err
@@ -240,7 +251,9 @@ func (d Drafts) resume(want state.DraftKind, heading, text string) error {
 // was for an answer or a request for changes, which continues the session, and
 // otherwise from the first instruction in a new session: claude names a
 // session before it saves it, so one that was cut off early can not be
-// continued although its id is known.
+// continued although its id is known. When claude no longer has the session of
+// an answer or a request for changes, a new one gets the first instruction with
+// the question or draft and the user's words.
 func (d Drafts) Retry() error {
 	return WithLock(d.dir(), func() error {
 		req, ok, err := d.request()
@@ -251,10 +264,37 @@ func (d Drafts) Retry() error {
 			return ErrDraftChanged
 		}
 		if req.Sent != "" {
-			return d.start(req.Sent, session.ModeAnswer)
+			rec, _, err := session.Load(d.dir())
+			if err != nil {
+				return err
+			}
+			if rec.SessionID() != "" {
+				return d.start(req.Sent, session.ModeAnswer)
+			}
+			return d.start(d.startOver(req), session.ModeFresh)
 		}
 		return d.start(d.instruction(req.Text), session.ModeFresh)
 	})
+}
+
+// startOver is the first instruction of a session that takes the place of the
+// one that has the conversation of req.
+func (d Drafts) startOver(req draftRequest) string {
+	parts := []string{d.instruction(req.Text)}
+	if l := req.Last; l != nil {
+		before := l.Question
+		if l.Title != "" {
+			before = "Title: " + l.Title + "\n\n" + l.Body
+			for i, a := range l.Assumptions {
+				if i == 0 {
+					before += "\n\nAssumptions:"
+				}
+				before += "\n- " + a
+			}
+		}
+		parts = append(parts, DraftBeforeHeading+"\n"+before)
+	}
+	return strings.Join(append(parts, DraftAnswerHeading+"\n"+req.Sent), "\n\n")
 }
 
 // Restore goes back from a failed run to the question or draft it was for, so
@@ -278,7 +318,7 @@ func (d Drafts) Restore() error {
 		if req.Last.Title != "" {
 			res = result.Draft{Title: req.Last.Title, Body: req.Last.Body, Assumptions: req.Last.Assumptions}
 		}
-		back, err := session.NewWritten(rec.SessionID(), session.OutputPath(d.dir()), res)
+		back, err := session.NewWritten(cmp.Or(rec.SessionID(), req.Last.Session), session.OutputPath(d.dir()), res)
 		if err != nil {
 			return err
 		}
@@ -296,12 +336,14 @@ func (d Drafts) start(prompt string, mode session.Mode) error {
 	if err != nil {
 		return err
 	}
-	return spawn(exe, draftArgs(runner.DraftOptions{Dir: d.dir(), Prompt: prompt, SystemPrompt: d.SystemPrompt, Mode: mode, Model: d.Model}), d.dir())
+	return spawn(exe, draftArgs(runner.DraftOptions{Dir: d.dir(), Mode: mode, Model: d.Model}),
+		RunInput{prompt, d.SystemPrompt}, d.dir())
 }
 
-// draftArgs returns the arguments of the draft subcommand for o.
+// draftArgs returns the arguments of the draft subcommand for o. Its prompts
+// go in its RunInput.
 func draftArgs(o runner.DraftOptions) []string {
-	args := []string{DraftCommand, "-dir", o.Dir, "-prompt", o.Prompt, "-system-prompt", o.SystemPrompt}
+	args := []string{DraftCommand, "-dir", o.Dir}
 	if o.Model != "" {
 		args = append(args, "-model", o.Model)
 	}

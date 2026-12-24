@@ -85,7 +85,7 @@ func (l Layout) Row(is state.Issue, cursor bool) string {
 func numberText(is state.Issue) string { return fmt.Sprintf("#%d", is.Number) }
 
 func sessionCell(is state.Issue) cell {
-	var s state.Session = is.Session
+	s := is.Session
 	if s == nil {
 		s = state.NotStarted()
 	}

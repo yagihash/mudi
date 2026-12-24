@@ -22,6 +22,8 @@
 
 「The user asks for these changes to the draft:」で始まる指示が来たら、その後ろのとおりに直した下書きの全体を返します。
 
+最初の指示に「## What you gave the user in an earlier session」が付いているときは、前のセッションの続きです。その後ろが前に返した質問か下書きで、「## What the user said to it」の後ろがそれへのユーザーの返事です。返事のとおりに進めます。
+
 ## issue の書き方
 
 普通の日本語で書きます。タイトルは、何をするかが一覧で分かる 1 行にし、作業先が決まっていれば先頭にリポジトリ名を付けます（例: `web: 設定に xxx を追加する`）。

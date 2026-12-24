@@ -80,21 +80,26 @@ func (a Actions) host() string {
 	return a.Host
 }
 
-// Instruction is the first instruction of a session: one short sentence that
-// names the issue. Claude reads the issue itself.
+// Instruction is the start of the first instruction of a session: one short
+// sentence that names the issue. Claude reads its comments itself.
 func (a Actions) Instruction(n int) string {
 	return fmt.Sprintf("Handle issue https://%s/%s/issues/%d.", a.host(), a.Queue.Repo, n)
 }
 
 // instructionWith is Instruction with the user's words added after heading
 // (launch.PolicyHeading or launch.RestartHeading), line breaks kept. Words that
-// are empty or only white space add nothing, so the instruction is Instruction's.
-func (a Actions) instructionWith(n int, heading, words string) string {
-	words = strings.TrimSpace(textsafe.Multiline(words))
-	if words == "" {
-		return a.Instruction(n)
+// are empty or only white space add nothing. body, the issue's as the user read
+// it, comes last (launch.BodyHeading), so nothing in it can pass for the words
+// of the user or mudi after it.
+func (a Actions) instructionWith(n int, heading, words, body string) string {
+	out := a.Instruction(n)
+	if words = strings.TrimSpace(textsafe.Multiline(words)); words != "" {
+		out += "\n\n" + heading + "\n" + words
 	}
-	return a.Instruction(n) + "\n\n" + heading + "\n" + words
+	if strings.TrimSpace(body) == "" {
+		body = launch.NoBody
+	}
+	return out + "\n\n" + launch.BodyHeading + "\n" + body
 }
 
 // RetryStartsOver says Retry of number starts from the first instruction, so
@@ -117,17 +122,18 @@ func (a Actions) options(prompt string, mode session.Mode) launch.Options {
 
 // Start begins a session for issue number; queued is true when the limit made
 // it wait for a free slot. policy is how the user wants the issue handled; it
-// is added to the first instruction unless it is blank.
-func (a Actions) Start(ctx context.Context, number int, policy string) (bool, error) {
-	return a.begin(ctx, number, a.instructionWith(number, launch.PolicyHeading, policy))
+// is added to the first instruction unless it is blank. body is the issue's body
+// as the user read it.
+func (a Actions) Start(ctx context.Context, number int, policy, body string) (bool, error) {
+	return a.begin(ctx, number, a.instructionWith(number, launch.PolicyHeading, policy, body))
 }
 
 // Restart begins a new session for issue number, whose session ended (Done),
 // like Start; the old session is not resumed. request is what the user wants
 // done this time; it is added to the first instruction after
 // launch.RestartHeading unless it is blank.
-func (a Actions) Restart(ctx context.Context, number int, request string) (bool, error) {
-	return a.begin(ctx, number, a.instructionWith(number, launch.RestartHeading, request))
+func (a Actions) Restart(ctx context.Context, number int, request, body string) (bool, error) {
+	return a.begin(ctx, number, a.instructionWith(number, launch.RestartHeading, request, body))
 }
 
 // begin starts a new session for issue number from the first instruction prompt.
@@ -174,8 +180,8 @@ func (a Actions) Stop(_ context.Context, number int) error {
 // session.FollowUpHeading when it can be;
 // otherwise it starts over from the first instruction with text added as
 // Start adds a policy (launch.Queue.Continue decides).
-func (a Actions) Continue(ctx context.Context, number int, text string) error {
-	queued, err := a.Queue.Continue(number, a.options(a.instructionWith(number, launch.PolicyHeading, text), session.ModeFresh), text)
+func (a Actions) Continue(ctx context.Context, number int, text, body string) error {
+	queued, err := a.Queue.Continue(number, a.options(a.instructionWith(number, launch.PolicyHeading, text, body), session.ModeFresh), text)
 	return a.moved(ctx, number, queued, err)
 }
 
@@ -189,9 +195,9 @@ func (a Actions) RevisePlan(ctx context.Context, number int, text string) error 
 // working on a user's answer is run again with that answer; any other starts
 // again from the first instruction (Queue.Retry resumes when it can), with
 // policy added as Start does; a resumed or answer run ignores it.
-func (a Actions) Retry(ctx context.Context, number int, policy string) error {
+func (a Actions) Retry(ctx context.Context, number int, policy, body string) error {
 	wt := workspace.WorktreePath(a.Queue.DataDir, a.Queue.Repo, number)
-	prompt, mode := a.instructionWith(number, launch.PolicyHeading, policy), session.ModeFresh
+	prompt, mode := a.instructionWith(number, launch.PolicyHeading, policy, body), session.ModeFresh
 	rec, ok, err := session.Load(wt)
 	if err != nil {
 		return err

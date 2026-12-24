@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +24,7 @@ func TestVersion(t *testing.T) {
 
 	for _, arg := range []string{"version", "-version", "--version"} {
 		var out, errOut bytes.Buffer
-		if code := run([]string{arg}, &out, &errOut); code != 0 {
+		if code := run([]string{arg}, nil, &out, &errOut); code != 0 {
 			t.Fatalf("%s: exit code = %d, want 0", arg, code)
 		}
 		if got := out.String(); got != "mudi 1.2.3\n" {
@@ -35,7 +36,7 @@ func TestVersion(t *testing.T) {
 func TestOtherArgsFail(t *testing.T) {
 	for _, args := range [][]string{{"doctor"}, {"version", "x"}} {
 		var out, errOut bytes.Buffer
-		if code := run(args, &out, &errOut); code == 0 {
+		if code := run(args, nil, &out, &errOut); code == 0 {
 			t.Errorf("%q: exit code = 0, want non-zero", args)
 		}
 		if out.Len() != 0 || errOut.Len() == 0 {
@@ -56,8 +57,8 @@ func TestSessionSubcommand(t *testing.T) {
 	wt := t.TempDir()
 
 	var out, errOut bytes.Buffer
-	args := []string{"__session", "-worktree", wt, "-repo", "o/r", "-issue", "7", "-prompt", "go", "-system-prompt", "sp"}
-	if code := runWith(args, &out, &errOut, noGitHub); code != 0 {
+	args := []string{"__session", "-worktree", wt, "-repo", "o/r", "-issue", "7"}
+	if code := runWith(args, goInput(), &out, &errOut, noGitHub); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	rec, ok, err := session.Load(wt)
@@ -82,10 +83,10 @@ func TestSessionSubcommand(t *testing.T) {
 	if err := session.Save(wt, running); err != nil {
 		t.Fatal(err)
 	}
-	if code := runWith(args, &out, &errOut, noGitHub); code != 3 {
+	if code := runWith(args, goInput(), &out, &errOut, noGitHub); code != 3 {
 		t.Errorf("exit = %d, want 3", code)
 	}
-	if code := runWith([]string{"__session"}, &out, &errOut, noGitHub); code != 2 {
+	if code := runWith([]string{"__session"}, goInput(), &out, &errOut, noGitHub); code != 2 {
 		t.Errorf("missing flags: exit = %d, want 2", code)
 	}
 }
@@ -103,9 +104,9 @@ func TestSessionSubcommandWritesDoneToGitHub(t *testing.T) {
 	newGitHub := func() (runner.Publisher, error) {
 		return github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
 	}
-	args := []string{"__session", "-worktree", wt, "-repo", "o/r", "-issue", "7", "-prompt", "go", "-system-prompt", "sp"}
+	args := []string{"__session", "-worktree", wt, "-repo", "o/r", "-issue", "7"}
 	var out, errOut bytes.Buffer
-	if code := runWith(args, &out, &errOut, newGitHub); code != 0 {
+	if code := runWith(args, goInput(), &out, &errOut, newGitHub); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	if got := fake.Labels(7); len(got) != 1 || got[0] != "mudi-done" {
@@ -126,7 +127,7 @@ func TestSessionSubcommandWritesDoneToGitHub(t *testing.T) {
 	wt2 := t.TempDir()
 	fake.FailNext("POST", "/issues/7/labels", 500)
 	args[2] = wt2
-	if code := runWith(args, &out, &errOut, newGitHub); code != 1 {
+	if code := runWith(args, goInput(), &out, &errOut, newGitHub); code != 1 {
 		t.Errorf("exit = %d, want 1", code)
 	}
 	if rec, _, _ := session.Load(wt2); rec.State() != session.Finished || rec.Error() == "" {
@@ -151,10 +152,10 @@ func TestSessionSubcommandCreatesSubIssuesWithTheFlags(t *testing.T) {
 		return github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})
 	}
 	fake.SetAssignable(githubtest.Login, "octocat")
-	args := []string{"__session", "-worktree", t.TempDir(), "-repo", "o/r", "-issue", "7", "-prompt", "go",
+	args := []string{"__session", "-worktree", t.TempDir(), "-repo", "o/r", "-issue", "7",
 		"-sub-issue-label", "from-mudi", "-sub-issue-label", "-odd", "-sub-issue-assignee", "@me", "-sub-issue-assignee", "octocat"}
 	var out, errOut bytes.Buffer
-	if code := runWith(args, &out, &errOut, newGitHub); code != 0 {
+	if code := runWith(args, goInput(), &out, &errOut, newGitHub); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	created := fake.Created()
@@ -168,8 +169,8 @@ func TestSessionSubcommandCreatesSubIssuesWithTheFlags(t *testing.T) {
 
 func TestSessionSubcommandRejectsABadRepo(t *testing.T) {
 	var out, errOut bytes.Buffer
-	args := []string{"__session", "-worktree", t.TempDir(), "-repo", "nope", "-issue", "1", "-prompt", "go"}
-	if code := runWith(args, &out, &errOut, noGitHub); code != 2 {
+	args := []string{"__session", "-worktree", t.TempDir(), "-repo", "nope", "-issue", "1"}
+	if code := runWith(args, goInput(), &out, &errOut, noGitHub); code != 2 {
 		t.Errorf("exit = %d, want 2", code)
 	}
 }
@@ -185,8 +186,8 @@ func TestSessionFailureIsPrintedWithoutControlCharacters(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	wt := t.TempDir()
 	var out, errOut bytes.Buffer
-	args := []string{"__session", "-worktree", wt, "-repo", "o/r", "-issue", "7", "-prompt", "go", "-system-prompt", "sp"}
-	if code := runWith(args, &out, &errOut, noGitHub); code != 1 {
+	args := []string{"__session", "-worktree", wt, "-repo", "o/r", "-issue", "7"}
+	if code := runWith(args, goInput(), &out, &errOut, noGitHub); code != 1 {
 		t.Fatalf("exit %d, want 1", code)
 	}
 	got := errOut.String()
@@ -206,8 +207,8 @@ func TestSessionFailureIsPrintedWithoutControlCharacters(t *testing.T) {
 
 func TestAnswerNeedsResume(t *testing.T) {
 	var out, errOut bytes.Buffer
-	args := []string{"__session", "-worktree", t.TempDir(), "-repo", "o/r", "-issue", "7", "-prompt", "go", "-answer"}
-	if code := runWith(args, &out, &errOut, noGitHub); code != 2 {
+	args := []string{"__session", "-worktree", t.TempDir(), "-repo", "o/r", "-issue", "7", "-answer"}
+	if code := runWith(args, goInput(), &out, &errOut, noGitHub); code != 2 {
 		t.Errorf("exit = %d, want 2", code)
 	}
 }
@@ -234,7 +235,7 @@ func TestSessionRunnerWritesWithTheNewTokenAfterTheOldOneExpires(t *testing.T) {
 		return token, "keyring"
 	}})
 	wt := t.TempDir()
-	args := []string{"__session", "-worktree", wt, "-repo", "o/r", "-issue", "7", "-prompt", "go", "-system-prompt", "sp"}
+	args := []string{"__session", "-worktree", wt, "-repo", "o/r", "-issue", "7"}
 	var out, errOut bytes.Buffer
 	gh := func() (runner.Publisher, error) {
 		p, err := newGitHub()
@@ -244,7 +245,7 @@ func TestSessionRunnerWritesWithTheNewTokenAfterTheOldOneExpires(t *testing.T) {
 		fake.AcceptOnlyToken("new-token")
 		return p, err
 	}
-	if code := runWith(args, &out, &errOut, gh); code != 0 {
+	if code := runWith(args, goInput(), &out, &errOut, gh); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	if got := fake.Labels(7); len(got) != 1 || got[0] != "mudi-done" {
@@ -260,3 +261,6 @@ func TestSessionRunnerWritesWithTheNewTokenAfterTheOldOneExpires(t *testing.T) {
 		t.Errorf("Authorizations = %q, want the last write to use the new token", a)
 	}
 }
+
+// goInput is the standard input of a runner that is to say "go".
+func goInput() io.Reader { return strings.NewReader(`{"prompt":"go","system_prompt":"sp"}`) }

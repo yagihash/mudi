@@ -24,7 +24,7 @@ func fakeClaudeSeq(t *testing.T, results ...string) (dir string) {
 	t.Helper()
 	dir = t.TempDir()
 	var sb strings.Builder
-	sb.WriteString("#!/bin/sh\ncd '" + dir + "'\nn=$(cat count 2>/dev/null || echo 0)\nn=$((n+1))\necho $n > count\nprintf '%s\\n' \"$@\" > args-$n.txt\ncase $n in\n")
+	sb.WriteString("#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\ncd '" + dir + "'\nn=$(cat count 2>/dev/null || echo 0)\nn=$((n+1))\necho $n > count\nprintf '%s\\n' \"$@\" > args-$n.txt\ncase $n in\n")
 	for i, r := range results {
 		sb.WriteString(strconv.Itoa(i+1) + ") printf '%s\\n' '" + r + "';;\n")
 	}

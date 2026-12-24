@@ -36,7 +36,7 @@ func newQueueEnv(t *testing.T, line string) *queueEnv {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	script := "#!/bin/sh\n" +
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\n" +
 		"{ printf 'arg %s\\n' \"$@\"; printf 'call %s\\n' \"$(basename \"$PWD\")\"; } >> '" + filepath.Join(dir, "calls") + "'\n" +
 		testgate.WaitInDir(dir+"/gate-") +
 		"printf '%s\\n' '" + line + "'\n"
@@ -222,7 +222,7 @@ func TestQueuedResumeKeepsTheAnswerAndSessionID(t *testing.T) {
 	}
 	waitKind(t, e.wt(1), state.KindRunning)
 	e.waitCalls(2)
-	if log := e.callLog(); !strings.Contains(log, "arg --resume\narg sess-1\narg --\narg use option B\n") {
+	if log := e.callLog(); !strings.Contains(log, "arg --resume\narg sess-1\narg stdin\narg use option B\n") {
 		t.Errorf("claude args = %q, want --resume sess-1 and the answer", log)
 	}
 }
@@ -468,10 +468,32 @@ func TestQueuedFixKeepsTheFollowUpHeadingAndAnOldQueuedRunIsSentAsItIs(t *testin
 	}
 	e.waitCalls(3)
 	log := e.callLog()
-	if !strings.Contains(log, "arg --resume\narg sess-1\narg --\narg "+session.FollowUp("also rename x")+"\n") {
+	if !strings.Contains(log, "arg --resume\narg sess-1\narg stdin\narg "+session.FollowUp("also rename x")+"\n") {
 		t.Errorf("claude args = %q, want the queued fix after the follow-up heading", log)
 	}
-	if !strings.Contains(log, "arg --resume\narg sess-1\narg --\narg old words\n") {
+	if !strings.Contains(log, "arg --resume\narg sess-1\narg stdin\narg old words\n") {
 		t.Errorf("claude args = %q, want the old queued run's words as they were", log)
 	}
+}
+
+// The broken record of one issue is reported, and does not keep the others
+// from starting.
+func TestABrokenRecordDoesNotHoldUpTheQueue(t *testing.T) {
+	e := newQueueEnv(t, done)
+	if err := session.MakeDir(e.wt(1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(session.Path(e.wt(1)), []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := mk(t)(session.NewQueued("", session.OutputPath(e.wt(2)), session.QueuedRun{At: time.Now(), Prompt: "go", SystemPrompt: "sp"}))
+	if err := session.Save(e.wt(2), rec); err != nil {
+		t.Fatal(err)
+	}
+	started, err := e.queue(1).Fill()
+	if err == nil || len(started) != 1 || filepath.Base(started[0]) != filepath.Base(e.wt(2)) {
+		t.Errorf("Fill = %v, %v; want issue 2 started and the error of issue 1", started, err)
+	}
+	e.finish(2)
+	e.waitCalls(1)
 }

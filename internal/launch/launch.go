@@ -3,23 +3,27 @@
 //
 // Starting is done by mudi running its own executable with the internal
 // session subcommand in a new session (so closing the terminal does not stop
-// it) with no standard streams. The runner records its own pid in the
+// it); its standard input is a file with what it is asked to do (RunInput). The runner records its own pid in the
 // worktree's record; Read turns that record into a state.Session.
 package launch
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/yagihash/mudi/internal/config"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
+	"github.com/yagihash/mudi/internal/textsafe"
 )
 
 // SessionCommand is the internal subcommand of mudi that runs one session in
@@ -46,10 +50,26 @@ type Options struct {
 	Exe string
 }
 
-// Args returns the arguments of the session subcommand for o.
+// RunInput is what a runner reads from its standard input: the user's words,
+// and the issue's, are not for its arguments, which every user of the machine
+// can see.
+type RunInput struct {
+	Prompt       string `json:"prompt"`
+	SystemPrompt string `json:"system_prompt"`
+}
+
+// ReadRunInput reads the RunInput of a runner.
+func ReadRunInput(r io.Reader) (in RunInput, err error) {
+	if err := json.NewDecoder(r).Decode(&in); err != nil {
+		return RunInput{}, fmt.Errorf("launch: what to run is not on the standard input: %w", err)
+	}
+	return in, nil
+}
+
+// Args returns the arguments of the session subcommand for o. Its prompts go
+// in its RunInput.
 func Args(o runner.Options) []string {
-	args := []string{SessionCommand, "-worktree", o.Worktree, "-repo", o.Repo.String(), "-issue", strconv.Itoa(o.Issue),
-		"-prompt", o.Prompt, "-system-prompt", o.SystemPrompt}
+	args := []string{SessionCommand, "-worktree", o.Worktree, "-repo", o.Repo.String(), "-issue", strconv.Itoa(o.Issue)}
 	if o.Model != "" {
 		args = append(args, "-model", o.Model)
 	}
@@ -149,7 +169,7 @@ func startLocked(o Options, prev session.Record, hasPrev, fromQueue bool) error 
 		return errNothingToResume
 	}
 
-	return spawn(exe, Args(o.Options), o.Worktree)
+	return spawn(exe, Args(o.Options), RunInput{o.Prompt, o.SystemPrompt}, o.Worktree)
 }
 
 // runnerExe is the program to run as the runner: exe, or mudi's own executable
@@ -168,18 +188,34 @@ func runnerExe(exe string) (string, error) {
 	return own, nil
 }
 
-// spawn runs exe with args as the detached runner of worktree, and returns
+// spawn runs exe with args and in as the detached runner of worktree, and returns
 // once it has recorded itself (or already ended). The caller holds the
 // worktree's lock.
-func spawn(exe string, args []string, worktree string) error {
+func spawn(exe string, args []string, in RunInput, worktree string) error {
 	// A request to stop left from before (the session ended on its own as it
 	// was asked to stop) is not for this run.
 	if err := session.ClearStop(worktree); err != nil {
 		return fmt.Errorf("launch: %w", err)
 	}
+	text, err := json.Marshal(in)
+	if err != nil {
+		return fmt.Errorf("launch: %w", err)
+	}
+	stdin, err := session.TempFile(worktree, string(text))
+	if err != nil {
+		return fmt.Errorf("launch: %w", err)
+	}
+	defer func() { _ = stdin.Close() }()
+	// A file and not a pipe: the runner outlives mudi's screen.
+	stderr, err := session.TempFile(worktree, "")
+	if err != nil {
+		return fmt.Errorf("launch: %w", err)
+	}
+	defer func() { _ = stderr.Close() }()
 	before := touch(worktree)
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = worktree
+	cmd.Stdin, cmd.Stderr = stdin, stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("launch: %w", err)
@@ -204,7 +240,7 @@ func spawn(exe string, args []string, worktree string) error {
 			if rec, ok, _ := session.Load(worktree); ok && rec.Error() != "" && touch(worktree) != before {
 				return nil
 			}
-			return fmt.Errorf("launch: runner exited before recording itself: %w", werr)
+			return fmt.Errorf("launch: runner exited before recording itself: %w%s", werr, said(stderr))
 		case <-tick.C:
 			if rec, ok, _ := session.Load(worktree); ok && rec.PID() == pid {
 				return nil
@@ -213,6 +249,23 @@ func spawn(exe string, args []string, worktree string) error {
 			return fmt.Errorf("launch: runner pid %s did not record itself within %s", strconv.Itoa(pid), startTimeout)
 		}
 	}
+}
+
+// said is the end of what a runner wrote to its standard error, to be put
+// after an error; empty when it wrote nothing.
+func said(stderr *os.File) string {
+	const most = 1024
+	fi, err := stderr.Stat()
+	if err != nil {
+		return ""
+	}
+	b := make([]byte, min(fi.Size(), most))
+	n, _ := stderr.ReadAt(b, max(fi.Size()-most, 0))
+	text := strings.TrimSpace(textsafe.Line(strings.ToValidUTF8(string(b[:n]), "")))
+	if text == "" {
+		return ""
+	}
+	return ": " + text
 }
 
 // lock takes the worktree's launch.lock. The holder before may have removed

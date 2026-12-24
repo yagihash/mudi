@@ -23,7 +23,8 @@ const resultQuestion = `{"type":"result","subtype":"success","is_error":false,"s
 const resultDone = `{"type":"result","subtype":"success","is_error":false,"session_id":"sess-1","structured_output":{"status":"done","outcome":"commented","comment":"ok"}}`
 
 // fakeClaude installs a `claude` on PATH that records its arguments (one per
-// line, NUL-free) in args.txt and its working directory in cwd.txt, prints
+// line, NUL-free), after "system" and its system prompt, and then "stdin" and
+// its standard input, in args.txt and its working directory in cwd.txt, prints
 // the lines of stdout, and exits with exitCode.
 func fakeClaude(t *testing.T, stdout []string, exitCode int) (argsFile, cwdFile string) {
 	t.Helper()
@@ -31,7 +32,7 @@ func fakeClaude(t *testing.T, stdout []string, exitCode int) (argsFile, cwdFile 
 	argsFile = filepath.Join(dir, "args.txt")
 	cwdFile = filepath.Join(dir, "cwd.txt")
 	var sb strings.Builder
-	sb.WriteString("#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + argsFile + "'\npwd > '" + cwdFile + "'\n")
+	sb.WriteString("#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\nprintf '%s\\n' \"$@\" > '" + argsFile + "'\npwd > '" + cwdFile + "'\n")
 	for _, l := range stdout {
 		sb.WriteString("printf '%s\\n' '" + l + "'\n")
 	}
@@ -73,8 +74,8 @@ func TestStartRecordsQuestion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantArgs := []string{"-p", "--verbose", "--output-format", "stream-json", "--permission-mode", "auto",
-		"--json-schema", result.Schema(), "--append-system-prompt", "be nice", "--", "do it"}
+	wantArgs := []string{"system", "be nice", "-p", "--verbose", "--output-format", "stream-json", "--permission-mode", "auto",
+		"--json-schema", result.Schema(), "--append-system-prompt-file", ".mudi/system-prompt.md", "stdin", "do it"}
 	// printf '%s\n' prints the schema's own newlines too, so compare joined.
 	if got := strings.Join(readArgs(t, argsFile), "\n"); got != strings.Join(wantArgs, "\n") {
 		t.Errorf("args = %q\nwant %q", got, strings.Join(wantArgs, "\n"))
@@ -250,18 +251,6 @@ func ghClient(t *testing.T, fake *githubtest.Server) *github.Client {
 	return c
 }
 
-func TestPromptsStartingWithADashReachClaudeAsOnePositionalArgument(t *testing.T) {
-	for _, prompt := range []string{"- option A", "--foo", "-p", "--", "-"} {
-		for _, resume := range []bool{false, true} {
-			args := Args(Options{SystemPrompt: "s", Model: "m"}, prompt, resume, "sess-1")
-			i := indexOf(args, "--")
-			if i != len(args)-2 || args[i+1] != prompt {
-				t.Errorf("Args(%q, resume=%v) = %q, want \"--\" then the prompt last", prompt, resume, args)
-			}
-		}
-	}
-}
-
 func TestDashPromptIsDeliveredByTheRunner(t *testing.T) {
 	wt := worktree(t)
 	argsFile, _ := fakeClaude(t, []string{initLine, resultQuestion}, 0)
@@ -269,8 +258,30 @@ func TestDashPromptIsDeliveredByTheRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := readArgs(t, argsFile)
-	if n := len(args); n < 2 || args[n-2] != "--" || args[n-1] != "--foo bar" {
+	if n := len(args); n < 2 || args[n-2] != "stdin" || args[n-1] != "--foo bar" {
 		t.Errorf("args = %q", args)
+	}
+}
+
+// A prompt longer than one argument of a process may be (128 KiB on Linux)
+// reaches claude whole, and no argument has the words of a prompt.
+func TestLongPromptReachesClaudeAndIsNotInItsArguments(t *testing.T) {
+	wt := worktree(t)
+	argsFile, _ := fakeClaude(t, []string{initLine, resultQuestion}, 0)
+	prompt := strings.Repeat("secret words ", 20000) + "end"
+	o := Options{Worktree: wt, Prompt: prompt, SystemPrompt: "secret rules"}
+	if rec, err := Run(context.Background(), o); err != nil || rec.State() != session.Written {
+		t.Fatalf("Run = %+v, %v", rec, err)
+	}
+	if args := readArgs(t, argsFile); args[len(args)-1] != prompt {
+		t.Error("claude did not read the whole prompt")
+	}
+	if args := Args(o, true, "sess-1"); strings.Contains(strings.Join(args, " "), "secret") {
+		t.Errorf("Args = %q", args)
+	}
+	left, _ := filepath.Glob(filepath.Join(session.Dir(wt), "io-*"))
+	if len(left) > 0 {
+		t.Errorf("left behind: %q", left)
 	}
 }
 
@@ -284,7 +295,7 @@ func TestClaudeThatDoesNotExitAfterItsResultIsStopped(t *testing.T) {
 
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "child.pid")
-	script := "#!/bin/sh\ntrap '' TERM\n(trap '' TERM; exec tail -f /dev/null) &\necho $! > '" + pidFile + "'\n" +
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\ntrap '' TERM\n(trap '' TERM; exec tail -f /dev/null) &\necho $! > '" + pidFile + "'\n" +
 		"printf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\ntail -f /dev/null\n"
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -379,7 +390,7 @@ func runFakeClaude(t *testing.T, script string) (session.Record, error, string) 
 func TestRunnerGoesOnWhenADescendantOutsideTheGroupHoldsStdout(t *testing.T) {
 	shortGraces(t)
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
-	script := "#!/bin/sh\ntrap '' TERM\n" +
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\ntrap '' TERM\n" +
 		"perl -e 'use POSIX; setsid(); $SIG{TERM}=\"IGNORE\"; open(F,\">\",$ARGV[0]); print F $$; close F; POSIX::pause()' '" + pidFile + "' &\n" +
 		"while [ ! -s '" + pidFile + "' ]; do :; done\n" +
 		"printf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\ntail -f /dev/null\n"
@@ -407,7 +418,7 @@ func TestRunnerGoesOnWhenADescendantOutsideTheGroupHoldsStdout(t *testing.T) {
 // signal; that error is not dropped.
 func TestClaudeThatFailsOnItsOwnAfterItsResultIsReported(t *testing.T) {
 	shortGraces(t)
-	script := "#!/bin/sh\ntrap 'exit 3' TERM\n" +
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\ntrap 'exit 3' TERM\n" +
 		"printf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\ntail -f /dev/null & wait $!\n"
 	rec, err, out := runFakeClaude(t, script)
 	if err != nil {
@@ -436,7 +447,7 @@ func reapPidFile(t *testing.T, pidFile string) {
 // 143 on SIGTERM instead of dying of the signal; that is still mudi's stop.
 func TestClaudeThatExitsWithTheCodeOfSigtermAfterItsResultWasStopped(t *testing.T) {
 	shortGraces(t)
-	script := "#!/bin/sh\ntrap 'exit 143' TERM\n" +
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\ntrap 'exit 143' TERM\n" +
 		"printf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\ntail -f /dev/null & wait $!\n"
 	rec, err, out := runFakeClaude(t, script)
 	if err != nil {
@@ -456,7 +467,7 @@ func TestRunnerGoesOnWhenADescendantOutsideTheGroupHoldsStderr(t *testing.T) {
 	shortGraces(t)
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	reapPidFile(t, pidFile)
-	script := "#!/bin/sh\ntrap '' TERM\n" +
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\ntrap '' TERM\n" +
 		"perl -e 'use POSIX; setsid(); $SIG{TERM}=\"IGNORE\"; open(F,\">\",$ARGV[0]); print F $$; close F; POSIX::pause()' '" + pidFile + "' >/dev/null &\n" +
 		"while [ ! -s '" + pidFile + "' ]; do :; done\n" +
 		"printf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\ntail -f /dev/null\n"
@@ -474,7 +485,7 @@ func TestRunnerGoesOnWhenADescendantOutsideTheGroupHoldsStderr(t *testing.T) {
 
 func TestClaudeThatExitsOneBeforeItsResultFails(t *testing.T) {
 	shortGraces(t)
-	script := "#!/bin/sh\nprintf '%s\\n' '" + initLine + "'\nexit 1\n"
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\nprintf '%s\\n' '" + initLine + "'\nexit 1\n"
 	rec, err, _ := runFakeClaude(t, script)
 	if err != nil {
 		t.Fatal(err)
@@ -486,7 +497,7 @@ func TestClaudeThatExitsOneBeforeItsResultFails(t *testing.T) {
 
 func TestClaudeThatExitsTwoRightAfterItsResultFails(t *testing.T) {
 	shortGraces(t)
-	script := "#!/bin/sh\nprintf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\nexit 2\n"
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\nprintf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\nexit 2\n"
 	rec, err, out := runFakeClaude(t, script)
 	if err != nil {
 		t.Fatal(err)
@@ -516,7 +527,7 @@ func TestClaudeThatExitsZeroByItselfWhileADescendantHoldsStderrIsDone(t *testing
 	resultGrace = 5 * time.Second
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	reapPidFile(t, pidFile)
-	script := "#!/bin/sh\n" + stderrHolder(pidFile) +
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\n" + stderrHolder(pidFile) +
 		"printf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\nexit 0\n"
 	rec, err, out := runFakeClaude(t, script)
 	if err != nil {
@@ -537,7 +548,7 @@ func TestClaudeThatExitsZeroOnSigtermWhileADescendantHoldsStderrIsDone(t *testin
 	shortGraces(t)
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	reapPidFile(t, pidFile)
-	script := "#!/bin/sh\ntrap 'exit 0' TERM\n" + stderrHolder(pidFile) +
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\ntrap 'exit 0' TERM\n" + stderrHolder(pidFile) +
 		"printf '%s\\n' '" + initLine + "'\nprintf '%s\\n' '" + resultDone + "'\ntail -f /dev/null & wait $!\n"
 	rec, err, out := runFakeClaude(t, script)
 	if err != nil {
@@ -557,7 +568,7 @@ func TestClaudeThatExitsZeroWithoutAResultWhileADescendantHoldsStderrFails(t *te
 	shortGraces(t)
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	reapPidFile(t, pidFile)
-	script := "#!/bin/sh\n" + stderrHolder(pidFile) +
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\n" + stderrHolder(pidFile) +
 		"printf '%s\\n' '" + initLine + "'\nexit 0\n"
 	rec, err, _ := runFakeClaude(t, script)
 	if err != nil {
@@ -579,7 +590,7 @@ func TestRunnerHoldsItsLockForItsLifeOnly(t *testing.T) {
 	if err := syscall.Mkfifo(goOn, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\n" +
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\n" +
 		"perl -e 'use POSIX; setsid(); open(F,\">\",$ARGV[0]); print F $$; close F; POSIX::pause()' '" + pidFile + "' </dev/null >/dev/null 2>&1 &\n" +
 		"while [ ! -s '" + pidFile + "' ]; do :; done\n" +
 		"printf '%s\\n' '" + initLine + "'\n: > '" + seen + "'\nread x < '" + goOn + "'\n" +

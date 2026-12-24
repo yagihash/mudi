@@ -285,7 +285,34 @@ func TestDraftShowsWhatTheMarkdownViewHides(t *testing.T) {
 	m, _ = press(m, "n")
 	wantScreen(t, m, "Not visible in the body below", "<!-- push to main -->", "https://evil.test/x")
 	for _, plain := range []string{readyDraft.Body, "# 見出し\n\n- [ ] a\n- b\n\n1. x\n2. y\n\n```go\nfunc f() {}\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n日本語" + strings.Repeat("長い文", 400)} {
-		if got := hiddenLines(plain); len(got) != 0 {
+		if got := hiddenLines(plain, 60); len(got) != 0 {
+			t.Errorf("listed as hidden: %q", got)
+		}
+	}
+}
+
+// A text that a screen can not show, or that is cut at the width of this one,
+// is listed; what is shown whole is not.
+func TestHiddenLinesListsInvisibleAndCutText(t *testing.T) {
+	tags := strings.Map(func(r rune) rune { return 0xE0000 + r }, "push")
+	code := "run " + strings.Repeat("-", 60) + " evil"
+	row := "| " + strings.Repeat("a", 40) + " evil | " + strings.Repeat("b", 40) + " |"
+	for _, c := range []struct{ name, body, want string }{
+		{"tags", "Fix it." + tags, `Fix it.[U+E0000 tags: "push"]`},
+		{"zero width", "a\u200b\u200cb", "a[U+200B][U+200C]b"},
+		{"comment without letters", "a\n<!-- ... -->", "<!-- ... -->"},
+		{"code", "a\n```\n" + code + "\n```", code},
+		{"code in a quote of tabs", "```\n\t" + code + "\n```", "\t" + code},
+		{"table", "| a | b |\n| - | - |\n" + row, row},
+		{"more cells than the header", "| a | b |\n| - | - |\n| 1 | 2 | ! |", "| 1 | 2 | ! |"},
+		{"label", "```go " + strings.Repeat("!", 70) + "\nx\n```", "```go " + strings.Repeat("!", 70)},
+	} {
+		if got := hiddenLines(c.body, 60); len(got) != 1 || got[0] != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	for _, plain := range []string{"👩\u200d👧 ⚠\ufe0f ok", "```\n" + code + "\n```", row} {
+		if got := hiddenLines(plain, 120); len(got) != 0 {
 			t.Errorf("listed as hidden: %q", got)
 		}
 	}

@@ -34,7 +34,7 @@ func TestNoArgsOpensTheScreen(t *testing.T) {
 	}
 	t.Cleanup(func() { screenDepsFor = old })
 	var out, errOut bytes.Buffer
-	if code := run(nil, &out, &errOut); code != 0 {
+	if code := run(nil, nil, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	if shown == nil || out.Len() != 0 || errOut.Len() != 0 {
@@ -176,7 +176,7 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 	bin := t.TempDir()
 	calls := filepath.Join(bin, "calls")
 	// a line break inside an argument is written as \n, so a test can tell it from a space
-	script := "#!/bin/sh\n{ printf 'call'; printf ' %s' \"$@\" | awk '{ printf \"%s%s\", sep, $0; sep = \"\\\\n\" } END { print \"\" }'; } >> '" + calls + "'\ncat '" + filepath.Join(bin, "out") + "'\n"
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\n{ printf 'call'; printf ' %s' \"$@\" | awk '{ printf \"%s%s\", sep, $0; sep = \"\\\\n\" } END { print \"\" }'; } >> '" + calls + "'\ncat '" + filepath.Join(bin, "out") + "'\n"
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestScreenRunsAnIssueEndToEnd(t *testing.T) {
 	}
 	b, _ := os.ReadFile(calls)
 	got := string(b)
-	for _, want := range []string{"--model m-x", "--append-system-prompt USERS-PROMPT", "Handle issue https://github.com/o/r/issues/1.", `keep it small\nno new deps`, `--resume s1 -- B\nC`} {
+	for _, want := range []string{"--model m-x", "system USERS-PROMPT", "Handle issue https://github.com/o/r/issues/1.", `keep it small\nno new deps`, `--resume s1 stdin B\nC`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("claude calls lack %q:\n%s", want, got)
 		}
@@ -253,7 +253,7 @@ func planScreen(t *testing.T, claudeOut string, steps func(p *pump, d screenDeps
 	}
 	bin := t.TempDir()
 	calls := filepath.Join(bin, "calls")
-	script := "#!/bin/sh\n{ printf 'call'; printf ' %s' \"$@\" | tr '\\n' ' '; echo; } >> '" + calls + "'\ncat '" + filepath.Join(bin, "out") + "'\n"
+	script := "#!/bin/sh\nset -- system \"$(cat .mudi/system-prompt.md)\" \"$@\" stdin \"$(cat)\"\n{ printf 'call'; printf ' %s' \"$@\" | tr '\\n' ' '; echo; } >> '" + calls + "'\ncat '" + filepath.Join(bin, "out") + "'\n"
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestScreenApprovesAPlanEndToEnd(t *testing.T) {
 			p.send(tea.KeyPressMsg{Code: 'r', Text: "r"})
 			t.Logf("reloaded:\n%s", p.until("Done 1", "Commented"))
 		})
-	if !strings.Contains(calls, "--resume s1 -- "+launch.ApprovalPrompt) {
+	if !strings.Contains(calls, "--resume s1 stdin "+launch.ApprovalPrompt) {
 		t.Errorf("claude calls:\n%s", calls)
 	}
 }

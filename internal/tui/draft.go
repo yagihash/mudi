@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
@@ -53,8 +54,6 @@ type draftView struct {
 	confirm bool
 	// err is why the last operation failed, when no input is there to show it.
 	err string
-	// hidden is the lines of the body the Markdown view does not show whole.
-	hidden []string
 }
 
 func (v *draftView) withPaste(text string) screen {
@@ -103,9 +102,6 @@ func newDraftView(d state.Draft) *draftView {
 	if v.types() {
 		v.input = &input{text: []rune(d.Sent)}
 	}
-	if d.Kind == state.DraftReady {
-		v.hidden = hiddenLines(d.Body)
-	}
 	return v
 }
 
@@ -138,9 +134,41 @@ func (m Model) withDraft(d state.Draft) Model {
 // is created from the text, not from the view, and another Claude acts on it,
 // so the user must see what is in it. It compares how often each word is in
 // the text and in the view, so it does not depend on what the view leaves out;
-// a line that is shown whole may be listed too when it shares such a word.
-func hiddenLines(body string) []string {
-	body = textsafe.Multiline(body)
+// a line that is shown whole may be listed too when it shares such a word. The
+// words are compared with a wide view, where none is broken; what a view of w
+// columns cuts off is known from its layout. A line with characters that no
+// screen shows is listed too, and they are written out (textsafe.Reveal).
+func hiddenLines(body string, w int) []string {
+	body = strings.TrimSpace(textsafe.Multiline(body))
+	k := hiddenKey{body, w}
+	hiddenCache.Lock()
+	defer hiddenCache.Unlock()
+	out, ok := hiddenCache.m[k]
+	if !ok {
+		out = findHidden(body, w)
+		if len(hiddenCache.m) >= hiddenCacheSize {
+			clear(hiddenCache.m)
+		}
+		hiddenCache.m[k] = out
+	}
+	return out
+}
+
+type hiddenKey struct {
+	body string
+	w    int
+}
+
+const hiddenCacheSize = 64
+
+// The draft screen asks for the hidden lines of its body, and of each
+// assumption, on every View.
+var hiddenCache = struct {
+	sync.Mutex
+	m map[hiddenKey][]string
+}{m: map[hiddenKey][]string{}}
+
+func findHidden(body string, w int) []string {
 	seen := map[string]int{}
 	for _, l := range renderMarkdown(body, 1000, numbersInk) {
 		for _, w := range words(ansi.Strip(l)) {
@@ -153,19 +181,42 @@ func hiddenLines(body string) []string {
 			seen[w]--
 		}
 	}
+	cut := map[string]bool{}
+	for _, c := range markdown(body, w, numbersInk).cut {
+		cut[strings.TrimSpace(c)] = true
+	}
 	var out []string
 	for _, l := range lines {
-		if slices.ContainsFunc(words(l), func(w string) bool { return seen[w] < 0 }) {
-			out = append(out, l)
+		shown := textsafe.Reveal(l)
+		t := strings.TrimSpace(l)
+		// What was cut is the line without the mark of the block it is in.
+		isCut := cut[t] || cut[strings.TrimSpace(strings.TrimLeft(t, "`~"))]
+		if isCut {
+			delete(cut, t)
+			delete(cut, strings.TrimSpace(strings.TrimLeft(t, "`~")))
+		}
+		if isCut || shown != l || slices.ContainsFunc(words(l), func(w string) bool { return seen[w] < 0 }) {
+			out = append(out, shown)
+		}
+	}
+	// A piece that is not a line of the text as it is (a table in HTML).
+	for _, c := range markdown(body, w, numbersInk).cut {
+		if t := strings.TrimSpace(c); cut[t] {
+			delete(cut, t)
+			out = append(out, textsafe.Reveal(t))
 		}
 	}
 	return out
 }
 
 // words is the runs of ASCII letters and digits in s, and each other letter,
-// digit or symbol outside ASCII on its own (such text is wrapped anywhere).
+// digit or symbol outside ASCII on its own (such text is wrapped anywhere). The
+// start of an HTML comment is one too: a comment may have no letters.
 func words(s string) []string {
 	var out []string
+	for range strings.Count(s, "<!--") {
+		out = append(out, "<!--")
+	}
 	from := -1
 	for i, r := range s + " " {
 		if r < 0x80 && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
@@ -319,16 +370,16 @@ func (m Model) draftBody() []string {
 		if len(d.Assumptions) > 0 {
 			assumed = nil
 			for _, a := range d.Assumptions {
-				if len(hiddenLines(a)) > 0 {
-					assumed = append(assumed, plainText("- "+a, w)...)
+				if len(hiddenLines("- "+a, w)) > 0 {
+					assumed = append(assumed, plainText("- "+textsafe.Reveal(a), w)...)
 					continue
 				}
 				assumed = append(assumed, renderMarkdown("- "+textsafe.Line(a), w, numbersInk)...)
 			}
 		}
 		part("Claude assumed", assumed)
-		if len(v.hidden) > 0 {
-			part(hiddenHeading, attention(strings.Join(v.hidden, "\n")))
+		if hidden := hiddenLines(d.Body, w); len(hidden) > 0 {
+			part(hiddenHeading, attention(strings.Join(hidden, "\n")))
 		}
 		part("Body", bodyView(d.Body, w, 1<<20))
 	}
