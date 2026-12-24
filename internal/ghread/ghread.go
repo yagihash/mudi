@@ -30,7 +30,7 @@ const (
 )
 
 const description = `Read GitHub: sends a GET request to the REST API with the user's login and returns the answer. It can not write.
-Paths: repos/OWNER/NAME and everything under it, search/{repositories,code,issues}?q=..., user/repos, orgs/NAME/repos, users/NAME/repos.
+Paths: repos/OWNER/NAME and under it the code (contents/, readme, git/trees/, git/blobs/, git/refs/, branches, tags, commits, compare/), issues, pulls, releases, labels, milestones, and the runs of workflows (actions/workflows, actions/runs, actions/runs/ID/jobs, actions/jobs/ID, check-runs/ID; no logs); search/{repositories,code,issues,commits}?q=...; user/repos, orgs/NAME/repos, users/NAME/repos. Settings, secrets, logs, artifacts and security alerts are not served.
 Examples: repos/o/r/contents/ (a directory), repos/o/r/contents/README.md?ref=main (a file, as text), repos/o/r/git/trees/main?recursive=1, repos/o/r/issues/12, repos/o/r/issues/12/comments, repos/o/r/pulls/34/files, search/code?q=NewClient+repo:o/r
 Lists are paged: per_page (up to 100) and page. Encode the query.`
 
