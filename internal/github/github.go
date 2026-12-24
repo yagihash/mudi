@@ -6,6 +6,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -216,9 +217,34 @@ type prNode struct {
 	Merged *bool   `json:"merged"`
 }
 
+// LeftOutError is what ListIssues returns together with the issues it read,
+// when it left some out: each of its errors names an issue that matched and
+// says why it could not be read. The issues that come with it are whole.
+type LeftOutError struct{ errs []error }
+
+func (e *LeftOutError) Error() string {
+	parts := make([]string, len(e.errs))
+	for i, err := range e.errs {
+		parts[i] = err.Error()
+	}
+	return "left out of the list: " + strings.Join(parts, "; ")
+}
+
+// Unwrap returns the error of each issue that was left out.
+func (e *LeftOutError) Unwrap() []error { return e.errs }
+
 // ListIssues reads the issues of repo that match query, with their
 // sub-issues and the pull requests that close them. The sessions are not
 // known here: every issue comes back with a nil Session.
+//
+// An issue that can not be read whole (more sub-issues or closing pull
+// requests than mudi reads, a sub-issue the user may not see, an answer that
+// lacks a field) is left out, and the others are returned with a
+// *LeftOutError that names it: one such issue does not take the list from the
+// screen. It is left out and not shown with what could be read, since an
+// issue without its sub-issues would be put in another section, and could
+// get its worktree swept. When a query itself fails there are no issues, and
+// the error is not a *LeftOutError.
 func (c *Client) ListIssues(ctx context.Context, repo config.Repo, query string) ([]state.Issue, error) {
 	// The advanced search binds OR looser than the repo: qualifier, so the
 	// user's query is grouped to keep the search inside the repository.
@@ -228,6 +254,7 @@ func (c *Client) ListIssues(ctx context.Context, repo config.Repo, query string)
 		return nil, fmt.Errorf("list issues of %s: %w", repo, err)
 	}
 	issues := make([]state.Issue, 0, len(resp.Search.Nodes))
+	var leftOut []error
 	var ids []string // of the issues to read the sub-issues of
 	var at []int     // the index in issues of each of ids
 	for i, n := range resp.Search.Nodes {
@@ -238,36 +265,49 @@ func (c *Client) ListIssues(ctx context.Context, repo config.Repo, query string)
 		}
 		is, err := n.issue()
 		if err != nil {
-			return nil, fmt.Errorf("list issues of %s: result %d: %w", repo, i, err)
+			leftOut = append(leftOut, fmt.Errorf("result %d: %w", i, err))
+			continue
 		}
 		if n.mayHaveSubIssues() {
 			ids, at = append(ids, *n.ID), append(at, len(issues))
 		}
 		issues = append(issues, is)
 	}
-	if len(ids) == 0 {
-		return issues, nil
-	}
-	// An issue whose sub-issues can not be read is an error, never an issue
-	// without sub-issues: that would put it in another section of the screen,
-	// and could get its worktree swept.
-	var subs struct{ Nodes []*subIssuesNode }
-	if err := c.gql.DoWithContext(ctx, subIssuesQuery, map[string]any{"ids": ids}, &subs); err != nil {
-		return nil, fmt.Errorf("list sub-issues of %s: %w", repo, err)
-	}
-	if len(subs.Nodes) != len(ids) {
-		return nil, fmt.Errorf("list sub-issues of %s: asked for %d issues, got %d", repo, len(ids), len(subs.Nodes))
-	}
-	// The answer is in the order of ids.
-	for i, n := range subs.Nodes {
-		is := &issues[at[i]]
-		if n == nil || n.ID == nil || *n.ID != ids[i] {
-			return nil, fmt.Errorf("list sub-issues of %s: issue #%d: not in the response", repo, is.Number)
+	if len(ids) > 0 {
+		var subs struct{ Nodes []*subIssuesNode }
+		if err := c.gql.DoWithContext(ctx, subIssuesQuery, map[string]any{"ids": ids}, &subs); err != nil {
+			return nil, fmt.Errorf("list sub-issues of %s: %w", repo, err)
 		}
-		var err error
-		if is.SubIssues, err = n.subIssues(); err != nil {
-			return nil, fmt.Errorf("list sub-issues of %s: issue #%d: %w", repo, is.Number, err)
+		if len(subs.Nodes) != len(ids) {
+			return nil, fmt.Errorf("list sub-issues of %s: asked for %d issues, got %d", repo, len(ids), len(subs.Nodes))
 		}
+		// The answer is in the order of ids.
+		drop := map[int]bool{} // indexes in issues
+		for i, n := range subs.Nodes {
+			is := &issues[at[i]]
+			var err error
+			if n == nil || n.ID == nil || *n.ID != ids[i] {
+				err = errors.New("not in the response")
+			} else {
+				is.SubIssues, err = n.subIssues()
+			}
+			if err != nil {
+				leftOut = append(leftOut, fmt.Errorf("issue #%d: %w", is.Number, err))
+				drop[at[i]] = true
+			}
+		}
+		if len(drop) > 0 {
+			kept := issues[:0]
+			for i, is := range issues {
+				if !drop[i] {
+					kept = append(kept, is)
+				}
+			}
+			issues = kept
+		}
+	}
+	if len(leftOut) > 0 {
+		return issues, &LeftOutError{errs: leftOut}
 	}
 	return issues, nil
 }
