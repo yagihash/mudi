@@ -64,7 +64,9 @@ func (r *Reloader) now() time.Time {
 // ones that are Done. A step that fails does not stop the others: the issues
 // that could be read are returned together with the joined errors. When
 // GitHub can not be read, the issues of the last good read are used, so the
-// screen does not go empty for a network error.
+// screen does not go empty for a network error. Before the first good read
+// there are none to use: the error then holds a *tui.NoListError, which tells
+// "no list" from a list without issues.
 func (r *Reloader) Load(ctx context.Context) ([]state.Issue, error) {
 	var errs []error
 	// Fill first, so a session that just got its slot reads as running.
@@ -109,7 +111,8 @@ func (r *Reloader) Load(ctx context.Context) ([]state.Issue, error) {
 // remote returns the issues of GitHub, read again when force is set or the
 // last read is older than GitHubEvery; fresh says it was read just now, and
 // readAt is when the read these issues came from was started. On a failed
-// read it returns the last good one (if any) with the error.
+// read it returns the last good one with the error; when there is none yet,
+// the error is a *tui.NoListError.
 func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue, fresh bool, readAt time.Time, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -121,6 +124,9 @@ func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue
 	started := time.Now()
 	issues, err = r.GitHub.ListIssues(ctx, r.Queue.Repo, r.Query)
 	if err != nil {
+		if !r.have {
+			err = &tui.NoListError{Err: err}
+		}
 		return r.issues, false, r.readAt, err
 	}
 	r.issues, r.at, r.readAt, r.have = issues, r.now(), started, true

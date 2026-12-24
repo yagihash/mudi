@@ -368,6 +368,54 @@ func TestAFailedReadOfGitHubKeepsTheLastIssuesAndSaysSo(t *testing.T) {
 	s.until("reloaded: 1 issues")
 }
 
+// The last listed issue left the list, and another step of the same read
+// fails (here Fill, on the broken record of an issue that is not listed).
+// What was read is a list without issues: the screen shows that and the
+// error, not the issue it had.
+func TestAnEmptyListReadWithAnotherErrorIsShownEmpty(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	r := w.reloader(3, time.Hour)
+	s := newScreen(t, w, r, 3)
+	s.until("Not started 1")
+
+	w.issues(0)
+	wt := workspace.WorktreePath(w.data, repo, 9)
+	if err := os.MkdirAll(session.Dir(wt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(session.Path(wt), []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.key("r")
+	s.until("could not read")
+	if v := s.view(); strings.Contains(v, "Not started") || strings.Contains(v, "issue 1") {
+		t.Errorf("the screen still shows an issue that is no longer listed:\n%s", v)
+	}
+}
+
+// Only a read that fails before GitHub was read once has no list, and says so
+// with a *tui.NoListError. After a good read a failed one comes with the
+// issues of that read, also when it had none.
+func TestOnlyAFailedReadBeforeTheFirstGoodOneIsNoList(t *testing.T) {
+	w := newWorld(t)
+	w.issues(0)
+	r := w.reloader(3, 0) // every read goes to GitHub
+	var noList *tui.NoListError
+
+	w.fake.FailNext("POST", "/graphql", 500)
+	if _, err := r.Load(context.Background()); !errors.As(err, &noList) {
+		t.Fatalf("the failed first read = %v, want a NoListError", err)
+	}
+	if issues, err := r.Load(context.Background()); err != nil || len(issues) != 0 {
+		t.Fatalf("Load = %v, %v; want no issues and no error", issues, err)
+	}
+	w.fake.FailNext("POST", "/graphql", 500)
+	if _, err := r.Load(context.Background()); err == nil || errors.As(err, &noList) {
+		t.Errorf("a failed read after a good one without issues = %v, want an error that is not a NoListError", err)
+	}
+}
+
 // endedWithPRs puts a Written record that says prs_opened in the worktree of issue n.
 func (w *world) endedWithPRs(n int) string {
 	w.t.Helper()
