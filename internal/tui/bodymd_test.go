@@ -79,6 +79,13 @@ func TestBodyTabIsMarkdown(t *testing.T) {
 func TestStartScreenIsMarkdown(t *testing.T) {
 	m := startModel(t, mdIssue, 60, 60)
 	text := m.render()
+	// Above the body are the lines its view does not show whole, as they
+	// are written (TestStartScreenShowsWhatTheMarkdownViewHides).
+	at := strings.Index(text, "Body")
+	if at < 0 || !strings.Contains(strip(text[:at]), "<!-- hidden note -->") {
+		t.Fatalf("no hidden lines above the body:\n%s", strip(text))
+	}
+	text = text[at:]
 	noMarkup(t, "start screen", text)
 	pink(t, "start screen", text)
 }
