@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.13.2](https://github.com/yagihash/mudi/compare/v0.13.1...v0.13.2) - 2026-12-24
+
+### Other changes
+- fix: start sessions with the body the user read, and fix the review findings by @yagihash in https://github.com/yagihash/mudi/pull/249
+
 ## [v0.13.1](https://github.com/yagihash/mudi/compare/v0.13.0...v0.13.1) - 2026-12-24
 
 ### Features
