@@ -26,8 +26,9 @@ type Result interface{ isResult() }
 
 // Question asks the user something. When Plan is set it is the plan of a fix
 // that spans several repositories (the investigation and what to change),
-// which mudi also records on the management issue; any other question stays
-// inside mudi. Plan is the one place that tells the two apart.
+// which mudi shows on its plan screen for the user to approve, have changed
+// or reject; any other question is answered with text. Neither is written to
+// GitHub. Plan is the one place that tells the two apart.
 type Question struct {
 	Text string
 	Plan bool
