@@ -280,12 +280,12 @@ func (o Options) statusAfter(ctx context.Context, rec session.Record) {
 // appendNotice adds a notice to the end of the output file of worktree, which
 // the Session log shows. It only helps the log, so a failure is ignored.
 func appendNotice(worktree, text string) {
-	out, err := os.OpenFile(session.OutputPath(worktree), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	out, err := os.OpenFile(session.OutputPath(worktree), os.O_WRONLY|os.O_CREATE|os.O_APPEND, session.FileMode)
 	if err != nil {
 		return
 	}
 	defer out.Close()
-	times, err := os.OpenFile(session.TimesPath(worktree), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	times, err := os.OpenFile(session.TimesPath(worktree), os.O_WRONLY|os.O_CREATE|os.O_APPEND, session.FileMode)
 	if err != nil {
 		return
 	}
@@ -494,7 +494,7 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 	} else if err := os.Remove(session.AnswersPath(c.worktree)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fail("remove old answers: " + err.Error())
 	}
-	out, err := os.OpenFile(outPath, flags, 0o644)
+	out, err := os.OpenFile(outPath, flags, session.FileMode)
 	if err != nil {
 		return fail("open output file: " + err.Error())
 	}
@@ -503,7 +503,7 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 	if !resume {
 		timeFlags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	}
-	times, err := os.OpenFile(session.TimesPath(c.worktree), timeFlags, 0o644)
+	times, err := os.OpenFile(session.TimesPath(c.worktree), timeFlags, session.FileMode)
 	if err != nil {
 		return fail("open times file: " + err.Error())
 	}

@@ -141,6 +141,44 @@ func TestStartReturnsAtOnceAndStateFollowsTheRecord(t *testing.T) {
 	}
 }
 
+// The directory of the records is the user's alone from the first thing that
+// is made in it (the lock a start takes), and so is every file of the session.
+func TestStartLeavesItsFilesToTheUserAlone(t *testing.T) {
+	old := syscall.Umask(0o022) // the usual one: others may read what is made
+	t.Cleanup(func() { syscall.Umask(old) })
+	wt := worktree(t)
+	gate := fakeClaude(t, question)
+	if err := Start(opts(t, wt, false)); err != nil {
+		t.Fatal(err)
+	}
+	release(t, gate)
+	waitKind(t, wt, state.KindNeedsInput)
+
+	if fi, err := os.Stat(session.Dir(wt)); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("the directory: %v, %v; want mode 700", fi.Mode().Perm(), err)
+	}
+	entries, err := os.ReadDir(session.Dir(wt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		names[e.Name()] = true
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Errorf("%s is %o, want 600", e.Name(), got)
+		}
+	}
+	for _, want := range []string{"launch.lock", filepath.Base(session.Path(wt)), filepath.Base(session.OutputPath(wt))} {
+		if !names[want] {
+			t.Errorf("no %s in %v", want, names)
+		}
+	}
+}
+
 func TestAnswerAndResumeEnds(t *testing.T) {
 	wt := worktree(t)
 	gate := fakeClaude(t, question)
