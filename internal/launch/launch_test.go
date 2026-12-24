@@ -809,7 +809,13 @@ func TestArgsPassTheSubIssueSettings(t *testing.T) {
 }
 
 func TestAStartFailureSaysWhatTheRunnerSaid(t *testing.T) {
-	exe := filepath.Join(t.TempDir(), "mudi")
+	dir := t.TempDir()
+	// Start looks for claude first; the runner here ends before it runs it.
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	exe := filepath.Join(dir, "mudi")
 	if err := os.WriteFile(exe, []byte("#!/bin/sh\necho 'no such\033[31m flag' >&2\nexit 2\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
