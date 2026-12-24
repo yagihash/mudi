@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -452,6 +453,53 @@ func TestOnHoldIsUnderInReviewAndEnterRequestsAFix(t *testing.T) {
 	m, _ = press(m, "j") // #3 in review → #2 on hold
 	if k := strip(m.keyLine()); !strings.HasPrefix(k, "enter request fix") {
 		t.Errorf("%q", k)
+	}
+}
+
+// The right side says why an issue with no pull request in the list is in
+// review: the pull requests its session reported, as text (claude wrote
+// them), and what to do. Nothing when a sub-issue leads to its pull requests.
+func TestRightSideNamesPullRequestsWithoutASubIssue(t *testing.T) {
+	reporting := func(urls ...string) state.Session {
+		s, err := state.EndedReporting(state.PRsOpened, "", urls)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	var many []string
+	for i := 1; i <= 7; i++ {
+		many = append(many, "https://github.com/o/app/pull/"+strconv.Itoa(i))
+	}
+	is := []state.Issue{
+		{Number: 2, Title: "unlinked", Session: reporting("https://github.com/o/app/pull/7\x1b]8;;https://evil.example\x1b\\")},
+		{Number: 3, Title: "many", Session: reporting(many...)},
+		{Number: 4, Title: "linked", Session: reporting("https://github.com/o/app/pull/9"),
+			SubIssues: []state.SubIssue{{Number: 9, ClosedBy: &state.PR{URL: "https://github.com/o/app/pull/9", State: state.PROpen}}}},
+	}
+	m := load(t, newTest(listOf(is, nil)))
+	if got := state.SectionOf(is[0]); got != state.InReview {
+		t.Fatalf("section = %v, want in review", got)
+	}
+	raw := strings.Join(m.rightLines(70, 0, false), "\n")
+	if strings.Contains(raw, "\x1b]8;;") {
+		t.Errorf("a reported URL became a link:\n%q", raw)
+	}
+	r := strip(raw)
+	if !strings.Contains(r, "Pull requests without a sub-issue") || !strings.Contains(r, "  https://github.com/o/app/pull/7") {
+		t.Errorf("lacks the reported pull request:\n%s", r)
+	}
+	if strings.Index(r, "without a sub-issue") > strings.Index(r, "Session log") {
+		t.Errorf("not above the tabs:\n%s", r)
+	}
+	m, _ = press(m, "j")
+	r = strip(strings.Join(m.rightLines(70, 0, false), "\n"))
+	if !strings.Contains(r, "pull/5\n  and 2 more") || strings.Contains(r, "pull/6") {
+		t.Errorf("a long list is not cut:\n%s", r)
+	}
+	m, _ = press(m, "j")
+	if r := strip(strings.Join(m.rightLines(70, 0, false), "\n")); strings.Contains(r, "without a sub-issue") {
+		t.Errorf("says it of a pull request a sub-issue leads to:\n%s", r)
 	}
 }
 
