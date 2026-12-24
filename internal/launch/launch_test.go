@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
@@ -83,8 +84,9 @@ func worktree(t *testing.T) string {
 }
 
 // opts sets up a runner that handles issue 7 of o/r. The runner process can
-// not reach the in-process fake GitHub, so it is pointed at a host nothing
-// listens on: a write fails, a session with nothing to write does not mind.
+// not reach the in-process fake GitHub, so it is kept from GitHub altogether
+// (githubtest.Unreachable): a write fails, a session with nothing to write
+// does not mind.
 func modeOf(resume bool) session.Mode {
 	if resume {
 		return session.ModeResume
@@ -94,9 +96,8 @@ func modeOf(resume bool) session.Mode {
 
 func opts(t *testing.T, wt string, resume bool) Options {
 	stopRunners(t)
-	t.Setenv("GH_HOST", "127.0.0.1:1")
-	t.Setenv("GH_TOKEN", "x")
-	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
+	mudi(t) // built before Unreachable, which cuts go build off too
+	githubtest.Unreachable(t)
 	return Options{Options: runner.Options{Worktree: wt, Repo: config.Repo{Owner: "o", Name: "r"}, Issue: 7, Prompt: "go", SystemPrompt: "sp", Mode: modeOf(resume)}, Exe: mudi(t)}
 }
 

@@ -27,6 +27,13 @@ const (
 	Me = "@me"
 )
 
+// Host is the one GitHub host mudi works with: a remote on another host is
+// not taken for the management repository (parseRemoteURL), and the github
+// package rejects a URL that is not on it. It is a constant on purpose. gh's
+// default host (GH_HOST, or the one host gh is logged in to) can be another
+// GitHub, so mudi never goes by it.
+const Host = "github.com"
+
 // Repo is a GitHub repository.
 type Repo struct {
 	Owner string
@@ -311,13 +318,13 @@ func repoFromOrigin(dir string) (Repo, bool) {
 	return parseRemoteURL(strings.TrimSpace(string(out)))
 }
 
-var scpLike = regexp.MustCompile(`^(?:[^@/]+@)?github\.com:(.+)$`)
+var scpLike = regexp.MustCompile(`^(?:[^@/]+@)?` + regexp.QuoteMeta(Host) + `:(.+)$`)
 
 func parseRemoteURL(s string) (Repo, bool) {
 	var path string
 	if m := scpLike.FindStringSubmatch(s); m != nil {
 		path = m[1]
-	} else if u, err := url.Parse(s); err == nil && u.Hostname() == "github.com" &&
+	} else if u, err := url.Parse(s); err == nil && u.Hostname() == Host &&
 		(u.Scheme == "https" || u.Scheme == "http" || u.Scheme == "ssh" || u.Scheme == "git") {
 		path = strings.TrimPrefix(u.Path, "/")
 	} else {

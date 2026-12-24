@@ -33,7 +33,7 @@ type StatusSetter interface {
 // Actions implements the screen's Actions with a launch.Queue.
 type Actions struct {
 	Queue launch.Queue
-	// Host is the GitHub host of the management repository ("github.com"
+	// Host is the GitHub host of the management repository (config.Host
 	// when empty); it is only used to name the issue in the first instruction.
 	Host string
 	// SystemPrompt is passed to every session (prompt.Load).
@@ -75,7 +75,7 @@ func (a Actions) moved(ctx context.Context, number int, queued bool, err error) 
 
 func (a Actions) host() string {
 	if a.Host == "" {
-		return "github.com"
+		return config.Host
 	}
 	return a.Host
 }

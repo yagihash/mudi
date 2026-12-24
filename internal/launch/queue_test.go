@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
@@ -42,9 +43,8 @@ func newQueueEnv(t *testing.T, line string) *queueEnv {
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GH_HOST", "127.0.0.1:1") // the runner's GitHub: unreachable, and never needed for these results
-	t.Setenv("GH_TOKEN", "x")
-	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
+	mudi(t)                   // built before Unreachable, which cuts go build off too
+	githubtest.Unreachable(t) // the runner's GitHub: never needed for these results
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	// A test that does not end every session lets them end here, so no claude is left waiting.
 	t.Cleanup(func() {
