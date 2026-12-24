@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/textsafe"
@@ -29,14 +30,22 @@ type Lister interface {
 // start it over a session that may still hold work), the other issues are
 // returned, and the error says which issues were left out and why. So a
 // caller gets the issues and a non-nil error at the same time when some
-// records are broken. If the Lister itself fails, no issues are returned.
+// records are broken. The same goes for a query that matches more issues
+// than the Lister reads (*github.MoreMatchesError). If the Lister itself
+// fails, no issues are returned.
 func List(ctx context.Context, l Lister, dataDir string, repo config.Repo, query string) ([]state.Issue, error) {
 	issues, err := l.ListIssues(ctx, repo, query)
-	if err != nil {
+	var errs []error
+	var more *github.MoreMatchesError
+	switch {
+	case errors.As(err, &more):
+		// The Lister read these issues and the query matches more: they are
+		// listed, and the error says that others are not.
+		errs = append(errs, err)
+	case err != nil:
 		return nil, err
 	}
 	out := make([]state.Issue, 0, len(issues))
-	var errs []error
 	for _, is := range issues {
 		s, err := launch.ReadIssue(dataDir, repo, is.Number)
 		if err != nil {

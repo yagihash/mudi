@@ -477,7 +477,13 @@ func (s *Server) issueList(q string) any {
 			nodes = append(nodes, n)
 		}
 	}
-	return map[string]any{"search": map[string]any{"issueCount": len(nodes), "nodes": nodes}}
+	// Like GitHub, it answers with the first 100 and says that there are more.
+	const first = 100
+	count := len(nodes)
+	if count > first {
+		nodes = nodes[:first]
+	}
+	return map[string]any{"search": map[string]any{"issueCount": count, "pageInfo": map[string]any{"hasNextPage": count > first}, "nodes": nodes}}
 }
 
 // subIssues answers the sub-issues of the issues with the given numbers, in

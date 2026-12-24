@@ -11,6 +11,7 @@ import (
 
 	"github.com/yagihash/mudi/internal/board"
 	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/github"
 	"github.com/yagihash/mudi/internal/launch"
 	"github.com/yagihash/mudi/internal/state"
 	"github.com/yagihash/mudi/internal/tui"
@@ -46,7 +47,10 @@ type Reloader struct {
 
 	mu     sync.Mutex
 	issues []state.Issue
-	at     time.Time
+	// more is the *github.MoreMatchesError of the read issues came from, if
+	// the query matched more than was read.
+	more error
+	at   time.Time
 	// readAt is when the read that issues came from was started (at is when
 	// it ended).
 	readAt time.Time
@@ -64,7 +68,9 @@ func (r *Reloader) now() time.Time {
 // ones that are Done. A step that fails does not stop the others: the issues
 // that could be read are returned together with the joined errors. When
 // GitHub can not be read, the issues of the last good read are used, so the
-// screen does not go empty for a network error.
+// screen does not go empty for a network error. A read of a query that
+// matches more issues than are read (*github.MoreMatchesError) is a good read
+// of the first ones.
 func (r *Reloader) Load(ctx context.Context) ([]state.Issue, error) {
 	var errs []error
 	// Fill first, so a session that just got its slot reads as running.
@@ -98,6 +104,12 @@ func (r *Reloader) Load(ctx context.Context) ([]state.Issue, error) {
 	if listErr != nil {
 		errs = append(errs, listErr)
 	}
+	r.mu.Lock()
+	more := r.more
+	r.mu.Unlock()
+	if more != nil {
+		errs = append(errs, more)
+	}
 	if fresh {
 		if err := board.SweepRead(ctx, r.Queue.DataDir, r.Queue.Repo, issues, readAt); err != nil {
 			errs = append(errs, err)
@@ -120,10 +132,15 @@ func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue
 	// clock's, so it does not come from the replaceable r.Now.
 	started := time.Now()
 	issues, err = r.GitHub.ListIssues(ctx, r.Queue.Repo, r.Query)
-	if err != nil {
+	var more *github.MoreMatchesError
+	if err != nil && !errors.As(err, &more) {
 		return r.issues, false, r.readAt, err
 	}
-	r.issues, r.at, r.readAt, r.have = issues, r.now(), started, true
+	// A read of the first issues of a query that matches more is a good
+	// read. Its error is kept with the issues, so that the screen says that
+	// some are not listed for as long as these are shown, not only on the
+	// Load that read them.
+	r.issues, r.more, r.at, r.readAt, r.have = issues, err, r.now(), started, true
 	return issues, true, started, nil
 }
 

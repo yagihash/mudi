@@ -54,7 +54,7 @@ func TestIssueListFromState(t *testing.T) {
 	}
 	check("query MudiIssueList($q: String!) { search(type: ISSUE_ADVANCED, query: $q) }", map[string]any{"q": "repo:o/r is:open"},
 		`{"data":{"search":{"issueCount":1,"nodes":[{"__typename":"Issue","id":"I_1","number":1,"title":"t","body":"b","url":"u1",`+
-			`"subIssuesSummary":{"total":2},"subIssues":{"totalCount":2}}]}}}`)
+			`"subIssuesSummary":{"total":2},"subIssues":{"totalCount":2}}],"pageInfo":{"hasNextPage":false}}}}`)
 	check("query MudiSubIssues($ids: [ID!]!) { nodes(ids: $ids) }", map[string]any{"ids": []string{"I_1"}},
 		`{"data":{"nodes":[{"id":"I_1","subIssuesSummary":{"total":2},"subIssues":{"nodes":[`+
 			`{"number":2,"title":"a","state":"CLOSED","closedByPullRequestsReferences":{"totalCount":1,"nodes":[{"url":"p","title":"","state":"MERGED","merged":true}]}},`+
@@ -74,7 +74,7 @@ func TestIssueListOtherRepoIsEmpty(t *testing.T) {
 	s.SetIssues(githubtest.Issue{Number: 1})
 	_, out := post(t, s, "query MudiIssueList($q: String!) { search(type: ISSUE_ADVANCED, query: $q) }", map[string]any{"q": "repo:o/other"})
 	got, _ := json.Marshal(out)
-	if string(got) != `{"data":{"search":{"issueCount":0,"nodes":[]}}}` {
+	if string(got) != `{"data":{"search":{"issueCount":0,"nodes":[],"pageInfo":{"hasNextPage":false}}}}` {
 		t.Errorf("got %s", got)
 	}
 }
@@ -98,5 +98,20 @@ func TestFailNextUsesItsCode(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 503 {
 		t.Errorf("status = %d, want 503", resp.StatusCode)
+	}
+}
+
+func TestIssueListAnswersTheFirstHundredAndSaysThereAreMore(t *testing.T) {
+	s := githubtest.New(t, "o/r")
+	var in []githubtest.Issue
+	for i := 1; i <= 101; i++ {
+		in = append(in, githubtest.Issue{Number: i})
+	}
+	s.SetIssues(in...)
+	_, out := post(t, s, "query MudiIssueList($q: String!) { search(type: ISSUE_ADVANCED, query: $q) }", map[string]any{"q": "repo:o/r"})
+	search := out["data"].(map[string]any)["search"].(map[string]any)
+	if n := len(search["nodes"].([]any)); n != 100 || search["issueCount"] != float64(101) ||
+		search["pageInfo"].(map[string]any)["hasNextPage"] != true {
+		t.Errorf("nodes = %d, issueCount = %v, pageInfo = %v", n, search["issueCount"], search["pageInfo"])
 	}
 }

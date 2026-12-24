@@ -21,7 +21,8 @@ import (
 
 // The list is read without paging, so each level is capped.
 // A search that matches more than maxIssues issues shows the first
-// maxIssues. Below that, a list is never cut silently: an issue whose
+// maxIssues, and says so (*MoreMatchesError). Below that, a list is not cut
+// either without saying so: an issue whose
 // subIssuesSummary.total is not the number of sub-issues read (more than
 // maxSubIssues, or some not visible, which come back null), and a sub-issue
 // whose closing pull requests' totalCount is not the number read (more than
@@ -55,6 +56,8 @@ const OpIssueParent = "MudiIssueParent"
 // which issues to ask about: see mayHaveSubIssues.
 var issueListQuery = fmt.Sprintf(`query %s($q: String!) {
   search(type: ISSUE_ADVANCED, query: $q, first: %d) {
+    issueCount
+    pageInfo { hasNextPage }
     nodes {
       __typename
       ... on Issue {
@@ -169,8 +172,40 @@ func NewClient(opts Options) (*Client, error) {
 
 type response struct {
 	Search struct {
+		IssueCount *int `json:"issueCount"`
+		PageInfo   *struct {
+			HasNextPage *bool `json:"hasNextPage"`
+		} `json:"pageInfo"`
 		Nodes []*issueNode
 	}
+}
+
+// MoreMatchesError is what ListIssues returns together with the issues it
+// read, when the search matches more than it reads: the issues that come with
+// it are whole, and they are the first of the search. Matches counts what the
+// search matches, pull requests too; it is 0 when GitHub did not say.
+type MoreMatchesError struct{ Matches, Read int }
+
+func (e *MoreMatchesError) Error() string {
+	if e.Matches > e.Read {
+		return fmt.Sprintf("the query matches %d issues and pull requests, and mudi reads the first %d: the others are not listed", e.Matches, e.Read)
+	}
+	return fmt.Sprintf("the query matches more than the first %d results mudi reads: the others are not listed", e.Read)
+}
+
+// cut is a *MoreMatchesError when the search has more results than the ones
+// in the answer, and nil otherwise. Either sign is enough: a next page, or a
+// count above what one read holds.
+func (r *response) cut() error {
+	s := r.Search
+	matches := 0
+	if s.IssueCount != nil {
+		matches = *s.IssueCount
+	}
+	if (s.PageInfo != nil && s.PageInfo.HasNextPage != nil && *s.PageInfo.HasNextPage) || matches > maxIssues {
+		return &MoreMatchesError{Matches: matches, Read: len(s.Nodes)}
+	}
+	return nil
 }
 
 type issueNode struct {
@@ -219,6 +254,10 @@ type prNode struct {
 // ListIssues reads the issues of repo that match query, with their
 // sub-issues and the pull requests that close them. The sessions are not
 // known here: every issue comes back with a nil Session.
+//
+// When the search matches more than is read, the issues read are returned
+// together with a *MoreMatchesError: it is the one error that comes with
+// issues, and they are good.
 func (c *Client) ListIssues(ctx context.Context, repo config.Repo, query string) ([]state.Issue, error) {
 	// The advanced search binds OR looser than the repo: qualifier, so the
 	// user's query is grouped to keep the search inside the repository.
@@ -246,7 +285,7 @@ func (c *Client) ListIssues(ctx context.Context, repo config.Repo, query string)
 		issues = append(issues, is)
 	}
 	if len(ids) == 0 {
-		return issues, nil
+		return issues, resp.cut()
 	}
 	// An issue whose sub-issues can not be read is an error, never an issue
 	// without sub-issues: that would put it in another section of the screen,
@@ -269,7 +308,7 @@ func (c *Client) ListIssues(ctx context.Context, repo config.Repo, query string)
 			return nil, fmt.Errorf("list sub-issues of %s: issue #%d: %w", repo, is.Number, err)
 		}
 	}
-	return issues, nil
+	return issues, resp.cut()
 }
 
 // issue checks the fields of a search result. Its sub-issues are not read
