@@ -47,9 +47,10 @@ type Reloader struct {
 
 	mu     sync.Mutex
 	issues []state.Issue
-	// leftOut is the *github.LeftOutError of the read issues came from, if
-	// it left some out.
-	leftOut error
+	// partial is the error of the read issues came from, if it was a good
+	// read of only some: it left issues out (*github.LeftOutError), the query
+	// matched more than was read (*github.MoreMatchesError), or both.
+	partial error
 	at      time.Time
 	// readAt is when the read that issues came from was started (at is when
 	// it ended).
@@ -107,10 +108,10 @@ func (r *Reloader) Load(ctx context.Context) ([]state.Issue, error) {
 		errs = append(errs, listErr)
 	}
 	r.mu.Lock()
-	leftOut := r.leftOut
+	partial := r.partial
 	r.mu.Unlock()
-	if leftOut != nil {
-		errs = append(errs, leftOut)
+	if partial != nil {
+		errs = append(errs, partial)
 	}
 	if fresh {
 		if err := board.SweepRead(ctx, r.Queue.DataDir, r.Queue.Repo, issues, readAt); err != nil {
@@ -136,16 +137,18 @@ func (r *Reloader) remote(ctx context.Context, force bool) (issues []state.Issue
 	started := time.Now()
 	issues, err = r.GitHub.ListIssues(ctx, r.Queue.Repo, r.Query)
 	var leftOut *github.LeftOutError
-	if err != nil && !errors.As(err, &leftOut) {
+	var more *github.MoreMatchesError
+	if err != nil && !errors.As(err, &leftOut) && !errors.As(err, &more) {
 		if !r.have {
 			err = &tui.NoListError{Err: err}
 		}
 		return r.issues, false, r.readAt, err
 	}
-	// A read that left issues out is a good read of the others. Its error is
-	// kept with them, so that the screen says which are missing for as long
-	// as these issues are shown, not only on the Load that read them.
-	r.issues, r.leftOut, r.at, r.readAt, r.have = issues, err, r.now(), started, true
+	// A read that left issues out, or read only the first of more matches,
+	// is a good read of the issues it returned. Its error is kept with them,
+	// so that the screen says what is missing for as long as these issues are
+	// shown, not only on the Load that read them.
+	r.issues, r.partial, r.at, r.readAt, r.have = issues, err, r.now(), started, true
 	return issues, true, started, nil
 }
 

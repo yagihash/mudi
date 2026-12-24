@@ -383,6 +383,26 @@ func TestListIssuesLeavesOutWhatItCanNotReadAndKeepsTheRest(t *testing.T) {
 	}
 }
 
+// One read can both leave an issue out and be cut: the two errors come
+// together, each found with errors.As, with the issues that were read.
+func TestListIssuesCutAndLeftOutAtOnce(t *testing.T) {
+	issues := many(101)
+	for n := 200; n <= 250; n++ { // one more than mudi reads
+		issues[4].SubIssues = append(issues[4].SubIssues, githubtest.SubIssue{Number: n, Title: "s", State: githubtest.IssueOpen})
+	}
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(issues...)
+	got, err := client(t, fake).ListIssues(context.Background(), repo, "is:open")
+	var leftOut *github.LeftOutError
+	var more *github.MoreMatchesError
+	if !errors.As(err, &leftOut) || !errors.As(err, &more) {
+		t.Fatalf("err = %v, want a LeftOutError and a MoreMatchesError", err)
+	}
+	if len(got) != 99 {
+		t.Errorf("got %d issues, want the first 100 without the one left out", len(got))
+	}
+}
+
 func TestErrorTextHasNoDirectionCharacters(t *testing.T) {
 	fake := githubtest.New(t, "o/r")
 	fake.SetRaw(githubtest.OpIssueList, `{"data":{"search":{"nodes":[{"__typename":"Issue","number":7,"title":"t","body":"b","url":"https://evil.example/\u202ex\u001b[31m"}]}}}`)
@@ -394,5 +414,60 @@ func TestErrorTextHasNoDirectionCharacters(t *testing.T) {
 		if textsafe.IsUnsafe(r) {
 			t.Errorf("error %q has %U", err, r)
 		}
+	}
+}
+
+// many returns n issues without sub-issues.
+func many(n int) []githubtest.Issue {
+	var in []githubtest.Issue
+	for i := 1; i <= n; i++ {
+		in = append(in, githubtest.Issue{Number: i, Title: "t", URL: "https://github.com/o/r/issues/1"})
+	}
+	return in
+}
+
+func TestListIssuesSaysWhenTheQueryMatchesMoreThanItReads(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(many(101)...)
+	got, err := client(t, fake).ListIssues(context.Background(), repo, "is:open")
+	var more *github.MoreMatchesError
+	if !errors.As(err, &more) {
+		t.Fatalf("err = %v, want a *github.MoreMatchesError", err)
+	}
+	if len(got) != 100 || got[0].Number != 1 || got[99].Number != 100 {
+		t.Errorf("got %d issues, want the first 100 with the error", len(got))
+	}
+	if more.Matches != 101 || more.Read != 100 || !strings.Contains(err.Error(), "101") || !strings.Contains(err.Error(), "100") {
+		t.Errorf("err = %v (%+v)", err, more)
+	}
+}
+
+func TestListIssuesAHundredMatchesAreAllOfThem(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(many(100)...)
+	got, err := client(t, fake).ListIssues(context.Background(), repo, "is:open")
+	if err != nil || len(got) != 100 {
+		t.Fatalf("got %d issues, %v", len(got), err)
+	}
+}
+
+// Either sign of a cut list is enough, and the sub-issues of the issues read
+// are still read.
+func TestListIssuesMoreMatchesBySignAlone(t *testing.T) {
+	node := `{"__typename":"Issue","id":"I_1","number":1,"title":"t","body":"","url":"https://github.com/o/r/issues/1","subIssuesSummary":{"total":1},"subIssues":{"totalCount":1}}`
+	for name, search := range map[string]string{
+		"next page": `"pageInfo":{"hasNextPage":true},"nodes":[` + node + `]`,
+		"count":     `"issueCount":250,"nodes":[` + node + `]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := githubtest.New(t, "o/r")
+			fake.SetIssues(githubtest.Issue{Number: 1, SubIssues: []githubtest.SubIssue{{Number: 2, Title: "s", State: githubtest.IssueOpen}}})
+			fake.SetRaw(githubtest.OpIssueList, `{"data":{"search":{`+search+`}}}`)
+			got, err := client(t, fake).ListIssues(context.Background(), repo, "")
+			var more *github.MoreMatchesError
+			if !errors.As(err, &more) || len(got) != 1 || len(got[0].SubIssues) != 1 {
+				t.Fatalf("got %+v, %v", got, err)
+			}
+		})
 	}
 }

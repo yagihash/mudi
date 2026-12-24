@@ -31,13 +31,15 @@ type Lister interface {
 // returned, and the error says which issues were left out and why. So a
 // caller gets the issues and a non-nil error at the same time when some
 // records are broken. The same goes for the issues the Lister left out
-// (*github.LeftOutError). If the Lister itself fails, no issues are returned.
+// (*github.LeftOutError) and for a query that matches more issues than the
+// Lister reads (*github.MoreMatchesError). If the Lister itself fails, no issues are returned.
 func List(ctx context.Context, l Lister, dataDir string, repo config.Repo, query string) ([]state.Issue, error) {
 	issues, err := l.ListIssues(ctx, repo, query)
 	var errs []error
 	var leftOut *github.LeftOutError
+	var more *github.MoreMatchesError
 	switch {
-	case errors.As(err, &leftOut):
+	case errors.As(err, &leftOut), errors.As(err, &more):
 		// The Lister read these issues and left others out: they are listed,
 		// and the error says which are not.
 		errs = append(errs, err)

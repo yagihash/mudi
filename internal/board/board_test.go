@@ -2,6 +2,7 @@ package board_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -257,5 +258,23 @@ func TestDoneRecordWithoutWorktree(t *testing.T) {
 		if s := state.SectionOf(is); s != want[is.Number] {
 			t.Errorf("issue %d: section %v, want %v", is.Number, s, want[is.Number])
 		}
+	}
+}
+
+func TestAQueryThatMatchesMoreThanIsReadListsTheFirstAndSaysSo(t *testing.T) {
+	fake := githubtest.New(t, repo.String())
+	var in []githubtest.Issue
+	for i := 1; i <= 101; i++ {
+		in = append(in, githubtest.Issue{Number: i, Title: "t", URL: fmt.Sprintf("https://github.com/o/r/issues/%d", i)})
+	}
+	fake.SetIssues(in...)
+	gh, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "t", Transport: fake.Transport()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := board.List(context.Background(), gh, t.TempDir(), repo, "is:open")
+	var more *github.MoreMatchesError
+	if !errors.As(err, &more) || len(got) != 100 {
+		t.Fatalf("got %d issues, %v; want the first 100 and a *github.MoreMatchesError", len(got), err)
 	}
 }

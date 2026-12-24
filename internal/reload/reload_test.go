@@ -648,3 +648,33 @@ func TestADoneIssueThatCannotBeSweptDoesNotForceGitHubReads(t *testing.T) {
 		t.Errorf("the worktree is gone: %v", err)
 	}
 }
+
+// A query that matches more issues than one read holds shows the ones read
+// and says that others are missing, for as long as that list is shown.
+func TestAQueryThatMatchesMoreThanIsReadShowsTheFirstAndSaysSo(t *testing.T) {
+	w := newWorld(t)
+	var in []githubtest.Issue
+	for i := 1; i <= 101; i++ {
+		in = append(in, githubtest.Issue{Number: i, Title: "t", URL: fmt.Sprintf("https://github.com/o/r/issues/%d", i)})
+	}
+	w.fake.SetIssues(in...)
+	r := w.reloader(0, time.Hour)
+	for i := range 2 {
+		issues, err := r.Load(context.Background())
+		var more *github.MoreMatchesError
+		if !errors.As(err, &more) || more.Matches != 101 {
+			t.Fatalf("load %d: err = %v, want a *github.MoreMatchesError for 101 matches", i, err)
+		}
+		if len(issues) != 100 {
+			t.Fatalf("load %d: %d issues, want the first 100", i, len(issues))
+		}
+	}
+	if n := len(w.fake.Searches()); n != 1 {
+		t.Errorf("%d searches, want 1: a cut list is a good read and is cached like one", n)
+	}
+	w.issues(3)
+	issues, err := r.Load(tui.WithRefresh(context.Background()))
+	if err != nil || len(issues) != 3 {
+		t.Fatalf("after the query matches 3: %d issues, %v", len(issues), err)
+	}
+}
