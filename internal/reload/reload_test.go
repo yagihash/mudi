@@ -88,9 +88,8 @@ func newWorld(t *testing.T) *world {
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GH_HOST", "127.0.0.1:1") // the runners' GitHub: never reached, their results write nothing
-	t.Setenv("GH_TOKEN", "x")
-	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
+	mudi(t)                   // built before Unreachable, which cuts go build off too
+	githubtest.Unreachable(t) // the runners' GitHub: never reached, their results write nothing
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	fake := githubtest.New(t, repo.String())
 	cl, err := github.NewClient(github.Options{Host: "github.com", AuthToken: "x", Transport: fake.Transport()})

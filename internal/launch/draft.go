@@ -123,7 +123,7 @@ func (d Drafts) saveRequest(r draftRequest) error {
 func (d Drafts) instruction(text string) string {
 	host := d.Host
 	if host == "" {
-		host = "github.com"
+		host = config.Host
 	}
 	return fmt.Sprintf("Draft one issue for the management repository https://%s/%s.\n\n%s\n%s", host, d.Repo, DraftRequestHeading, text)
 }

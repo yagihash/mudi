@@ -6,7 +6,6 @@ import (
 	"os"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/cli/go-gh/v2/pkg/auth"
 
 	"github.com/yagihash/mudi/internal/actions"
 	"github.com/yagihash/mudi/internal/config"
@@ -51,9 +50,8 @@ func realScreenDeps() (screenDeps, error) {
 	if err != nil {
 		return screenDeps{}, err
 	}
-	host, _ := auth.DefaultHost()
 	return screenDeps{
-		Dir: dir, DataDir: data, Host: host,
+		Dir: dir, DataDir: data, Host: config.Host,
 		NewClient: screenClient(github.Options{}),
 		Show: func(m tea.Model) error {
 			_, err := tea.NewProgram(m).Run()
