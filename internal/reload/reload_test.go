@@ -678,3 +678,103 @@ func TestAQueryThatMatchesMoreThanIsReadShowsTheFirstAndSaysSo(t *testing.T) {
 		t.Fatalf("after the query matches 3: %d issues, %v", len(issues), err)
 	}
 }
+
+// watched is a reloader that asks the watch before a due read, on a clock
+// the test moves.
+func (w *world) watched() (*reload.Reloader, func(time.Duration)) {
+	now := w.clock
+	r := w.reloader(3, 30*time.Second)
+	r.Watch, r.Now = w.gh, func() time.Time { return now }
+	return r, func(d time.Duration) { now = now.Add(d) }
+}
+
+// With a watch, a due read is made only when it can differ from the last:
+// GitHub says an issue changed, a change is recent enough that the search may
+// not have followed it yet (Settle), or the last read is FullEvery old. In
+// between, the watch's 304 answers keep the list, at no cost in rate limit.
+func TestTheWatchSparesReadsWhileNothingChanges(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	r, pass := w.watched()
+	load := func(ctx context.Context, wantIssues, wantSearches int, why string) {
+		t.Helper()
+		issues, err := r.Load(ctx)
+		if err != nil {
+			t.Fatalf("%s: %v", why, err)
+		}
+		if len(issues) != wantIssues {
+			t.Errorf("%s: %d issues, want %d", why, len(issues), wantIssues)
+		}
+		if n := len(w.fake.Searches()); n != wantSearches {
+			t.Errorf("%s: GitHub was searched %d times, want %d", why, n, wantSearches)
+		}
+	}
+	bg := context.Background()
+	load(bg, 1, 1, "the first read")
+	load(bg, 1, 1, "not due")
+	// The first answer of the watch counts as a change, so the reads go on
+	// for Settle (90 s).
+	pass(31 * time.Second)
+	load(bg, 1, 2, "due, 31 s after a change")
+	pass(31 * time.Second)
+	load(bg, 1, 3, "due, 62 s after a change")
+	for i := 0; i < 5; i++ {
+		pass(31 * time.Second)
+		load(bg, 1, 3, "due, settled and unchanged")
+	}
+	// r and the reads after an action ask for a read: the watch is not obeyed.
+	load(tui.WithRefresh(bg), 1, 4, "asked for")
+
+	w.issues(2)
+	load(bg, 1, 4, "changed, but not due")
+	pass(31 * time.Second)
+	load(bg, 2, 5, "due and changed")
+	pass(31 * time.Second)
+	load(bg, 2, 6, "due, 31 s after the change")
+	pass(31 * time.Second)
+	load(bg, 2, 7, "due, 62 s after the change")
+	pass(31 * time.Second)
+	load(bg, 2, 7, "due, settled")
+
+	// What the watch can not see (a pull request of another repository) is
+	// read every FullEvery.
+	pass(reload.FullEvery)
+	load(bg, 2, 8, "FullEvery after the last read")
+	pass(31 * time.Second)
+	load(bg, 2, 8, "due after that read, unchanged")
+
+	answers := w.fake.Watches()
+	spared := 0
+	for _, same := range answers {
+		if same {
+			spared++
+		}
+	}
+	// Reads 2, 3, 4, 6, 7 and 8 were made although the watch said 304.
+	if want := 5 + 1 + 1 + 6; spared != want {
+		t.Errorf("the watch answered 304 %d times of %d, want %d", spared, len(answers), want)
+	}
+}
+
+// A watch that fails spares nothing and breaks nothing: the read is made.
+func TestAFailingWatchDoesNotKeepTheListFromBeingRead(t *testing.T) {
+	w := newWorld(t)
+	w.issues(1)
+	r, pass := w.watched()
+	if _, err := r.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	pass(10 * time.Minute)
+	if _, err := r.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	pass(2 * time.Minute) // settled, and FullEvery is not over
+	before := len(w.fake.Searches())
+	w.fake.FailNext("GET", "/issues", 500)
+	if issues, err := r.Load(context.Background()); err != nil || len(issues) != 1 {
+		t.Fatalf("Load = %v, %v; want the issue and no error", issues, err)
+	}
+	if n := len(w.fake.Searches()); n != before+1 {
+		t.Errorf("GitHub was searched %d times after the watch failed, want %d", n, before+1)
+	}
+}

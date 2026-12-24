@@ -95,7 +95,7 @@ func runScreen(stderr io.Writer, d screenDeps) int {
 	}
 	model, _ := cfg.Model.Name()
 	queue := launch.Queue{DataDir: d.DataDir, Repo: repo, Max: cfg.MaxSessions, Exe: d.Exe}
-	reloader := &reload.Reloader{GitHub: client, Queue: queue, Query: cfg.Query, GitHubEvery: reload.GitHubEvery}
+	reloader := &reload.Reloader{GitHub: client, Watch: client, Queue: queue, Query: cfg.Query, GitHubEvery: reload.GitHubEvery}
 	screen := tui.New(reloader.Load, tui.Options{
 		Repo:        repo,
 		Query:       cfg.Query,

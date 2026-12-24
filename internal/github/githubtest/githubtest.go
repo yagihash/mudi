@@ -104,6 +104,8 @@ type Server struct {
 	searches   []string
 	subReads   [][]int // the issues of each read of sub-issues, in order
 	subFirsts  []int   // how many sub-issues each of those reads asked for of an issue
+	rev        int     // goes up with every change of what the fake holds
+	watches    []bool  // each conditional read of the newest issue: true when it answered 304
 	afterList  func()  // called once, after the next issue list is answered
 	raw        map[string]string
 	labels     map[int]map[string]bool
@@ -170,6 +172,9 @@ func New(t testing.TB, repo string) *Server {
 			s.restError(w, code, "injected failure")
 			return
 		}
+		if r.Method != http.MethodGet && !strings.HasSuffix(r.URL.Path, "/graphql") {
+			s.Touch() // a write through the REST API
+		}
 		if code, ok := s.match(&s.losses, r); ok {
 			mux.ServeHTTP(httptest.NewRecorder(), r)
 			s.restError(w, code, "injected loss of the answer")
@@ -219,6 +224,7 @@ func (s *Server) authorized(r *http.Request) bool {
 func (s *Server) SetIssues(issues ...Issue) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.rev++
 	s.issues = append([]Issue(nil), issues...)
 	for _, is := range issues {
 		s.status[is.Number], s.closed[is.Number] = is.Status, is.State == IssueClosed
@@ -292,6 +298,26 @@ func (s *Server) SubIssueReads() [][]int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.subReads)
+}
+
+// Touch makes the fake's issues count as changed, as an update of any issue
+// of the repository does on GitHub: the next conditional read of the newest
+// issue is answered whole. SetIssues and every write through the REST API do
+// it themselves.
+func (s *Server) Touch() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rev++
+}
+
+// Watches returns, for each read of the most recently updated issue (the REST
+// list of issues with sort=updated and per_page=1), whether it was answered
+// 304 Not Modified, in order. GitHub does not count such an answer against
+// the rate limit.
+func (s *Server) Watches() []bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.watches)
 }
 
 // SubIssueFirsts returns how many sub-issues of an issue each MudiSubIssues
@@ -389,6 +415,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		n, _ := req.Variables["number"].(float64)
 		s.writeJSON(w, s.issueStatus(int(n)))
 	case OpSetIssueStatus:
+		s.rev++
 		id, _ := req.Variables["issue"].(string)
 		st, _ := req.Variables["status"].(string)
 		data, err := s.setIssueStatus(id, st)
@@ -990,6 +1017,18 @@ func (s *Server) restListIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if q := r.URL.Query(); q.Get("sort") == "updated" && q.Get("per_page") == "1" {
+		// The read that watches for a change: like GitHub, the answer has an
+		// ETag, and a request that names the current one gets 304.
+		etag := fmt.Sprintf(`W/"rev-%d"`, s.rev)
+		same := r.Header.Get("If-None-Match") == etag
+		s.watches = append(s.watches, same)
+		w.Header().Set("ETag", etag)
+		if same {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
 	if c := r.URL.Query().Get("creator"); c != "" && c != Login {
 		s.restJSON(w, http.StatusOK, []issueJSON{})
 		return
