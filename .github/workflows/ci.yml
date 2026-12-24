@@ -35,8 +35,12 @@ jobs:
           token: ${{ github.token }}
           filters: |
             # The Go code and the release build (scripts/build-release-archives.sh also runs on pull requests).
+            # cmd/** and internal/** are listed whole, not only their *.go: the prompts and the result schemas are built into
+            # the binary with go:embed, and the tests read them.
             go:
               - '**/*.go'
+              - 'cmd/**'
+              - 'internal/**'
               - 'go.mod'
               - 'go.sum'
               - 'scripts/**'
