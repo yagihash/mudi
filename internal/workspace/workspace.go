@@ -1,6 +1,8 @@
-// Package workspace decides where mudi keeps its local clones and per-issue
-// worktrees, and creates them. Every operation is safe to repeat: calling it
-// again after a success or after a crash settles on the same state.
+// Package workspace decides where mudi keeps its data, and lists and removes
+// the per-issue worktrees. The worktree of an issue is the directory its
+// session runs in. It is a plain directory, not a git worktree: launch makes
+// it, and claude clones the repositories it works on into it (under repos/,
+// as the built-in system prompt says).
 package workspace
 
 import (
@@ -16,10 +18,6 @@ import (
 
 	"github.com/yagihash/mudi/internal/config"
 )
-
-// excludeLines are the paths mudi keeps inside the management repository's
-// clone that must never show up in git status.
-var excludeLines = []string{"repos/", ".mudi/"}
 
 // DataDir returns the directory mudi stores its data in: $XDG_DATA_HOME/mudi
 // when xdgDataHome is non-empty, otherwise <home>/.local/share/mudi.
@@ -39,7 +37,9 @@ func DefaultDataDir() (string, error) {
 	return DataDir(os.Getenv("XDG_DATA_HOME"), home), nil
 }
 
-// ClonePath is where mudi keeps its own clone of owner/repo.
+// ClonePath is where a clone of owner/repo would be that has the worktrees of
+// its issues registered as git worktrees. mudi makes no such clone;
+// RemoveWorktree looks there in case one is there all the same.
 func ClonePath(dataDir string, repo config.Repo) string {
 	return filepath.Join(dataDir, "repos", repo.Owner, repo.Name)
 }
@@ -61,135 +61,7 @@ func DraftPath(dataDir string, repo config.Repo) string {
 	return filepath.Join(dataDir, "drafts", repo.Owner, repo.Name)
 }
 
-// EnsureClone clones url to ClonePath unless a clone is already there, and
-// returns the clone's path.
-func EnsureClone(ctx context.Context, dataDir string, repo config.Repo, url string) (string, error) {
-	dest := ClonePath(dataDir, repo)
-	if isGitRepo(ctx, dest) {
-		return dest, nil
-	}
-	if _, err := os.Stat(dest); err == nil {
-		return "", fmt.Errorf("workspace: %s exists but is not a git repository; remove or move it and retry (mudi will clone %s there again)", dest, repo)
-	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return "", fmt.Errorf("workspace: %w", err)
-	}
-	// Clone beside the destination and rename, so a crash never leaves a
-	// half-written clone at the final path.
-	tmp := dest + ".partial"
-	if err := os.RemoveAll(tmp); err != nil {
-		return "", fmt.Errorf("workspace: %w", err)
-	}
-	if _, err := git(ctx, "", "clone", "--", url, tmp); err != nil {
-		_ = os.RemoveAll(tmp)
-		return "", err
-	}
-	if err := os.Rename(tmp, dest); err != nil {
-		return "", fmt.Errorf("workspace: %w", err)
-	}
-	return dest, nil
-}
-
-// EnsureWorktree makes sure a detached worktree for issue n exists under
-// dataDir, registered in the repository at clonePath, and returns its path.
-// It also makes sure the clone's info/exclude lists mudi's own directories.
-//
-// It repairs only this issue's worktree, never the others: a registration
-// whose directory vanished is re-created over (git worktree add --force), and
-// a worktree whose creation was interrupted (git still marks it locked as
-// "initializing") is deleted and created again.
-func EnsureWorktree(ctx context.Context, clonePath, dataDir string, repo config.Repo, n int) (string, error) {
-	if err := EnsureExclude(ctx, clonePath); err != nil {
-		return "", err
-	}
-	path := WorktreePath(dataDir, repo, n)
-
-	entry, registered, err := findWorktree(ctx, clonePath, path)
-	if err != nil {
-		return "", err
-	}
-	addArgs := []string{"worktree", "add", "--detach"}
-	if registered {
-		_, statErr := os.Stat(path)
-		switch {
-		case entry.lockReason == "initializing":
-			// A previous add was killed while checking out.
-			if err := os.RemoveAll(path); err != nil {
-				return "", fmt.Errorf("workspace: %w", err)
-			}
-			addArgs = append(addArgs, "--force", "--force")
-		case errors.Is(statErr, os.ErrNotExist) && entry.locked:
-			// git refuses to add over a locked registration even with --force
-			// given once, and someone may have locked it on purpose.
-			return "", fmt.Errorf("workspace: the worktree %s is locked (%q) and its directory is gone; mudi leaves a worktree that was locked on purpose alone: run `git -C %s worktree unlock %s` and retry", path, entry.lockReason, clonePath, path)
-		case errors.Is(statErr, os.ErrNotExist):
-			// Registered, directory deleted: take the registration over.
-			addArgs = append(addArgs, "--force")
-		case statErr != nil:
-			return "", fmt.Errorf("workspace: %w", statErr)
-		default:
-			return path, nil
-		}
-	} else if entries, err := os.ReadDir(path); err == nil {
-		if len(entries) > 0 {
-			return "", fmt.Errorf("workspace: %s exists and is not a worktree of %s; remove it and retry", path, clonePath)
-		}
-		if err := os.Remove(path); err != nil {
-			return "", fmt.Errorf("workspace: %w", err)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("workspace: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", fmt.Errorf("workspace: %w", err)
-	}
-	if _, err := git(ctx, clonePath, append(addArgs, path)...); err != nil {
-		return "", err
-	}
-	return path, nil
-}
-
-// EnsureExclude adds mudi's directories to the shared .git/info/exclude of the
-// repository at repoPath, one line each, only when missing.
-func EnsureExclude(ctx context.Context, repoPath string) error {
-	out, err := git(ctx, repoPath, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return err
-	}
-	file := filepath.Join(strings.TrimSpace(out), "info", "exclude")
-	existing, err := os.ReadFile(file)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("workspace: %w", err)
-	}
-	have := map[string]bool{}
-	for _, l := range strings.Split(string(existing), "\n") {
-		have[strings.TrimSpace(l)] = true
-	}
-	var add strings.Builder
-	for _, l := range excludeLines {
-		if !have[l] {
-			add.WriteString(l + "\n")
-		}
-	}
-	if add.Len() == 0 {
-		return nil
-	}
-	content := string(existing)
-	if content != "" && !strings.HasSuffix(content, "\n") {
-		content += "\n"
-	}
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		return fmt.Errorf("workspace: %w", err)
-	}
-	if err := os.WriteFile(file, []byte(content+add.String()), 0o644); err != nil {
-		return fmt.Errorf("workspace: %w", err)
-	}
-	return nil
-}
-
 type worktreeEntry struct {
-	// lockReason is the reason git recorded for locking the worktree, if any.
-	lockReason string
 	// locked is true when git marks the worktree locked, with or without a reason.
 	locked bool
 }
@@ -209,9 +81,8 @@ func findWorktree(ctx context.Context, clonePath, path string) (worktreeEntry, b
 			found = found || inMatch
 			continue
 		}
-		if reason, ok := strings.CutPrefix(l, "locked"); ok && inMatch {
+		if strings.HasPrefix(l, "locked") && inMatch {
 			cur.locked = true
-			cur.lockReason = strings.TrimSpace(reason)
 		}
 	}
 	return cur, found, nil
@@ -244,8 +115,8 @@ func isGitRepo(ctx context.Context, path string) bool {
 func git(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	// The lock reason "initializing" is translated in some locales; mudi
-	// compares it, so run git untranslated.
+	// mudi reads what git prints (findWorktree), and puts what git says of a
+	// failure into its own error, so run git untranslated.
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -285,18 +156,18 @@ func IssueWorktrees(dataDir string, repo config.Repo) ([]IssueWorktree, error) {
 }
 
 // RemoveWorktree deletes the worktree of issue n of repo, with everything
-// inside it (the clones under repos/ and the session records), and drops its
-// registration from mudi's clone of repo. It is safe to repeat and settles on
-// "no worktree" from any half-removed state: nothing there, a registration
-// with no directory, a directory with no registration, or a partly deleted one.
+// inside it (the clones under repos/ and the session records). It is safe to
+// repeat and settles on "no worktree" from any half-removed state.
 //
 // The caller must make sure no session of this issue is running: this function
 // does not check, and deletes the files out from under it.
 //
-// EnsureWorktree makes detached worktrees, so there is no branch of the issue
-// to delete; creating the worktree again afterwards starts from scratch.
-// Registrations of other issues whose directories are already gone may be
-// pruned as a side effect; EnsureWorktree re-creates over those anyway.
+// A worktree is a plain directory, so deleting it is all there is to do. If a
+// git repository at ClonePath has the directory registered as a git worktree
+// all the same (mudi registers none), the registration is dropped too,
+// whatever is left of it: a registration with no directory, a locked one, a
+// partly deleted checkout. Registrations of other issues whose directories
+// are already gone may be pruned as a side effect.
 func RemoveWorktree(ctx context.Context, dataDir string, repo config.Repo, n int) error {
 	if n <= 0 {
 		return fmt.Errorf("workspace: invalid issue number %d", n)
