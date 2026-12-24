@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 )
 
 // Operation names the fake answers.
@@ -811,6 +812,28 @@ func (s *Server) restJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// The sizes GitHub takes, in characters: of the body of a comment or an issue,
+// and of the title of an issue. The fake answers 422 to a longer one, as
+// GitHub does. (For a comment, GitHub's limit is also reported as 262,144
+// bytes. A body the fake takes is taken under that rule as well.)
+const (
+	MaxBodyChars  = 65536
+	MaxTitleChars = 256
+)
+
+// tooLong answers 422 when text has more than limit characters, and reports
+// whether it did. what names the text in the answer.
+func (s *Server) tooLong(w http.ResponseWriter, what, text string, limit int) bool {
+	if utf8.RuneCountInString(text) <= limit {
+		return false
+	}
+	s.restJSON(w, http.StatusUnprocessableEntity, map[string]any{
+		"message": "Validation Failed",
+		"errors":  []map[string]string{{"code": "custom", "message": fmt.Sprintf("%s is too long (maximum is %d characters)", what, limit)}},
+	})
+	return true
+}
+
 type labelJSON struct {
 	Name string `json:"name"`
 }
@@ -906,6 +929,9 @@ func (s *Server) restAddComment(w http.ResponseWriter, r *http.Request) {
 		s.restError(w, http.StatusUnprocessableEntity, "bad body")
 		return
 	}
+	if s.tooLong(w, "body", in.Body, MaxBodyChars) {
+		return
+	}
 	s.comments[n] = append(s.comments[n], comment{Login, in.Body})
 	s.restJSON(w, http.StatusCreated, newCommentJSON(len(s.comments[n]), s.comments[n][len(s.comments[n])-1]))
 }
@@ -992,6 +1018,9 @@ func (s *Server) restCreateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Title == "" {
 		s.restError(w, http.StatusUnprocessableEntity, "bad body")
+		return
+	}
+	if s.tooLong(w, "title", in.Title, MaxTitleChars) || s.tooLong(w, "body", in.Body, MaxBodyChars) {
 		return
 	}
 	s.mu.Lock()

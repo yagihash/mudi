@@ -117,10 +117,10 @@ func draftLockPath(dir string) string { return filepath.Join(session.Dir(dir), "
 // lockDraft takes the lock. DraftBusy holds it for a moment to look, so a
 // lock that is taken is tried again for a while.
 func lockDraft(dir string) (unlock func(), err error) {
-	if err := os.MkdirAll(session.Dir(dir), 0o755); err != nil {
+	if err := session.MakeDir(dir); err != nil {
 		return nil, fmt.Errorf("runner: %w", err)
 	}
-	f, err := os.OpenFile(draftLockPath(dir), os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(draftLockPath(dir), os.O_CREATE|os.O_RDWR, session.FileMode)
 	if err != nil {
 		return nil, fmt.Errorf("runner: %w", err)
 	}

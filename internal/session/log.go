@@ -98,10 +98,10 @@ func AppendAnswer(worktree string, a Answer) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(Dir(worktree), 0o755); err != nil {
+	if err := MakeDir(worktree); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(AnswersPath(worktree), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(AnswersPath(worktree), os.O_WRONLY|os.O_CREATE|os.O_APPEND, FileMode)
 	if err != nil {
 		return err
 	}

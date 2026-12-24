@@ -115,6 +115,8 @@ func parseMarkup(s string) []run {
 	// whole line (and only when the line has the opener), so that a line full
 	// of markers that never close is read in linear time.
 	var nextBold, nextStrike, spanClose []int
+	var emClose [2][]int // of "_" and of "*"
+	var links *linkEnds
 	hasMarker := func(i int, marker string) bool {
 		return i+1 < len(rs) && rs[i] == rune(marker[0]) && rs[i+1] == rune(marker[1])
 	}
@@ -165,14 +167,24 @@ func parseMarkup(s string) []run {
 			continue
 		case (r == '_' || r == '*') && i+1 < len(rs) && !unicode.IsSpace(rs[i+1]) && rs[i+1] != r &&
 			(r == '*' || i == 0 || !isWordRune(rs[i-1])):
-			if j := closeEm(rs, i+1, r); j > 0 {
+			k := 0
+			if r == '*' {
+				k = 1
+			}
+			if emClose[k] == nil {
+				emClose[k] = emCloses(rs, r)
+			}
+			if j := emClose[k][i+1]; j > 0 {
 				flush()
 				out = append(out, run{text: string(rs[i+1 : j]), kind: kindEm})
 				i = j + 1
 				continue
 			}
 		case r == '!' && i+1 < len(rs) && rs[i+1] == '[':
-			if alt, _, n, ok := parseLink(rs[i+1:], true); ok {
+			if links == nil {
+				links = newLinkEnds(rs)
+			}
+			if alt, _, n, ok := links.parse(rs, i+1, true); ok {
 				flush()
 				text := "image"
 				if alt != "" {
@@ -183,7 +195,10 @@ func parseMarkup(s string) []run {
 				continue
 			}
 		case r == '[':
-			if text, url, n, ok := parseLink(rs[i:], false); ok {
+			if links == nil {
+				links = newLinkEnds(rs)
+			}
+			if text, url, n, ok := links.parse(rs, i, false); ok {
 				flush()
 				out = append(out, run{text: text, kind: kindLink, url: openableURL(url)})
 				i += n
@@ -271,54 +286,92 @@ func codeSpanCloses(ticks []bool) []int {
 
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-// closeEm is the index of the marker that closes an emphasis opened before
-// from, or -1.
-func closeEm(rs []rune, from int, m rune) int {
-	for j := from; j < len(rs); j++ {
-		if rs[j] != m || unicode.IsSpace(rs[j-1]) {
-			continue
+// emCloses returns, for each index from >= 1, the index of the marker m that
+// closes an emphasis whose text starts at from, or -1 (len(rs)+2 entries). A
+// marker closes when it does not follow a space; "_" also not before a letter
+// or digit, and "*" not as the first of "**", which is skipped whole. Where
+// the search goes on from an index depends on that index alone, so the answer
+// for every index is found in one pass from the end, and a line full of
+// markers that never close is read in linear time.
+func emCloses(rs []rune, m rune) []int {
+	n := len(rs)
+	closes := make([]int, n+2)
+	closes[n], closes[n+1] = -1, -1
+	for j := n - 1; j >= 1; j-- {
+		switch {
+		case rs[j] != m || unicode.IsSpace(rs[j-1]):
+			closes[j] = closes[j+1]
+		case m == '_' && j+1 < n && isWordRune(rs[j+1]):
+			closes[j] = closes[j+1]
+		case m == '*' && j+1 < n && rs[j+1] == '*':
+			closes[j] = closes[j+2]
+		default:
+			closes[j] = j
 		}
-		if m == '_' && j+1 < len(rs) && isWordRune(rs[j+1]) {
-			continue
-		}
-		if m == '*' && j+1 < len(rs) && rs[j+1] == '*' {
-			j++
-			continue
-		}
-		return j
 	}
-	return -1
+	if n > 0 {
+		closes[0] = -1 // an emphasis has an opener before its text
+	}
+	return closes
 }
 
-// parseLink reads [text](url) at the start of rs and returns the text, the url
-// and the number of runes it took. The text of a link is not empty; the alt of
-// an image may be.
-func parseLink(rs []rune, image bool) (text, url string, n int, ok bool) {
-	end := -1
-	for j := 1; j < len(rs); j++ {
+// linkEnds is where the parts of a [text](url) can end in a line, found once
+// for the whole line: a line full of "[" that never become links is read in
+// linear time.
+type linkEnds struct {
+	// bracket[j] is the first index >= j of a "]", and stop[j] the first
+	// index >= j of a ")" or a space; -1 when there is none (len(rs)+1
+	// entries).
+	bracket, stop []int
+}
+
+func newLinkEnds(rs []rune) *linkEnds {
+	n := len(rs)
+	l := &linkEnds{bracket: make([]int, n+1), stop: make([]int, n+1)}
+	l.bracket[n], l.stop[n] = -1, -1
+	for j := n - 1; j >= 0; j-- {
+		l.bracket[j], l.stop[j] = l.bracket[j+1], l.stop[j+1]
 		if rs[j] == ']' {
-			end = j
-			break
+			l.bracket[j] = j
+		}
+		if rs[j] == ')' || unicode.IsSpace(rs[j]) {
+			l.stop[j] = j
 		}
 	}
-	if end < 1 || (end < 2 && !image) || end+1 >= len(rs) || rs[end+1] != '(' {
+	return l
+}
+
+// parse reads [text](url) at rs[at:] and returns the text, the url and the
+// number of runes it took. The text of a link is not empty; the alt of an
+// image may be. The url has no space in it.
+func (l *linkEnds) parse(rs []rune, at int, image bool) (text, url string, n int, ok bool) {
+	if at+1 >= len(rs) {
 		return "", "", 0, false
 	}
-	for j := end + 2; j < len(rs); j++ {
-		if rs[j] == ')' {
-			return string(rs[1:end]), string(rs[end+2 : j]), j + 1, true
-		}
-		if unicode.IsSpace(rs[j]) {
-			return "", "", 0, false
-		}
+	end := l.bracket[at+1]
+	if end < 0 || (end == at+1 && !image) || end+1 >= len(rs) || rs[end+1] != '(' {
+		return "", "", 0, false
 	}
-	return "", "", 0, false
+	j := l.stop[end+2]
+	if j < 0 || rs[j] != ')' {
+		return "", "", 0, false
+	}
+	return string(rs[at+1 : end]), string(rs[end+2 : j]), j + 1 - at, true
 }
 
+// maxLinkLen is the longest URL, in bytes, that becomes an OSC 8 link; it is
+// the limit VTE and iTerm2 put on the URL of a link. The URL is written again
+// for every line its text covers, so without a limit one long URL would make
+// the output grow with the square of its length.
+const maxLinkLen = 2083
+
 // openableURL is u when it may become an OSC 8 link, and "" otherwise: only
-// http and https are opened, and nothing that holds a character a terminal
-// would take for part of the sequence.
+// http and https are opened, nothing longer than maxLinkLen, and nothing that
+// holds a character a terminal would take for part of the sequence.
 func openableURL(u string) string {
+	if len(u) > maxLinkLen {
+		return ""
+	}
 	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 		return ""
 	}
@@ -331,35 +384,63 @@ func openableURL(u string) string {
 }
 
 // bareURLLen is the number of runes of the http(s) URL that starts rs, or 0.
-// Punctuation that ends a sentence is not part of it.
+// Punctuation that ends a sentence is not part of it, nor is a ")" that
+// closes a bracket opened before the URL. It reads no further than the URL: a
+// line of words that only start like one is read in linear time.
 func bareURLLen(rs []rune) int {
-	rest := string(rs)
-	prefix := ""
-	switch {
-	case strings.HasPrefix(rest, "https://"):
-		prefix = "https://"
-	case strings.HasPrefix(rest, "http://"):
-		prefix = "http://"
-	default:
+	prefix := 0
+	for _, p := range []string{"https://", "http://"} {
+		if hasRunePrefix(rs, p) {
+			prefix = len(p)
+			break
+		}
+	}
+	if prefix == 0 {
 		return 0
 	}
-	n := 0
+	// The brackets are counted once, and the count follows the end as it
+	// moves back, so a URL that ends in many ")" is not counted again for
+	// each of them.
+	n, open, closed := 0, 0, 0
 	for n < len(rs) && !unicode.IsSpace(rs[n]) {
+		switch rs[n] {
+		case '(':
+			open++
+		case ')':
+			closed++
+		}
 		n++
 	}
-	for n > len(prefix) {
+	for n > prefix {
 		last := rs[n-1]
-		if strings.ContainsRune(".,;:!?'\"", last) ||
-			(last == ')' && strings.Count(string(rs[:n]), "(") < strings.Count(string(rs[:n]), ")")) {
+		if last == ')' && open < closed {
+			closed--
+			n--
+			continue
+		}
+		if strings.ContainsRune(".,;:!?'\"", last) {
 			n--
 			continue
 		}
 		break
 	}
-	if n <= len(prefix) {
+	if n <= prefix {
 		return 0
 	}
 	return n
+}
+
+// hasRunePrefix reports whether rs starts with the ASCII text p.
+func hasRunePrefix(rs []rune, p string) bool {
+	if len(rs) < len(p) {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		if rs[i] != rune(p[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // glyph is one grapheme of a text to lay out.

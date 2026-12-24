@@ -42,8 +42,10 @@ func (s Section) String() string {
 // yet (Issue.PRDone), whatever it ended with: it waits for a merge. Without
 // such a pull request it is On hold when it waits for something else (onHold).
 // Otherwise it is In review when it opened pull requests and a sub-issue is
-// still open, and Done when not. Failed and Stopped stay In progress, and a
-// rejected plan is Done.
+// still open, or when it reported pull requests that no sub-issue leads to
+// (UntrackedPRs: mudi can not see them merge, so it does not call the work
+// done or remove its worktree), and Done when not. Failed and Stopped stay In
+// progress, and a rejected plan is Done.
 func SectionOf(i Issue) Section {
 	switch s := i.session(); s.Kind() {
 	case KindNotStarted:
@@ -69,6 +71,9 @@ func SectionOf(i Issue) Section {
 		}
 		if o == PRsOpened {
 			if closed, total := i.SubCounts(); closed < total {
+				return InReview
+			}
+			if len(UntrackedPRs(i)) > 0 {
 				return InReview
 			}
 		}

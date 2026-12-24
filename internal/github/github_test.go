@@ -341,13 +341,65 @@ func TestListIssuesBrokenResponse(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %q, want it to contain %q", err, tt.want)
 			}
-			if got != nil {
-				t.Errorf("got %v with the error", got)
+			// The one issue of the answer is never returned. When the answer
+			// to the second query does not fit the question as a whole there
+			// is no list; otherwise the issue is left out of a list.
+			var leftOut *github.LeftOutError
+			whole := strings.HasPrefix(tt.want, "asked for")
+			if len(got) != 0 || (got == nil) != whole || errors.As(err, &leftOut) == whole {
+				t.Errorf("got %v, %T; a failed read = %v", got, err, whole)
 			}
 			if n := len(fake.SubIssueReads()); (n > 0) != (tt.subs != "") {
 				t.Errorf("%d reads of sub-issues", n)
 			}
 		})
+	}
+}
+
+// One issue that can not be read whole does not take the others with it: they
+// are returned, in their order, with an error that names the one left out.
+func TestListIssuesLeavesOutWhatItCanNotReadAndKeepsTheRest(t *testing.T) {
+	many := githubtest.Issue{Number: 2, Title: "many", URL: "https://github.com/o/r/issues/2"}
+	for n := 100; n <= 150; n++ { // one more than mudi reads
+		many.SubIssues = append(many.SubIssues, githubtest.SubIssue{Number: n, Title: "s", State: githubtest.IssueOpen})
+	}
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(
+		githubtest.Issue{Number: 1, Title: "one", URL: "https://github.com/o/r/issues/1",
+			SubIssues: []githubtest.SubIssue{{Number: 9, Title: "s", State: githubtest.IssueOpen}}},
+		many,
+		githubtest.Issue{Number: 3, Title: "three", URL: "https://github.com/o/r/issues/3"},
+	)
+	got, err := client(t, fake).ListIssues(context.Background(), repo, "is:open")
+	var leftOut *github.LeftOutError
+	if !errors.As(err, &leftOut) || len(leftOut.Unwrap()) != 1 {
+		t.Fatalf("err = %v, want one issue left out", err)
+	}
+	if want := "left out of the list: issue #2: 51 sub-issues, more than the 50 mudi reads"; err.Error() != want {
+		t.Errorf("err = %q, want %q", err, want)
+	}
+	if len(got) != 2 || got[0].Number != 1 || len(got[0].SubIssues) != 1 || got[1].Number != 3 {
+		t.Errorf("got %+v, want issues 1 (with its sub-issue) and 3", got)
+	}
+}
+
+// One read can both leave an issue out and be cut: the two errors come
+// together, each found with errors.As, with the issues that were read.
+func TestListIssuesCutAndLeftOutAtOnce(t *testing.T) {
+	issues := many(101)
+	for n := 200; n <= 250; n++ { // one more than mudi reads
+		issues[4].SubIssues = append(issues[4].SubIssues, githubtest.SubIssue{Number: n, Title: "s", State: githubtest.IssueOpen})
+	}
+	fake := githubtest.New(t, "o/r")
+	fake.SetIssues(issues...)
+	got, err := client(t, fake).ListIssues(context.Background(), repo, "is:open")
+	var leftOut *github.LeftOutError
+	var more *github.MoreMatchesError
+	if !errors.As(err, &leftOut) || !errors.As(err, &more) {
+		t.Fatalf("err = %v, want a LeftOutError and a MoreMatchesError", err)
+	}
+	if len(got) != 99 {
+		t.Errorf("got %d issues, want the first 100 without the one left out", len(got))
 	}
 }
 

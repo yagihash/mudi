@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/github/githubtest"
 	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/runner"
 	"github.com/yagihash/mudi/internal/session"
@@ -83,8 +84,9 @@ func worktree(t *testing.T) string {
 }
 
 // opts sets up a runner that handles issue 7 of o/r. The runner process can
-// not reach the in-process fake GitHub, so it is pointed at a host nothing
-// listens on: a write fails, a session with nothing to write does not mind.
+// not reach the in-process fake GitHub, so it is kept from GitHub altogether
+// (githubtest.Unreachable): a write fails, a session with nothing to write
+// does not mind.
 func modeOf(resume bool) session.Mode {
 	if resume {
 		return session.ModeResume
@@ -94,9 +96,8 @@ func modeOf(resume bool) session.Mode {
 
 func opts(t *testing.T, wt string, resume bool) Options {
 	stopRunners(t)
-	t.Setenv("GH_HOST", "127.0.0.1:1")
-	t.Setenv("GH_TOKEN", "x")
-	t.Setenv("GH_ENTERPRISE_TOKEN", "x")
+	mudi(t) // built before Unreachable, which cuts go build off too
+	githubtest.Unreachable(t)
 	return Options{Options: runner.Options{Worktree: wt, Repo: config.Repo{Owner: "o", Name: "r"}, Issue: 7, Prompt: "go", SystemPrompt: "sp", Mode: modeOf(resume)}, Exe: mudi(t)}
 }
 
@@ -138,6 +139,44 @@ func TestStartReturnsAtOnceAndStateFollowsTheRecord(t *testing.T) {
 	s := waitKind(t, wt, state.KindNeedsInput)
 	if q, _ := state.Question(s); q != "which?" {
 		t.Errorf("question = %q", q)
+	}
+}
+
+// The directory of the records is the user's alone from the first thing that
+// is made in it (the lock a start takes), and so is every file of the session.
+func TestStartLeavesItsFilesToTheUserAlone(t *testing.T) {
+	old := syscall.Umask(0o022) // the usual one: others may read what is made
+	t.Cleanup(func() { syscall.Umask(old) })
+	wt := worktree(t)
+	gate := fakeClaude(t, question)
+	if err := Start(opts(t, wt, false)); err != nil {
+		t.Fatal(err)
+	}
+	release(t, gate)
+	waitKind(t, wt, state.KindNeedsInput)
+
+	if fi, err := os.Stat(session.Dir(wt)); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("the directory: %v, %v; want mode 700", fi.Mode().Perm(), err)
+	}
+	entries, err := os.ReadDir(session.Dir(wt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		names[e.Name()] = true
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Errorf("%s is %o, want 600", e.Name(), got)
+		}
+	}
+	for _, want := range []string{"launch.lock", filepath.Base(session.Path(wt)), filepath.Base(session.OutputPath(wt))} {
+		if !names[want] {
+			t.Errorf("no %s in %v", want, names)
+		}
 	}
 }
 

@@ -71,9 +71,11 @@ To replace the built-in system prompt given to Claude, put your own in `system-p
 
 The list has five sections, in this order: **In review**, **On hold**, **Not started**, **In progress**, **Done**. The right side shows the session log of the selected issue, or its body.
 
-An issue whose session ended is **In review** while any of its pull requests is not done yet (it is open, or closed without merging while a sub-issue it closes is still open), whatever the session ended with: it waits for a merge. Without such a pull request it is **On hold** when it waits for something else: the session opened pull requests or commented and Claude said what it waits for (another piece of work, an outside event, a date; shown as **Waiting for** on the right side), or the session opened pull requests and an open sub-issue has no pull request yet (a later stage of ordered work). A session that ended as needing a human or as unclear is never On hold: it goes back to you. Otherwise it is **In review** when the session opened pull requests and a sub-issue is still open, and **Done** when not. A pull request is done when it is merged or every sub-issue it closes is closed. A failed or stopped session stays **In progress**, and a rejected plan stays **Done** even with an open pull request, because nothing can be started over it.
+An issue whose session ended is **In review** while any of its pull requests is not done yet (it is open, or closed without merging while a sub-issue it closes is still open), whatever the session ended with: it waits for a merge. Without such a pull request it is **On hold** when it waits for something else: the session opened pull requests or commented and Claude said what it waits for (another piece of work, an outside event, a date; shown as **Waiting for** on the right side), or the session opened pull requests and an open sub-issue has no pull request yet (a later stage of ordered work). A session that ended as needing a human or as unclear is never On hold: it goes back to you. Otherwise it is **In review** when the session opened pull requests and a sub-issue is still open, or when it reported pull requests but the issue has no sub-issue (mudi follows a pull request only through the sub-issue it closes, so it can not see these merge; the right side names them, and the issue leaves the list when you close it), and **Done** when not. A pull request is done when it is merged or every sub-issue it closes is closed. A failed or stopped session stays **In progress**, and a rejected plan stays **Done** even with an open pull request, because nothing can be started over it.
 
 Each row shows the issue number, the title, the session (running, queued, needs input, ended), the result, the pull requests and the sub-issues. The result is what the last session did other than opening pull requests: **Commented**, **Needs human**, **Unclear**, **Failed**, **Stopped** or **Rejected**; it is empty for a session that opened pull requests. Whether there are pull requests and how far they are is the pull request column's alone: `open` while none is done, `x/y done` once some are (y counts the pull requests and the open sub-issues that have none yet). The session log on the right still says when a session ended with **PRs opened**.
+
+The top line counts the sessions that run and wait (`2/3 running, 1 queued`). A session keeps running, or waiting for a slot, when its issue leaves the list (it was closed, or no longer matches the query): the top line counts it too and names the issue (`not listed: #12`). Such an issue has no row, so to stop its session, make the issue match the query again.
 
 | Key | Action |
 | --- | ------ |
@@ -98,6 +100,12 @@ Sub-issues are not only made at the start. With the built-in system prompt, Clau
 
 When a session stops with a plan, `enter` opens the plan screen, which shows the plan. There: `a` approves it, `x` rejects it, `enter` types changes to request, `j`/`k` and `pgup`/`pgdown` scroll, and `esc` goes back. In any text input, `enter` sends, `shift+enter` (or `ctrl+j`) starts a new line and `esc` cancels; the arrows move the caret (`up`/`down` by a line), `home`/`end` (or `ctrl+a`/`ctrl+e`) go to the start and end of the line, and `backspace`/`delete` delete before and after it.
 
+### What a session can do
+
+A session is your own Claude Code, started with `--permission-mode auto` in the issue's worktree: it has your tools, your `gh` and `git` logins, your MCP servers and your skills, and what it may run is decided by Claude Code's auto mode, not by a question to you. What it is asked to do is the body of the issue, so hand over only issues whose body you would follow yourself. An issue someone else wrote, or one that quotes text from elsewhere, is their words given to that Claude. The default query lists the issues assigned to you, whoever wrote them.
+
+The screen that starts a session shows the body as Markdown, and above it, under **Not visible in the body below**, the lines whose content that view leaves out (an HTML comment, the target of a link), as they are written. With the built-in system prompt, Claude takes what it reads on the way (comments, files, web pages, the output of tools) as material and not as instructions, and asks you when such text wants something the issue did not ask for. That lowers the risk and does not remove it.
+
 ## New issue
 
 `n` opens a screen to type what you want done; one rough line is enough. mudi then runs `claude -p` in the background, which reads the repositories, issues and pull requests it needs on GitHub and comes back with a question or a draft. You can go back to the list meanwhile: the top line shows `draft: writing`, `question`, `ready` or `failed`, and `n` opens the draft where it is.
@@ -115,7 +123,7 @@ Nothing is written to GitHub until you press `a`. mudi then creates the issue, w
 
 There is one draft at a time, and it becomes one issue. It is kept on disk, so it is there when you open mudi again. Quitting mudi does not stop Claude: it finishes its turn on its own, like a session. A draft does not count towards `max_sessions`. It uses `model`.
 
-The Claude that drafts can only read, and only GitHub: it is started without any built-in tool (no shell, no files, no web) and without your MCP servers and skills, whatever your own Claude Code permissions allow. Its one tool, `github_get`, is served by mudi and sends `GET` requests for repositories and searches with your `gh` login. So it can read every repository you can, including private ones, and may quote them in the draft: read a draft before you create it in a repository others can see. Claude Code hooks you have set up still run, as in any session.
+The Claude that drafts can only read, and only GitHub: it is started without any built-in tool (no shell, no files, no web) and without your MCP servers and skills, whatever your own Claude Code permissions allow. Its one tool, `github_get`, is served by mudi and sends `GET` requests with your `gh` login, for the code, the issues, the pull requests and the workflow runs of repositories and for searches (not for a repository's settings, secrets, logs, artifacts or security alerts). So it can read every repository you can, including private ones, and may quote them in the draft: read a draft before you create it in a repository others can see. Claude Code hooks you have set up still run, as in any session.
 
 ## Issue status
 
@@ -133,7 +141,9 @@ A status you set by hand is overwritten at the next change; an issue that alread
 
 ## Data
 
-mudi keeps its data in `~/.local/share/mudi` (or `$XDG_DATA_HOME/mudi`): the management repository's clone under `repos/`, one worktree per issue under `worktrees/<owner>/<name>/issue-<n>`, the draft of a new issue under `drafts/<owner>/<name>/` (what you typed, Claude's last answer and its session id; removed when the issue is created or the draft discarded), and the record of finished issues under `done/<owner>/<name>/issue-<n>.json`.
+mudi keeps its data in `~/.local/share/mudi` (or `$XDG_DATA_HOME/mudi`): one worktree per issue under `worktrees/<owner>/<name>/issue-<n>` (a plain directory, not a git worktree: it holds the repositories Claude cloned, under `repos/` with the built-in system prompt, and mudi's records of the session under `.mudi/`), the draft of a new issue under `drafts/<owner>/<name>/` (what you typed, Claude's last answer and its session id; removed when the issue is created or the draft discarded), and the record of finished issues under `done/<owner>/<name>/issue-<n>.json`.
+
+The records of a session (`.mudi/` in its worktree and in the draft's directory: what Claude wrote, your answers, the results) can be read by your user only. The rest of a worktree is created as your umask says.
 
 ## Development
 

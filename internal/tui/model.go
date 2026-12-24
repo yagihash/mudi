@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -17,8 +18,22 @@ import (
 
 // Lister reads the issues to show. The real one wraps board.List; the model
 // never touches GitHub or a worktree itself. Like board.List, it may return
-// issues and an error together (some records could not be read).
+// issues and an error together (some records could not be read). The issues
+// are then the list, also when there are none: only a *NoListError says that
+// there is no list.
 type Lister func(ctx context.Context) ([]state.Issue, error)
+
+// NoListError is what a Lister returns when it has no list of issues at all:
+// the list could not be read, and there is none from an earlier read either.
+// The screen keeps the list it has then. An error of any other kind comes
+// with the list, and no issues with such an error is a list without issues:
+// taking it for a read that failed would leave issues on the screen that are
+// no longer listed.
+type NoListError struct{ Err error }
+
+func (e *NoListError) Error() string { return e.Err.Error() }
+
+func (e *NoListError) Unwrap() error { return e.Err }
 
 // loadKind is why a read was started.
 type loadKind int
@@ -67,6 +82,16 @@ type loadedMsg struct {
 	err    error
 	kind   loadKind
 	draft  state.Draft
+	// unlisted is set when the read gave a list to compare with.
+	unlisted    Unlisted
+	hasUnlisted bool
+}
+
+// Unlisted is the issues that have a session but are not in the list: they
+// were closed, or no longer match the query. Their sessions go on, and take
+// slots, where no row shows them.
+type Unlisted struct {
+	Running, Queued []int // issue numbers
 }
 
 // Options is what the screen shows besides the issues.
@@ -81,6 +106,10 @@ type Options struct {
 	Log func(state.Issue) ([]sessionlog.Entry, error)
 	// Actions does what enter and o ask for; nil means they do nothing.
 	Actions Actions
+	// Unlisted finds the sessions of issues that are not among listed; nil
+	// means none are looked for. It is called after each read that gave a
+	// list.
+	Unlisted func(listed []state.Issue) (Unlisted, error)
 	// Drafts is the draft of a new issue; nil means n does nothing.
 	Drafts Drafts
 	// Now is the clock; nil means time.Now.
@@ -131,6 +160,8 @@ type Model struct {
 	ticking bool
 
 	readFailed bool // the message on the screen is that the last read failed
+	// unlisted is the sessions of issues that are not in issues.
+	unlisted Unlisted
 
 	// termWidth and termHeight are the terminal's size, 0 until it has told;
 	// width and height are what is left inside the margin (see margins).
@@ -155,7 +186,7 @@ func (m Model) Init() tea.Cmd { return m.read(loadAuto) }
 
 // read is the command of a read of the issues.
 func (m Model) read(kind loadKind) tea.Cmd {
-	list, drafts := m.list, m.opts.Drafts
+	list, drafts, unlisted := m.list, m.opts.Drafts, m.opts.Unlisted
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 		defer cancel()
@@ -164,6 +195,13 @@ func (m Model) read(kind loadKind) tea.Cmd {
 		}
 		issues, err := list(ctx)
 		msg := loadedMsg{issues: issues, err: err, kind: kind}
+		// Only a read without an error is known to be the whole list: after
+		// any other, what the screen had stays.
+		if unlisted != nil && err == nil {
+			if u, uerr := unlisted(issues); uerr == nil {
+				msg.unlisted, msg.hasUnlisted = u, true
+			}
+		}
 		if drafts != nil {
 			msg.draft = drafts.Load()
 		}
@@ -208,7 +246,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m = m.resized(msg.Width, msg.Height)
 	case loadedMsg:
-		m, logCmd := m.withDraft(msg.draft).loaded(msg)
+		m, logCmd := m.withDraft(msg.draft).withUnlisted(msg).loaded(msg)
 		m, next := m.afterLoad()
 		return m, tea.Batch(logCmd, next)
 	case logMsg:
@@ -275,10 +313,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// withUnlisted takes the sessions of issues that are not listed, from a read
+// that looked for them.
+func (m Model) withUnlisted(msg loadedMsg) Model {
+	if msg.hasUnlisted {
+		m.unlisted = msg.unlisted
+	}
+	return m
+}
+
 // loaded takes the result of a read. The cursor stays on the same issue when
 // it is still there.
 func (m Model) loaded(msg loadedMsg) (Model, tea.Cmd) {
-	if msg.err != nil && len(msg.issues) == 0 {
+	var noList *NoListError
+	if errors.As(msg.err, &noList) {
 		// A read that failed whole says nothing about the issues: the list the
 		// screen had stays, and the error goes to the message line.
 		m.readFailed = true

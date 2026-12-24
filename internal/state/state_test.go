@@ -481,3 +481,52 @@ func TestWaitingFor(t *testing.T) {
 		t.Error("EndedWaiting accepted an unknown outcome")
 	}
 }
+
+func reportingSession(t *testing.T, o Outcome, what string, urls ...string) Session {
+	t.Helper()
+	s, err := EndedReporting(o, what, urls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// A session that ended with pull requests the issue has no sub-issue for is
+// In review, not Done: mudi sees a pull request only through a sub-issue, so
+// it can not know that these are merged, and Done would remove the worktree.
+// With a sub-issue the issue is judged by its sub-issues, as before, and any
+// other outcome does not count the URLs.
+func TestReportedPullRequestsWithoutSubIssueKeepTheIssueInReview(t *testing.T) {
+	const u = "https://github.com/o/app/pull/7"
+	merged := []SubIssue{{Number: 2, Closed: true, ClosedBy: &PR{URL: "m", State: PRMerged}}}
+	closedByHand := []SubIssue{{Number: 2, Closed: true}}
+	for _, c := range []struct {
+		name string
+		s    Session
+		subs []SubIssue
+		sec  Section
+		act  Action
+		n    int
+	}{
+		{"reported, no sub-issue", reportingSession(t, PRsOpened, "", u, u+"0"), nil, InReview, ActionRequestFix, 2},
+		{"reported and waiting, no sub-issue", reportingSession(t, PRsOpened, "a release", u), nil, OnHold, ActionRequestFix, 1},
+		{"reported nothing, no sub-issue", reportingSession(t, PRsOpened, ""), nil, Done, ActionRestart, 0},
+		{"reported, the sub-issue's pull request is merged", reportingSession(t, PRsOpened, "", u), merged, Done, ActionRestart, 0},
+		{"reported, the sub-issue was closed by hand", reportingSession(t, PRsOpened, "", u), closedByHand, Done, ActionRestart, 0},
+		{"commented with URLs", reportingSession(t, Commented, "", u), nil, Done, ActionRestart, 0},
+	} {
+		i := Issue{Number: 1, Session: c.s, SubIssues: c.subs}
+		if got := SectionOf(i); got != c.sec {
+			t.Errorf("%s: section = %v, want %v", c.name, got, c.sec)
+		}
+		if got := EnterAction(i); got != c.act {
+			t.Errorf("%s: action = %v, want %v", c.name, got, c.act)
+		}
+		if got := UntrackedPRs(i); len(got) != c.n {
+			t.Errorf("%s: untracked = %q, want %d", c.name, got, c.n)
+		}
+	}
+	if got := UntrackedPRs(Issue{Number: 1}); got != nil {
+		t.Errorf("not started: untracked = %q", got)
+	}
+}

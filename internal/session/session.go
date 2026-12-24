@@ -297,6 +297,37 @@ func (r Record) Answer() AnswerRun {
 // Dir is the directory holding the records of a worktree.
 func Dir(worktree string) string { return filepath.Join(worktree, ".mudi") }
 
+// FileMode is the mode of the files in Dir: they are the user's alone, like
+// the directory (see MakeDir).
+const FileMode = 0o600
+
+// MakeDir makes Dir(worktree), for the user alone. It holds what claude wrote
+// of a session (the files it read, the commands it ran and what they
+// printed), the user's answers and the result, which may be of a private
+// repository: another user of the machine has no business in it. A directory
+// that an earlier mudi left open to others is closed too. The worktree itself
+// is made as any directory is: what is in it is up to the session.
+func MakeDir(worktree string) error {
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		return err
+	}
+	dir := Dir(worktree)
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("session: %s is not a directory", dir)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		return os.Chmod(dir, 0o700)
+	}
+	return nil
+}
+
 // StopPath is the file whose presence asks the runner of a worktree to stop
 // its session (see RequestStop).
 func StopPath(worktree string) string { return filepath.Join(Dir(worktree), "stop") }
@@ -307,10 +338,10 @@ func StopPath(worktree string) string { return filepath.Join(Dir(worktree), "sto
 // runner's pid, so a pid that was recycled by an unrelated process is never
 // signalled.
 func RequestStop(worktree string) error {
-	if err := os.MkdirAll(Dir(worktree), 0o755); err != nil {
+	if err := MakeDir(worktree); err != nil {
 		return err
 	}
-	return os.WriteFile(StopPath(worktree), nil, 0o644)
+	return os.WriteFile(StopPath(worktree), nil, FileMode)
 }
 
 // StopRequested reports whether a stop of the session of worktree is asked
@@ -439,10 +470,10 @@ func Save(worktree string, r Record) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(Dir(worktree), 0o755); err != nil {
+	if err := MakeDir(worktree); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(Dir(worktree), ".session-*.tmp")
+	tmp, err := os.CreateTemp(Dir(worktree), ".session-*.tmp") // made with FileMode
 	if err != nil {
 		return err
 	}
