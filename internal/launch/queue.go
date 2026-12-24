@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/yagihash/mudi/internal/config"
+	"github.com/yagihash/mudi/internal/result"
 	"github.com/yagihash/mudi/internal/session"
 	"github.com/yagihash/mudi/internal/workspace"
 )
@@ -45,6 +46,12 @@ func (q Queue) now() time.Time {
 // what it has; nothing of the new request is sent.
 var ErrAlreadyQueued = errors.New("a different request is already queued for this issue")
 
+// ErrNoSlot is returned for a result that waits to be written and proposes
+// sub-issues, while Max sessions already run: writing it creates the
+// sub-issues and then runs claude again, which needs a slot. The record is
+// left as it is, so asking again when a session has ended writes it.
+var ErrNoSlot = errors.New("the result proposes sub-issues, and claude runs again once they are created: no session slot is free now, retry when a session has ended")
+
 // Begin starts (or resumes, as o.Mode says; it also says whether o.Prompt is
 // the user's answer) the session of issue n. When Max sessions already run it records
 // the request as queued instead and returns queued = true. Asking again for
@@ -58,7 +65,9 @@ func (q Queue) Begin(n int, o Options) (queued bool, err error) {
 
 // Retry runs the failed session of issue n again like Begin starts one: it
 // waits in the queue when Max sessions already run, keeping the answer it was
-// run for. o.Mode is decided by session.RetryMode. o.Worktree is ignored.
+// run for. A result that was not written is written without waiting, unless
+// writing it runs claude again (ErrNoSlot). o.Mode is decided by
+// session.RetryMode. o.Worktree is ignored.
 func (q Queue) Retry(n int, o Options) (queued bool, err error) {
 	return q.act(n, func(prev session.Record, hasPrev bool) (Options, error) {
 		var err error
@@ -148,10 +157,25 @@ func (q Queue) place(o Options, prev session.Record, hasPrev bool) (queued bool,
 			return true, nil
 		}
 		return false, ErrAlreadyQueued
-	case hasPrev && live(prev), hasPrev && prev.State() == session.Finished:
-		// A live session of this issue is not queued: the start reports it. A
-		// result that was not written is written again without claude, so it
-		// takes no slot for long and queueing it would lose the result.
+	case hasPrev && live(prev):
+		// A live session of this issue is not queued: the start reports it.
+		return false, startLocked(o, prev, hasPrev, false)
+	case hasPrev && prev.State() == session.Finished:
+		// A result that was not written is written again without claude, so it
+		// takes no slot for long and queueing it would lose the result. Proposed
+		// sub-issues are the exception: once they are created the runner
+		// resumes claude in the same process, which is a session like any
+		// other. It can not wait as a queued record, which would not hold the
+		// result, so it is refused while no slot is free, and the result stays.
+		if _, subs := prev.Result().(result.SubIssues); subs {
+			running, err := q.running()
+			if err != nil {
+				return false, err
+			}
+			if running >= q.Max {
+				return false, ErrNoSlot
+			}
+		}
 		return false, startLocked(o, prev, hasPrev, false)
 	}
 	if hasPrev && prev.State() == session.Rejected {

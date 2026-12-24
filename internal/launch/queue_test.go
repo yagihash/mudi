@@ -360,6 +360,43 @@ func TestRetryAtTheLimitWaitsAndKeepsWhatTheRetryNeeds(t *testing.T) {
 	}
 }
 
+// Proposed sub-issues that were not created are created by a retry, and then
+// claude is resumed in the same runner (runner's
+// TestSubIssueFailureIsRetriedWithoutDoublingAnything). So that retry needs a
+// slot: at the limit it is refused and the result is kept, and it starts once
+// a session has ended.
+func TestRetryOfUncreatedSubIssuesKeepsToTheLimit(t *testing.T) {
+	e := newQueueEnv(t, done)
+	q := e.queue(1)
+	e.begin(q, 1, "go", false)
+	proposed := result.SubIssues{Issues: []result.SubIssue{{Title: "a", Body: "b"}}}
+	wf, err := session.NewWriteFailed("sid", session.OutputPath(e.wt(2)), proposed, "github down")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(e.wt(2), 0o755)
+	if err := session.Save(e.wt(2), wf); err != nil {
+		t.Fatal(err)
+	}
+	before := touch(e.wt(2))
+	o := Options{Options: runner.Options{Prompt: "again", SystemPrompt: "sp"}}
+	if queued, err := q.Retry(2, o); !errors.Is(err, ErrNoSlot) || queued {
+		t.Fatalf("Retry at the limit = %v, %v; want ErrNoSlot", queued, err)
+	}
+	got, _, _ := session.Load(e.wt(2))
+	if _, subs := got.Result().(result.SubIssues); touch(e.wt(2)) != before || got.State() != session.Finished || !subs || got.PID() != 0 {
+		t.Fatalf("the record changed: %v, pid %d, result %+v", got.State(), got.PID(), got.Result())
+	}
+	if started, err := q.Fill(); err != nil || len(started) != 0 {
+		t.Errorf("Fill = %v, %v; want nothing started", started, err)
+	}
+
+	e.finish(1)
+	if queued, err := q.Retry(2, o); err != nil || queued {
+		t.Fatalf("Retry with a free slot = %v, %v; want started", queued, err)
+	}
+}
+
 func TestAWorktreeLockDoesNotHoldUpTheQueueOfOtherIssues(t *testing.T) {
 	e := newQueueEnv(t, done)
 	q := e.queue(3)
