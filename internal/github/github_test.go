@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -400,6 +401,57 @@ func TestListIssuesCutAndLeftOutAtOnce(t *testing.T) {
 	}
 	if len(got) != 99 {
 		t.Errorf("got %d issues, want the first 100 without the one left out", len(got))
+	}
+}
+
+// GitHub charges the read of the sub-issues for how many it asks for of each
+// issue, not for what comes back. So it asks for as many as the search just
+// counted for the issue that has the most, not for the most mudi reads.
+func TestListIssuesAsksForAsManySubIssuesAsThereAre(t *testing.T) {
+	with := func(num, subs int) githubtest.Issue {
+		is := githubtest.Issue{Number: num, Title: "t", URL: "https://github.com/o/r/issues/" + strconv.Itoa(num)}
+		for n := 0; n < subs; n++ {
+			is.SubIssues = append(is.SubIssues, githubtest.SubIssue{Number: 100*num + n, Title: "s", State: githubtest.IssueOpen})
+		}
+		return is
+	}
+	for _, tt := range []struct {
+		name   string
+		issues []githubtest.Issue
+		after  []githubtest.Issue // what GitHub has once the search is answered; nil: the same
+		firsts []int
+		subs   []int // of each issue returned
+	}{
+		{"the most of the issues", []githubtest.Issue{with(1, 1), with(2, 3), with(3, 0)}, nil, []int{3}, []int{1, 3, 0}},
+		{"none has any: no read", []githubtest.Issue{with(1, 0)}, nil, nil, []int{0}},
+		{"as many as mudi reads", []githubtest.Issue{with(1, 50)}, nil, []int{50}, []int{50}},
+		{"more than mudi reads is not asked for", []githubtest.Issue{with(1, 51), with(2, 1)}, nil, []int{50}, []int{1}},
+		{"one got more since the search: read again with the most",
+			[]githubtest.Issue{with(1, 1), with(2, 2)}, []githubtest.Issue{with(1, 4), with(2, 2)}, []int{2, 50}, []int{4, 2}},
+		{"one got fewer: no second read", []githubtest.Issue{with(1, 3)}, []githubtest.Issue{with(1, 1)}, []int{3}, []int{1}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := githubtest.New(t, "o/r")
+			fake.SetIssues(tt.issues...)
+			if tt.after != nil {
+				fake.AfterIssueList(func() { fake.SetIssues(tt.after...) })
+			}
+			got, err := client(t, fake).ListIssues(context.Background(), repo, "is:open")
+			var leftOut *github.LeftOutError
+			if err != nil && !errors.As(err, &leftOut) {
+				t.Fatal(err)
+			}
+			if firsts := fake.SubIssueFirsts(); !reflect.DeepEqual(firsts, tt.firsts) {
+				t.Errorf("asked for %v sub-issues of an issue, want %v", firsts, tt.firsts)
+			}
+			var subs []int
+			for _, is := range got {
+				subs = append(subs, len(is.SubIssues))
+			}
+			if !reflect.DeepEqual(subs, tt.subs) {
+				t.Errorf("sub-issues of the issues = %v, want %v", subs, tt.subs)
+			}
+		})
 	}
 }
 

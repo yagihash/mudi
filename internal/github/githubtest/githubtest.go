@@ -103,6 +103,7 @@ type Server struct {
 	issues     []Issue
 	searches   []string
 	subReads   [][]int // the issues of each read of sub-issues, in order
+	subFirsts  []int   // how many sub-issues each of those reads asked for of an issue
 	afterList  func()  // called once, after the next issue list is answered
 	raw        map[string]string
 	labels     map[int]map[string]bool
@@ -293,6 +294,15 @@ func (s *Server) SubIssueReads() [][]int {
 	return slices.Clone(s.subReads)
 }
 
+// SubIssueFirsts returns how many sub-issues of an issue each MudiSubIssues
+// query asked for (first:), in order. GitHub charges a query for that number
+// times the issues asked about.
+func (s *Server) SubIssueFirsts() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.subFirsts)
+}
+
 // AfterIssueList makes the fake call f once, after it made its next answer to
 // MudiIssueList and before it sends it. A test uses it to change the state
 // between the issue list and the read of the sub-issues.
@@ -337,6 +347,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	if m[1] == OpSubIssues {
 		// Recorded even when the answer is a raw one.
 		s.subReads = append(s.subReads, issueNumbers(req.Variables["ids"]))
+		first, _ := req.Variables["first"].(float64)
+		s.subFirsts = append(s.subFirsts, int(first))
 	}
 	if m[1] == OpIssueList {
 		// no:parent-issue is silently ignored by the other search types.
@@ -358,7 +370,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		q, _ := req.Variables["q"].(string)
 		s.writeJSON(w, s.issueList(q))
 	case OpSubIssues:
-		data, errs := s.subIssues(issueNumbers(req.Variables["ids"]))
+		first, ok := req.Variables["first"].(float64)
+		if !ok || first < 1 || first > 100 || !strings.Contains(req.Query, "subIssues(first: $first)") {
+			s.fail(w, http.StatusBadRequest, "githubtest: the sub-issues must be asked for with first: $first between 1 and 100, got %v", req.Variables["first"])
+			return
+		}
+		data, errs := s.subIssues(issueNumbers(req.Variables["ids"]), int(first))
 		w.Header().Set("Content-Type", "application/json")
 		out := map[string]any{"data": data}
 		if len(errs) > 0 {
@@ -489,7 +506,7 @@ func (s *Server) issueList(q string) any {
 
 // subIssues answers the sub-issues of the issues with the given numbers, in
 // that order. As on GitHub, an unknown issue is null and comes with an error.
-func (s *Server) subIssues(numbers []int) (data any, errs []map[string]string) {
+func (s *Server) subIssues(numbers []int, first int) (data any, errs []map[string]string) {
 	nodes := []*subIssuesNode{}
 	for _, num := range numbers {
 		i := slices.IndexFunc(s.issues, func(is Issue) bool { return is.Number == num })
@@ -502,6 +519,8 @@ func (s *Server) subIssues(numbers []int) (data any, errs []map[string]string) {
 		n := &subIssuesNode{ID: nodeID(num)}
 		n.SubIssues.Nodes = s.subNodes(s.issues[i])
 		n.SubIssuesSummary.Total = len(n.SubIssues.Nodes)
+		// Like GitHub, it gives the first ones asked for and the whole total.
+		n.SubIssues.Nodes = n.SubIssues.Nodes[:min(first, len(n.SubIssues.Nodes))]
 		nodes = append(nodes, n)
 	}
 	return map[string]any{"nodes": nodes}, errs

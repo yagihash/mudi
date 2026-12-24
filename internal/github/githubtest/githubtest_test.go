@@ -55,14 +55,17 @@ func TestIssueListFromState(t *testing.T) {
 	check("query MudiIssueList($q: String!) { search(type: ISSUE_ADVANCED, query: $q) }", map[string]any{"q": "repo:o/r is:open"},
 		`{"data":{"search":{"issueCount":1,"nodes":[{"__typename":"Issue","id":"I_1","number":1,"title":"t","body":"b","url":"u1",`+
 			`"subIssuesSummary":{"total":2},"subIssues":{"totalCount":2}}],"pageInfo":{"hasNextPage":false}}}}`)
-	check("query MudiSubIssues($ids: [ID!]!) { nodes(ids: $ids) }", map[string]any{"ids": []string{"I_1"}},
+	check("query MudiSubIssues($ids: [ID!]!, $first: Int!) { nodes(ids: $ids) { subIssues(first: $first) } }", map[string]any{"ids": []string{"I_1"}, "first": 2},
 		`{"data":{"nodes":[{"id":"I_1","subIssuesSummary":{"total":2},"subIssues":{"nodes":[`+
 			`{"number":2,"title":"a","state":"CLOSED","closedByPullRequestsReferences":{"totalCount":1,"nodes":[{"url":"p","title":"","state":"MERGED","merged":true}]}},`+
 			`{"number":3,"title":"b","state":"OPEN","closedByPullRequestsReferences":{"totalCount":0,"nodes":[]}}]}}]}}`)
-	check("query MudiSubIssues($ids: [ID!]!) { nodes(ids: $ids) }", map[string]any{"ids": []string{"I_9"}},
+	check("query MudiSubIssues($ids: [ID!]!, $first: Int!) { nodes(ids: $ids) { subIssues(first: $first) } }", map[string]any{"ids": []string{"I_9"}, "first": 1},
 		`{"data":{"nodes":[null]},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a node with the global id of 'I_9'"}]}`)
 	if got := s.SubIssueReads(); !reflect.DeepEqual(got, [][]int{{1}, {9}}) {
 		t.Errorf("sub-issue reads = %v", got)
+	}
+	if got := s.SubIssueFirsts(); !reflect.DeepEqual(got, []int{2, 1}) {
+		t.Errorf("sub-issue firsts = %v", got)
 	}
 	if ss := s.Searches(); len(ss) != 1 || ss[0] != "repo:o/r is:open" {
 		t.Errorf("searches = %q", ss)

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,8 +51,10 @@ const OpIssueParent = "MudiIssueParent"
 // it asks for (first:), not for what comes back. Sub-issues and their closing
 // pull requests nested in the search cost 1 + 100 + 100*50 requests, 51 points
 // of the 5,000 an hour that the user's every tool shares. Apart, the search
-// costs 1 point, and the sub-issues about half a point for each issue that has
-// some.
+// costs 1 point, and the sub-issues 1 + n + n*first requests for n issues that
+// have some. So first is not maxSubIssues but the largest number of
+// sub-issues the search just counted (subIssuesFirst): 25 issues with up to 5
+// sub-issues each cost 2 points a read instead of 13.
 //
 // The search reads how many sub-issues an issue has in two ways, only to tell
 // which issues to ask about: see mayHaveSubIssues.
@@ -73,13 +76,14 @@ var issueListQuery = fmt.Sprintf(`query %s($q: String!) {
 // subIssuesQuery reads subIssuesSummary again, so that the number of
 // sub-issues read is checked against a total of the same response: sub-issues
 // can come and go between the two queries. nodes takes up to 100 ids, which
-// maxIssues does not exceed.
-var subIssuesQuery = fmt.Sprintf(`query %s($ids: [ID!]!) {
+// maxIssues does not exceed. $first is how many sub-issues are asked for of
+// each issue; GitHub charges for it, whatever comes back.
+var subIssuesQuery = fmt.Sprintf(`query %s($ids: [ID!]!, $first: Int!) {
   nodes(ids: $ids) {
     ... on Issue {
       id
       subIssuesSummary { total }
-      subIssues(first: %d) {
+      subIssues(first: $first) {
         nodes {
           number title state
           closedByPullRequestsReferences(first: %d, includeClosedPrs: true) {
@@ -90,7 +94,7 @@ var subIssuesQuery = fmt.Sprintf(`query %s($ids: [ID!]!) {
       }
     }
   }
-}`, OpSubIssues, maxSubIssues, maxClosingPRs)
+}`, OpSubIssues, maxClosingPRs)
 
 // Options configures a Client. The zero value talks to config.Host and reads
 // the token from gh (auth.TokenForHost), again every TokenMaxAge and when
@@ -297,6 +301,7 @@ func (c *Client) ListIssues(ctx context.Context, repo config.Repo, query string)
 	var leftOut []error
 	var ids []string // of the issues to read the sub-issues of
 	var at []int     // the index in issues of each of ids
+	first := 1       // the most sub-issues the search counted for one of ids
 	for i, n := range resp.Search.Nodes {
 		// A search for issues can also return pull requests, and a node can
 		// be null when it is not visible.
@@ -310,16 +315,29 @@ func (c *Client) ListIssues(ctx context.Context, repo config.Repo, query string)
 		}
 		if n.mayHaveSubIssues() {
 			ids, at = append(ids, *n.ID), append(at, len(issues))
+			first = max(first, *n.SubIssuesSummary.Total, *n.SubIssues.TotalCount)
 		}
 		issues = append(issues, is)
 	}
 	if len(ids) > 0 {
+		// As many sub-issues are asked for as the search counted, since each
+		// one asked for is paid for. An issue can have got more since the
+		// search: then all are read again with the most mudi reads, so an
+		// issue is never taken for one with too many because of this saving.
+		first = min(first, maxSubIssues)
 		var subs struct{ Nodes []*subIssuesNode }
-		if err := c.gql.DoWithContext(ctx, subIssuesQuery, map[string]any{"ids": ids}, &subs); err != nil {
-			return nil, fmt.Errorf("list sub-issues of %s: %w", repo, err)
-		}
-		if len(subs.Nodes) != len(ids) {
-			return nil, fmt.Errorf("list sub-issues of %s: asked for %d issues, got %d", repo, len(ids), len(subs.Nodes))
+		for {
+			subs.Nodes = nil
+			if err := c.gql.DoWithContext(ctx, subIssuesQuery, map[string]any{"ids": ids, "first": first}, &subs); err != nil {
+				return nil, fmt.Errorf("list sub-issues of %s: %w", repo, err)
+			}
+			if len(subs.Nodes) != len(ids) {
+				return nil, fmt.Errorf("list sub-issues of %s: asked for %d issues, got %d", repo, len(ids), len(subs.Nodes))
+			}
+			if first == maxSubIssues || !slices.ContainsFunc(subs.Nodes, func(n *subIssuesNode) bool { return n.moreThan(first) }) {
+				break
+			}
+			first = maxSubIssues
 		}
 		// The answer is in the order of ids.
 		drop := map[int]bool{} // indexes in issues
@@ -397,6 +415,11 @@ func (n *issueNode) issue() (state.Issue, error) {
 // the issue is not taken for one without sub-issues on the word of one.
 func (n *issueNode) mayHaveSubIssues() bool {
 	return *n.SubIssuesSummary.Total != 0 || *n.SubIssues.TotalCount != 0
+}
+
+// moreThan reports whether the issue says it has more than first sub-issues.
+func (n *subIssuesNode) moreThan(first int) bool {
+	return n != nil && n.SubIssuesSummary != nil && n.SubIssuesSummary.Total != nil && *n.SubIssuesSummary.Total > first
 }
 
 func (n *subIssuesNode) subIssues() ([]state.SubIssue, error) {
