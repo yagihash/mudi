@@ -117,7 +117,7 @@ Nothing is written to GitHub until you press `a`. mudi then creates the issue, w
 
 There is one draft at a time, and it becomes one issue. It is kept on disk, so it is there when you open mudi again. Quitting mudi does not stop Claude: it finishes its turn on its own, like a session. A draft does not count towards `max_sessions`. It uses `model`.
 
-The Claude that drafts can only read, and only GitHub: it is started without any built-in tool (no shell, no files, no web) and without your MCP servers and skills, whatever your own Claude Code permissions allow. Its one tool, `github_get`, is served by mudi and sends `GET` requests for repositories and searches with your `gh` login. So it can read every repository you can, including private ones, and may quote them in the draft: read a draft before you create it in a repository others can see. Claude Code hooks you have set up still run, as in any session.
+The Claude that drafts can only read, and only GitHub: it is started without any built-in tool (no shell, no files, no web) and without your MCP servers and skills, whatever your own Claude Code permissions allow. Its one tool, `github_get`, is served by mudi and sends `GET` requests with your `gh` login, for the code, the issues, the pull requests and the workflow runs of repositories and for searches (not for a repository's settings, secrets, logs, artifacts or security alerts). So it can read every repository you can, including private ones, and may quote them in the draft: read a draft before you create it in a repository others can see. Claude Code hooks you have set up still run, as in any session.
 
 ## Issue status
 
