@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -17,8 +18,22 @@ import (
 
 // Lister reads the issues to show. The real one wraps board.List; the model
 // never touches GitHub or a worktree itself. Like board.List, it may return
-// issues and an error together (some records could not be read).
+// issues and an error together (some records could not be read). The issues
+// are then the list, also when there are none: only a *NoListError says that
+// there is no list.
 type Lister func(ctx context.Context) ([]state.Issue, error)
+
+// NoListError is what a Lister returns when it has no list of issues at all:
+// the list could not be read, and there is none from an earlier read either.
+// The screen keeps the list it has then. An error of any other kind comes
+// with the list, and no issues with such an error is a list without issues:
+// taking it for a read that failed would leave issues on the screen that are
+// no longer listed.
+type NoListError struct{ Err error }
+
+func (e *NoListError) Error() string { return e.Err.Error() }
+
+func (e *NoListError) Unwrap() error { return e.Err }
 
 // loadKind is why a read was started.
 type loadKind int
@@ -278,7 +293,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // loaded takes the result of a read. The cursor stays on the same issue when
 // it is still there.
 func (m Model) loaded(msg loadedMsg) (Model, tea.Cmd) {
-	if msg.err != nil && len(msg.issues) == 0 {
+	var noList *NoListError
+	if errors.As(msg.err, &noList) {
 		// A read that failed whole says nothing about the issues: the list the
 		// screen had stays, and the error goes to the message line.
 		m.readFailed = true
