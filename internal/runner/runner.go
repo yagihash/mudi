@@ -700,6 +700,17 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 		werr = nil
 	}
 	if err := werr; err != nil {
+		if resume && lostConversation(lastResult, stderr.String()) {
+			// Resuming it again would fail the same way for ever. The record
+			// is left without the session id (and without the answer the run
+			// was for, which has no conversation to go to), so that a retry
+			// starts over from the first instruction.
+			failed, err := session.NewFailed("", outPath, "claude no longer has the conversation of this session (it removes old ones), so it can not be continued: a retry starts over from the first instruction")
+			if err != nil {
+				return session.Record{}, err
+			}
+			return failed, session.Save(c.worktree, failed)
+		}
 		msg := "claude failed: " + err.Error()
 		if s := strings.TrimSpace(textsafe.Multiline(stderr.String())); s != "" {
 			msg += ": " + s
@@ -721,6 +732,35 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 		return session.Record{}, err
 	}
 	return done, session.Save(c.worktree, done)
+}
+
+// noConversation is what claude says, on stderr and in the errors of its
+// result line, when it is asked to resume a session it has no conversation
+// of: "No conversation found with session ID: <id>". It keeps a conversation
+// for a limited time (30 days unless its settings say otherwise), and one can
+// be removed by hand.
+const noConversation = "No conversation found"
+
+// lostConversation reports whether a claude that was asked to resume failed
+// because it has no conversation of that session. result is its result line,
+// if it printed one.
+func lostConversation(result []byte, stderr string) bool {
+	if strings.Contains(stderr, noConversation) {
+		return true
+	}
+	var line struct {
+		IsError bool     `json:"is_error"`
+		Errors  []string `json:"errors"`
+	}
+	if json.Unmarshal(result, &line) != nil || !line.IsError {
+		return false
+	}
+	for _, e := range line.Errors {
+		if strings.Contains(e, noConversation) {
+			return true
+		}
+	}
+	return false
 }
 
 // maxSessionIDLen bounds the length of a session id taken from claude.
