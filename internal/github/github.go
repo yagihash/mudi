@@ -113,6 +113,10 @@ type Options struct {
 	Transport http.RoundTripper
 }
 
+// requestTimeout bounds one request, so that a connection that hangs does not
+// hold a session, and its slot, for ever. A variable for tests.
+var requestTimeout = 30 * time.Second
+
 // Client reads from and writes to GitHub.
 type Client struct {
 	gql  *api.GraphQLClient
@@ -154,6 +158,7 @@ func NewClient(opts Options) (*Client, error) {
 		Host:      opts.Host,
 		AuthToken: placeholderToken,
 		Transport: tt,
+		Timeout:   requestTimeout,
 	}
 	gco := co
 	// Sub-issue fields are served only with this feature header.

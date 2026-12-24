@@ -318,14 +318,19 @@ func repoFromOrigin(dir string) (Repo, bool) {
 	return parseRemoteURL(strings.TrimSpace(string(out)))
 }
 
-var scpLike = regexp.MustCompile(`^(?:[^@/]+@)?` + regexp.QuoteMeta(Host) + `:(.+)$`)
+// sshHost is where GitHub takes SSH on port 443.
+const sshHost = "ssh." + Host
+
+// Host names are the same in any case.
+var scpLike = regexp.MustCompile(`^(?:[^@/]+@)?(?i:(?:ssh\.)?` + regexp.QuoteMeta(Host) + `):(.+)$`)
 
 func parseRemoteURL(s string) (Repo, bool) {
 	var path string
 	if m := scpLike.FindStringSubmatch(s); m != nil {
 		path = m[1]
-	} else if u, err := url.Parse(s); err == nil && u.Hostname() == Host &&
-		(u.Scheme == "https" || u.Scheme == "http" || u.Scheme == "ssh" || u.Scheme == "git") {
+	} else if u, err := url.Parse(s); err == nil &&
+		(strings.EqualFold(u.Hostname(), Host) && (u.Scheme == "https" || u.Scheme == "http" || u.Scheme == "ssh" || u.Scheme == "git") ||
+			strings.EqualFold(u.Hostname(), sshHost) && u.Scheme == "ssh") {
 		path = strings.TrimPrefix(u.Path, "/")
 	} else {
 		return Repo{}, false

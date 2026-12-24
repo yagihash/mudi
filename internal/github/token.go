@@ -47,7 +47,7 @@ func readToken(read TokenReader, host string) (string, origin) {
 
 // tokenTransport puts the current token on each request. It reads the token
 // again when the one it has is TokenMaxAge old, and when GitHub answers 401
-// (then the request is sent once more). A token from the environment is never
+// (then the request is sent once more, if the token is another one). A token from the environment is never
 // read again. This is the one place that decides when a token is read; it is
 // safe to use from many goroutines. At most one read runs at a time, and no
 // lock is held during it. A token is never put in an error.
@@ -98,8 +98,11 @@ func (t *tokenTransport) reload(stale string) string {
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// A read that found none keeps the token there is, and counts as a read:
+	// gh is not asked again for each request.
+	t.readAt = t.now()
 	if tok != "" {
-		t.token, t.origin, t.readAt = tok, org, t.now()
+		t.token, t.origin = tok, org
 	}
 	t.inflight = nil
 	close(done)
@@ -140,7 +143,7 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return resp, nil
 	}
 	fresh := t.reload(used)
-	if fresh == "" {
+	if fresh == "" || fresh == used {
 		return resp, nil
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)

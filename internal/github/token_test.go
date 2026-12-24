@@ -227,3 +227,34 @@ func TestNewClientWithoutToken(t *testing.T) {
 		t.Fatal("want an error when gh has no login")
 	}
 }
+
+// gh gives the same token: GitHub refused it already, so it is not sent again.
+func TestARefusedTokenIsNotSentTwice(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	fake.AcceptOnlyToken("never")
+	r := &reader{token: "old", source: "keyring"}
+	cl := refreshing(t, fake, r, &clock{t: time.Unix(1000, 0)})
+	if _, err := cl.ListIssues(context.Background(), repo, "is:open"); err == nil {
+		t.Fatal("want an error")
+	}
+	if n := len(fake.Authorizations()); n != 1 {
+		t.Errorf("%d requests, want 1", n)
+	}
+}
+
+// A gh that gives no token for a moment is asked again after TokenMaxAge, not
+// for each request; the token there is goes on being used.
+func TestAnEmptyReadKeepsTheTokenAndCountsAsARead(t *testing.T) {
+	fake := githubtest.New(t, "o/r")
+	r := &reader{token: "tok", source: "keyring"}
+	c := &clock{t: time.Unix(1000, 0)}
+	cl := refreshing(t, fake, r, c)
+	r.set("")
+	c.advance(github.TokenMaxAge)
+	for range 3 {
+		mustList(t, cl)
+	}
+	if r.count() != 2 || last(fake.Authorizations()) != "token tok" {
+		t.Errorf("read %d times, want 2; last = %q", r.count(), last(fake.Authorizations()))
+	}
+}
