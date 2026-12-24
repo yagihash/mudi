@@ -1,5 +1,35 @@
 # Changelog
 
+## [v0.13.1](https://github.com/yagihash/mudi/compare/v0.13.0...v0.13.1) - 2026-12-24
+
+### Features
+- feat: show what the body hides before a session starts by @yagihash in https://github.com/yagihash/mudi/pull/245
+- feat: read the issues from GitHub only when one of them changed by @yagihash in https://github.com/yagihash/mudi/pull/248
+### Bug Fixes
+- fix: read long lines of Markdown in linear time by @yagihash in https://github.com/yagihash/mudi/pull/230
+- fix: show an empty list that comes with an unrelated error by @yagihash in https://github.com/yagihash/mudi/pull/231
+- fix: refuse a result too long for GitHub so a retry can help by @yagihash in https://github.com/yagihash/mudi/pull/233
+- fix: start over when claude no longer has the conversation by @yagihash in https://github.com/yagihash/mudi/pull/234
+- fix: keep a retry that creates sub-issues to the session limit by @yagihash in https://github.com/yagihash/mudi/pull/235
+- fix: lay out only the part of the Session log that is shown by @yagihash in https://github.com/yagihash/mudi/pull/237
+- fix: always talk to github.com, whatever gh's default host is by @yagihash in https://github.com/yagihash/mudi/pull/239
+- fix: count and name the sessions of issues that are not listed by @yagihash in https://github.com/yagihash/mudi/pull/240
+- fix: serve the drafting claude only the paths a draft needs by @yagihash in https://github.com/yagihash/mudi/pull/241
+- fix: keep an issue in review when its pull requests have no sub-issue by @yagihash in https://github.com/yagihash/mudi/pull/242
+- fix: keep the records of a session readable by the user only by @yagihash in https://github.com/yagihash/mudi/pull/232
+- fix: leave out an issue that can not be read, not the whole list by @yagihash in https://github.com/yagihash/mudi/pull/236
+- fix: say when the query matches more issues than are listed by @yagihash in https://github.com/yagihash/mudi/pull/244
+- fix: tell a live runner by a lock it holds, not by its pid alone by @yagihash in https://github.com/yagihash/mudi/pull/246
+- fix: ask GitHub for as many sub-issues as there are, not always 50 by @yagihash in https://github.com/yagihash/mudi/pull/247
+### Dependencies
+- fix(deps): update module charm.land/bubbletea/v2 to v2.4.0 by @renovate[bot] in https://github.com/yagihash/mudi/pull/225
+- fix(deps): update module charm.land/bubbletea/v2 to v2.4.1 by @renovate[bot] in https://github.com/yagihash/mudi/pull/227
+### Other changes
+- ci: run the Go job when an embedded file changes by @yagihash in https://github.com/yagihash/mudi/pull/228
+- test: fix the data race in the runner tests, run CI with -race by @yagihash in https://github.com/yagihash/mudi/pull/229
+- refactor: remove the unused clone and worktree set-up, fix stale docs by @yagihash in https://github.com/yagihash/mudi/pull/238
+- test: wait for the draft's runner to end before faking a dead one by @yagihash in https://github.com/yagihash/mudi/pull/243
+
 ## [v0.13.0](https://github.com/yagihash/mudi/compare/v0.12.1...v0.13.0) - 2026-12-23
 
 ### Features
