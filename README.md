@@ -98,6 +98,12 @@ Sub-issues are not only made at the start. With the built-in system prompt, Clau
 
 When a session stops with a plan, `enter` opens the plan screen, which shows the plan. There: `a` approves it, `x` rejects it, `enter` types changes to request, `j`/`k` and `pgup`/`pgdown` scroll, and `esc` goes back. In any text input, `enter` sends, `shift+enter` (or `ctrl+j`) starts a new line and `esc` cancels; the arrows move the caret (`up`/`down` by a line), `home`/`end` (or `ctrl+a`/`ctrl+e`) go to the start and end of the line, and `backspace`/`delete` delete before and after it.
 
+### What a session can do
+
+A session is your own Claude Code, started with `--permission-mode auto` in the issue's worktree: it has your tools, your `gh` and `git` logins, your MCP servers and your skills, and what it may run is decided by Claude Code's auto mode, not by a question to you. What it is asked to do is the body of the issue, so hand over only issues whose body you would follow yourself. An issue someone else wrote, or one that quotes text from elsewhere, is their words given to that Claude. The default query lists the issues assigned to you, whoever wrote them.
+
+The screen that starts a session shows the body as Markdown, and above it, under **Not visible in the body below**, the lines whose content that view leaves out (an HTML comment, the target of a link), as they are written. With the built-in system prompt, Claude takes what it reads on the way (comments, files, web pages, the output of tools) as material and not as instructions, and asks you when such text wants something the issue did not ask for. That lowers the risk and does not remove it.
+
 ## New issue
 
 `n` opens a screen to type what you want done; one rough line is enough. mudi then runs `claude -p` in the background, which reads the repositories, issues and pull requests it needs on GitHub and comes back with a question or a draft. You can go back to the list meanwhile: the top line shows `draft: writing`, `question`, `ready` or `failed`, and `n` opens the draft where it is.
