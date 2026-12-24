@@ -553,6 +553,10 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 		return fail("start claude: " + err.Error())
 	}
 
+	// The timings are read here, on the goroutine that called run. halt and
+	// the stop poll run on goroutines of their own, which can be about to start
+	// or still ending when run has returned, so they do not read the variables.
+	grace, kill, poll := resultGrace, killGrace, stopPoll
 	var lastResult []byte
 	// stoppedAfterResult: mudi stopped claude because it did not exit after
 	// its result. stoppedByUser: the user asked for the session to stop.
@@ -569,7 +573,7 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 		}
 	}()
 	// halt stops claude's whole group, once: SIGTERM, then SIGKILL after
-	// killGrace. It blocks, so it is run on a goroutine of its own.
+	// kill. It blocks, so it is run on a goroutine of its own.
 	halt := func() {
 		if halted.Swap(true) {
 			return
@@ -577,7 +581,7 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 		_ = signalGroup(cmd, syscall.SIGTERM)
 		select {
 		case <-ended:
-		case <-time.After(killGrace):
+		case <-time.After(kill):
 			_ = signalGroup(cmd, syscall.SIGKILL)
 			// Stop reading: whatever still holds the pipe open is out of
 			// reach of the group. Lines still in the pipe may be lost, which
@@ -588,7 +592,7 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 	}
 	// The request to stop is looked for while claude runs.
 	go func() {
-		tick := time.NewTicker(stopPoll)
+		tick := time.NewTicker(poll)
 		defer tick.Stop()
 		for {
 			if session.StopRequested(c.worktree) {
@@ -649,7 +653,7 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 				if head.Type == "result" {
 					lastResult = append(lastResult[:0], trimmed...)
 					if stopTimer == nil {
-						stopTimer = time.AfterFunc(resultGrace, func() {
+						stopTimer = time.AfterFunc(grace, func() {
 							stoppedAfterResult.Store(true)
 							halt()
 						})
@@ -690,7 +694,7 @@ func (c claudeRun) run(ctx context.Context, prompt string, resume bool, sessionI
 	case endStopped:
 		// claude had printed its result and was stopped before it ended; the
 		// result is what counts. Say so in the log.
-		note := fmt.Sprintf("claude did not exit %s after its result; mudi stopped it", resultGrace)
+		note := fmt.Sprintf("claude did not exit %s after its result; mudi stopped it", grace)
 		if !stoppedAfterResult.Load() {
 			note = "the session was asked to stop after claude printed its result; the result is kept"
 		}
