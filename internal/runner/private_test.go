@@ -79,5 +79,5 @@ func TestRunDraftLeavesItsFilesToTheUserAlone(t *testing.T) {
 	if _, err := RunDraft(context.Background(), DraftOptions{Dir: dir, Prompt: "go", SystemPrompt: "sp", Exe: "mudi"}); err != nil {
 		t.Fatal(err)
 	}
-	userAlone(t, dir, filepath.Base(session.Path(dir)), filepath.Base(session.OutputPath(dir)), filepath.Base(draftLockPath(dir)))
+	userAlone(t, dir, filepath.Base(session.Path(dir)), filepath.Base(session.OutputPath(dir)), filepath.Base(session.RunLockPath(dir)))
 }

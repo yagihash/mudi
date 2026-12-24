@@ -106,6 +106,19 @@ func Run(ctx context.Context, o Options) (session.Record, error) {
 	if hasPrev && prev.Busy() {
 		return session.Record{}, ErrAlreadyRunning
 	}
+	// From here to its end the runner holds the lock that tells it lives. The
+	// lock is taken before the first record is written, so no record names a
+	// runner that does not hold it. The record is read again with the lock
+	// held: until then another runner may have written it. Busy is not asked
+	// of that one, because the lock it would see held is this runner's own.
+	unlock, err := lockRun(o.Worktree)
+	if err != nil {
+		return session.Record{}, err
+	}
+	defer unlock()
+	if prev, hasPrev, err = session.Load(o.Worktree); err != nil {
+		return session.Record{}, err
+	}
 	if hasPrev && prev.State() == session.Finished {
 		owned, err := session.NewFinished(os.Getpid(), prev.SessionID(), prev.OutputFile(), prev.Result())
 		if err != nil {

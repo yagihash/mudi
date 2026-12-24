@@ -77,7 +77,7 @@ func TestRunDraftRefusesASecondRunnerAndASessionsResult(t *testing.T) {
 	if err != nil || rec.State() != session.Failed || !strings.Contains(rec.Error(), "result:") {
 		t.Errorf("a done result = %+v, %v; want a failed run", rec, err)
 	}
-	unlock, err := lockDraft(dir)
+	unlock, err := lockRun(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

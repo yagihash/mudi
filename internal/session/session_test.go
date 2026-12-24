@@ -2,6 +2,7 @@ package session
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -324,5 +325,66 @@ func TestFollowUpWordsTakeOffOnlyTheHeading(t *testing.T) {
 	}
 	if !strings.HasPrefix(FollowUp("x"), FollowUpHeading+"\n") {
 		t.Errorf("FollowUp = %q, want the heading on its own line first", FollowUp("x"))
+	}
+}
+
+// TestBusyAsksTheRunnersLock: once a runner has taken the lock of a worktree,
+// the lock tells whether a runner lives, whatever process has the pid of the
+// record now. Without a lock file (a runner of a mudi from before the lock)
+// the pid still decides.
+func TestBusyAsksTheRunnersLock(t *testing.T) {
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	dead := gone.Process.Pid
+	const none, free, held = "no lock file", "lock free", "lock held"
+	for _, c := range []struct {
+		lock string
+		pid  int
+		want bool
+	}{
+		{none, os.Getpid(), true},
+		{none, dead, false},
+		{free, os.Getpid(), false}, // another process got the pid of a dead runner
+		{free, dead, false},
+		{held, os.Getpid(), true},
+		{held, dead, true},
+	} {
+		wt := t.TempDir()
+		if c.lock != none {
+			unlock, err := LockRun(wt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.lock == held {
+				defer unlock()
+			} else {
+				unlock()
+			}
+		}
+		q := result.Question{Text: "q"}
+		for _, r := range []Record{
+			{state: Running, pid: c.pid, outputFile: OutputPath(wt)},
+			{state: Finished, pid: c.pid, sessionID: "s", outputFile: OutputPath(wt), result: q},
+		} {
+			if err := Save(wt, r); err != nil {
+				t.Fatal(err)
+			}
+			got, ok, err := Load(wt)
+			if err != nil || !ok {
+				t.Fatalf("Load = %v, %v", ok, err)
+			}
+			if got.Busy() != c.want {
+				t.Errorf("%s, %s, pid alive=%v: Busy = %v, want %v", r.state, c.lock, c.pid != dead, got.Busy(), c.want)
+			}
+		}
+		// A held lock does not make a session that ended busy.
+		if err := Save(wt, Record{state: Failed, outputFile: OutputPath(wt), err: "e", endedAt: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		if got, _, _ := Load(wt); got.Busy() {
+			t.Errorf("%s: a failed session is busy", c.lock)
+		}
 	}
 }

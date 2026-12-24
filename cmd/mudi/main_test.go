@@ -68,7 +68,13 @@ func TestSessionSubcommand(t *testing.T) {
 		t.Errorf("result = %+v", rec.Result())
 	}
 
-	// A record that says "running" blocks a second run.
+	// A record that says "running" blocks a second run, while its runner
+	// holds the lock.
+	unlock, err := session.LockRun(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
 	running, err := session.NewRunning(os.Getpid(), "", session.OutputPath(wt))
 	if err != nil {
 		t.Fatal(err)
