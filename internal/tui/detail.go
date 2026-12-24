@@ -364,18 +364,36 @@ func (m Model) logView(is state.Issue, w, room int) []string {
 	}
 	lines := []string{paint(toneMuted, sessionlog.Status(s, started, m.now()))}
 
-	var entries []string
+	keep := max(room-len(lines), 0)
+	entries := logTail(m.log, w, keep)
 	if len(m.log) == 0 {
 		entries = []string{paint(toneMuted, "The session log is empty.")}
 	}
-	for _, e := range m.log {
-		entries = append(entries, entryLines(e, w)...)
-	}
-	keep := max(room-len(lines), 0)
 	if len(entries) > keep {
 		entries = entries[len(entries)-keep:]
 	}
 	return append(lines, entries...)[:min(len(lines)+len(entries), max(room, 0))]
+}
+
+// logTail is the end of the log laid out for w columns: its newest entries,
+// whole, as many as it takes to fill keep lines (all of them when the log is
+// shorter). The screen is drawn again for every key and every read, and a log
+// grows for as long as its session lives, so only the entries that can be
+// seen are laid out: a frame costs what it shows, not what the log holds.
+func logTail(log []sessionlog.Entry, w, keep int) []string {
+	first, n := len(log), 0
+	var laid [][]string // the lines of log[first:], newest entry first
+	for first > 0 && n < keep {
+		first--
+		ls := entryLines(log[first], w)
+		laid = append(laid, ls)
+		n += len(ls)
+	}
+	out := make([]string, 0, n)
+	for i := len(laid) - 1; i >= 0; i-- {
+		out = append(out, laid[i]...)
+	}
+	return out
 }
 
 // logPrefixWidth is the width of "15:04 think ".
