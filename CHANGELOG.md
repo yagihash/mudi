@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.13.3](https://github.com/yagihash/mudi/compare/v0.13.2...v0.13.3) - 2026-12-26
+
+### Dependencies
+- chore(deps): update songmu/tagpr action to v1.22.1 by @renovate[bot] in https://github.com/yagihash/mudi/pull/251
+
 ## [v0.13.2](https://github.com/yagihash/mudi/compare/v0.13.1...v0.13.2) - 2026-12-24
 
 ### Other changes
